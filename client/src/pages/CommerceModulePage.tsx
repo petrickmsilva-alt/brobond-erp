@@ -1,25 +1,32 @@
+import { lazy, type ComponentType } from 'react';
 import type { Module } from '../modules';
-import CommerceProdutosPage from './commerce/ProdutosPage';
-import CommerceProdutoNovoPage from './commerce/ProdutoNovoPage';
-import CommerceProdutoDetalhePage from './commerce/ProdutoDetalhePage';
-import CommercePublicacoesPage from './commerce/PublicacoesPage';
-import CommercePedidosPage from './commerce/PedidosPage';
-import CommercePedidoDetalhePage from './commerce/PedidoDetalhePage';
-import CommerceTrendsPage from './commerce/TrendsPage';
-import CommerceDeliveryPage from './commerce/DeliveryPage';
-import CommerceFilaPage from './commerce/FilaPage';
-import CommerceNotificacoesPage from './commerce/NotificacoesPage';
-import CommercePromocoesPage from './commerce/PromocoesPage';
-import CommercePromocaoFormPage from './commerce/PromocaoFormPage';
-import CommerceCuponsPage from './commerce/CuponsPage';
-import CommerceCupomFormPage from './commerce/CupomFormPage';
-import CommercePrecosPage from './commerce/PrecosPage';
-import CommerceOmnichannelPage from './commerce/OmnichannelPage';
-import CommercePagamentosPage from './commerce/PagamentosPage';
-import PaymentEnginePage from './commerce/PaymentEnginePage';
+
+// Cada página vira um chunk próprio: antes, este arquivo importava as 18
+// estaticamente e qualquer página de Commerce baixava o código de todas.
+// O Suspense fica no ModulePage (`<SubPageLoading />`), que já envolve o
+// dispatcher — nenhuma tela precisa de fallback local.
+const CommerceProdutosPage = lazy(() => import('./commerce/ProdutosPage'));
+const CommerceProdutoNovoPage = lazy(() => import('./commerce/ProdutoNovoPage'));
+const CommerceProdutoDetalhePage = lazy(() => import('./commerce/ProdutoDetalhePage'));
+const CommercePublicacoesPage = lazy(() => import('./commerce/PublicacoesPage'));
+const CommercePedidosPage = lazy(() => import('./commerce/PedidosPage'));
+const CommercePedidoDetalhePage = lazy(() => import('./commerce/PedidoDetalhePage'));
+const CommerceTrendsPage = lazy(() => import('./commerce/TrendsPage'));
+const CommerceDeliveryPage = lazy(() => import('./commerce/DeliveryPage'));
+const CommerceFilaPage = lazy(() => import('./commerce/FilaPage'));
+const CommerceNotificacoesPage = lazy(() => import('./commerce/NotificacoesPage'));
+const CommercePromocoesPage = lazy(() => import('./commerce/PromocoesPage'));
+const CommercePromocaoFormPage = lazy(() => import('./commerce/PromocaoFormPage'));
+const CommerceCuponsPage = lazy(() => import('./commerce/CuponsPage'));
+const CommerceCupomFormPage = lazy(() => import('./commerce/CupomFormPage'));
+const CommercePrecosPage = lazy(() => import('./commerce/PrecosPage'));
+const CommerceOmnichannelPage = lazy(() => import('./commerce/OmnichannelPage'));
+const CommercePagamentosPage = lazy(() => import('./commerce/PagamentosPage'));
+const PaymentEnginePage = lazy(() => import('./commerce/PaymentEnginePage'));
 
 /** Dispatcher das páginas operacionais de Commerce. */
-const COMMERCE_PAGES: Record<string, () => JSX.Element> = {
+type PaginaCommerce = ComponentType;
+const COMMERCE_PAGES: Record<string, PaginaCommerce> = {
   'commerce-produtos': CommerceProdutosPage,
   'commerce-produtos-novo': CommerceProdutoNovoPage,
   'commerce-produtos-detalhe': CommerceProdutoDetalhePage,
