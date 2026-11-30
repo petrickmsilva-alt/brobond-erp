@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { HttpError } from './errors';
+import { ipDoRequisitante } from './security';
 import { assertRegistroDaEmpresaParaEscrita, buscarRegistroDaEmpresa, clienteNaCarteira, clienteNaCarteiraVigente, empresaDoRegistroAudit, escopoDeSistema, idCarteiraDoEscopo } from './empresa';
 import { RESOURCES } from './resources';
 import { escopoDe, getStore } from './services';
@@ -16,7 +17,7 @@ const JANELA_MS = 10 * 60 * 1000;
 const ips = new Map<string, { count: number; desde: number }>();
 
 export function rateLimitPortal(req: Request, res: Response, next: () => void) {
-  const ip = String(req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() || req.socket.remoteAddress || '?');
+  const ip = ipDoRequisitante(req);
   const agora = Date.now();
   let b = ips.get(ip);
   if (!b || agora - b.desde > JANELA_MS) b = { count: 0, desde: agora };
@@ -146,7 +147,7 @@ export async function decidirCotacao(req: Request, res: Response) {
     if (venda.status !== 'cotacao') throw new HttpError(409, 'Esta cotação já foi respondida ou não está mais disponível.');
     const itens = await s.list(RESOURCES.itens_venda, { page: 1, pageSize: 500, filter: { venda_id: id } }, tx);
     const proposta_hash = createHash('sha256').update(JSON.stringify({ venda: { id, total: venda.total, frete: venda.frete, desconto: venda.desconto }, itens: itens.rows.map((i) => ({ produto_id: i.produto_id, tamanho_id: i.tamanho_id, quantidade: i.quantidade, preco_unitario: i.preco_unitario, subtotal: i.subtotal })) })).digest('hex');
-    await s.insert(RESOURCES.cotacao_decisoes, { venda_id: id, cliente_id: Number(cliente.id), decisao, responsavel, mensagem: mensagem || null, proposta_hash, ip: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim(), user_agent: String(req.headers['user-agent'] || '').slice(0, 500) }, tx);
+    await s.insert(RESOURCES.cotacao_decisoes, { venda_id: id, cliente_id: Number(cliente.id), decisao, responsavel, mensagem: mensagem || null, proposta_hash, ip: ipDoRequisitante(req), user_agent: String(req.headers['user-agent'] || '').slice(0, 500) }, tx);
     const status = decisao === 'aceitar' ? 'aberta' : decisao === 'recusar' ? 'cancelada' : 'cotacao';
     validarTransicao(String(venda.status), status);
     await s.update(RESOURCES.vendas, id, { status, observacoes: [venda.observacoes, `[Portal: ${responsavel} — ${decisao}${mensagem ? `: ${mensagem}` : ''}]`].filter(Boolean).join('\n') }, tx);

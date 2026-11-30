@@ -1519,11 +1519,22 @@ export async function reprocessarEvento(req: Request, res: Response) {
   }
 }
 
+/** Compara dois segredos em tempo constante (hash de tamanho fixo, sem vazar o comprimento). */
+function compararSegredoConstante(recebido: string, esperado: string): boolean {
+  if (!recebido || !esperado) return false;
+  const a = createHash('sha256').update(recebido, 'utf8').digest();
+  const b = createHash('sha256').update(esperado, 'utf8').digest();
+  return timingSafeEqual(a, b);
+}
 /** POST /api/admin/financeiro/gateway/webhooks/processar — cron de retry. */
 export async function cronWebhooks(req: Request, res: Response) {
-  const token = String(req.headers.authorization || '').replace('Bearer ', '');
+  // A rota já está atrás de requireAuth + requireRole('admin'); o Bearer do
+  // cron é defesa em profundidade. Quando CRON_SECRET existe, a comparação é
+  // em tempo constante (antes era `!==`, que vaza o prefixo por timing).
+  const cabecalho = String(req.headers.authorization || '');
+  const token = cabecalho.startsWith('Bearer ') ? cabecalho.slice(7) : '';
   const secret = process.env.CRON_SECRET || '';
-  if (secret && token !== secret) throw new HttpError(401, 'Token inválido.');
+  if (secret && !compararSegredoConstante(token, secret)) throw new HttpError(401, 'Token inválido.');
   const s = getStore();
   const pendentes = await s.list(R_GATEWAY_WEBHOOK_EVENTS, { page: 1, pageSize: 100, filter: { status: 'erro' } });
   const agora = new Date().toISOString();

@@ -33,7 +33,7 @@ import type { Resource } from './resources';
 import { currentUser } from './auth';
 import { HttpError } from './errors';
 import { getProvider, extrairRefDoPayload, lerPayloadWebhook, R_GATEWAY_COBRANCAS, R_GATEWAY_WEBHOOK_EVENTS } from './gateway';
-import type { Row } from './store';
+import type { Row, Tx } from './store';
 import { R_WEBHOOKS } from './webhooks';
 
 export const ORIGEM_RECONCILIACAO = 'reconciliacao-webhooks-v1';
@@ -116,7 +116,8 @@ export type ResultadoAplicacao = { associados: number; ignorados_por_concorrenci
  */
 export async function aplicarReconciliacaoEventos(
   plano: PlanoReconciliacao,
-  ator: { id?: number | null; name?: string | null }
+  ator: { id?: number | null; name?: string | null },
+  tx: Tx = null
 ): Promise<ResultadoAplicacao> {
   const s = getStore();
   const r = R_GATEWAY_WEBHOOK_EVENTS;
@@ -124,7 +125,7 @@ export async function aplicarReconciliacaoEventos(
   let ignorados = 0;
   for (const l of plano.linhas) {
     if (l.decisao !== 'associar' || l.empresa_id === null) continue;
-    const ok = await s.tryUpdateIf(r, l.id, { empresa_id: null }, { empresa_id: l.empresa_id });
+    const ok = await s.tryUpdateIf(r, l.id, { empresa_id: null }, { empresa_id: l.empresa_id }, tx);
     if (!ok) {
       ignorados += 1;
       continue;
@@ -139,7 +140,7 @@ export async function aplicarReconciliacaoEventos(
       descricao: `Webhook legado associado à empresa ${l.empresa_id} (evento ${l.evento_id}, provedor ${l.provider}, cobrança ${l.cobranca_id}). Origem: ${ORIGEM_RECONCILIACAO}.`,
       empresa_id: l.empresa_id,
       dados: { origem: ORIGEM_RECONCILIACAO, evento_id: l.evento_id, provider: l.provider, cobranca_id: l.cobranca_id },
-    } as never);
+    } as never, tx);
   }
   return { associados, ignorados_por_concorrencia: ignorados };
 }
@@ -156,13 +157,23 @@ async function contarWebhooksSaidaLegados(): Promise<number> {
  */
 export async function reconciliarWebhooksLegados(req: Request, res: Response) {
   const actor = currentUser(req);
+  // Defesa em profundidade: a rota vive sob /api/admin (requireAuth +
+  // requireRole('admin')), mas a checagem local garante que uma futura mudança
+  // na ordem de montagem não reabra a escrita entre empresas.
+  if (!actor || actor.perfil !== 'admin') {
+    throw new HttpError(403, 'Apenas administradores podem reconciliar webhooks.');
+  }
   const aplicar = req.body?.aplicar === true;
   if (aplicar && req.body?.confirmar !== CONFIRMACAO_RECONCILIACAO) {
     throw new HttpError(400, `Confirmação explícita ausente: envie {"aplicar":true,"confirmar":"${CONFIRMACAO_RECONCILIACAO}"}.`);
   }
   const plano = await planejarReconciliacaoEventos();
   const saidaLegados = await contarWebhooksSaidaLegados();
-  const aplicacao = aplicar ? await aplicarReconciliacaoEventos(plano, actor) : null;
+  // Atômico: ou todas as associações (com suas auditorias) entram, ou nenhuma.
+  // Antes, uma falha no meio deixava escrita parcial sem trilha.
+  const aplicacao = aplicar
+    ? await getStore().transaction((tx) => aplicarReconciliacaoEventos(plano, actor, tx))
+    : null;
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     ok: true,
