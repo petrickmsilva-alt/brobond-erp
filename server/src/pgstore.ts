@@ -487,6 +487,19 @@ export class PgStore implements Store {
     return res.rows[0] ?? null;
   }
 
+  async findManyByIds(r: Resource, ids: number[], empresaId?: number, tx?: Tx): Promise<Row[]> {
+    const alvos = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))];
+    if (!alvos.length) return [];
+    const params: unknown[] = [alvos];
+    const predicates = ['id = ANY($1)'];
+    if (temEscopoEmpresa(r) && empresaId !== undefined) {
+      params.push(empresaId);
+      predicates.push(`empresa_id = $${params.length}`);
+    }
+    const res = await q(`SELECT * FROM ${r.table} WHERE ${predicates.join(' AND ')}`, params, tx);
+    return res.rows;
+  }
+
   async countWhere(r: Resource, where: Payload, tx?: Tx): Promise<number> {
     const allowed = new Set(columnsOf(r).map((f) => f.name).concat(COLUNAS_AUTENTICACAO));
     const keys = Object.keys(where).filter((k) => allowed.has(k) || k === 'id');

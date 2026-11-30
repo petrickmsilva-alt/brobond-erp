@@ -289,25 +289,8 @@ export async function validarReferenciasDeSaida(
   if (!rows.length || !RECURSOS_COM_REFERENCIAS_ESTOQUE.has(r.key)) return;
   const s = getStore();
   const escopoNormalizado = comoEscopo(escopo);
-  const cache = new Map<string, Row | null>();
-  const ler = async (alvo: Resource, id: number, dono: number): Promise<Row | null> => {
-    const empresaId = temEscopoEmpresa(alvo) ? dono : 0;
-    const chave = `${alvo.key}:${empresaId}:${id}`;
-    if (cache.has(chave)) return cache.get(chave)!;
-    // Uma rota que já leu a tabela inteira do mesmo tenant pode fornecer
-    // IDs previamente validados. Isso preserva o isolamento por empresa e
-    // elimina N+1 de referências pai (ex.: centenas de variações de produto).
-    const idsPrecarregados = referenciasPrecarregadas?.get(`${alvo.key}:${empresaId}`);
-    if (idsPrecarregados) {
-      const row = idsPrecarregados.has(id) ? ({ id } as Row) : null;
-      cache.set(chave, row);
-      return row;
-    }
-    const filtro = empresaId ? { id, empresa_id: empresaId } : { id };
-    const row = await s.findOneWhere(alvo, filtro);
-    cache.set(chave, row);
-    return row;
-  };
+  const refs: Array<{ field: (typeof r.fields)[number]; alvo: Resource; id: number; dono: number }> = [];
+  const pendentes = new Map<string, { alvo: Resource; empresaId?: number; ids: Set<number> }>();
   for (const row of rows) {
     if (!registroNoEscopo(r, row, escopoNormalizado)) throw new HttpError(404, `${r.singular} não encontrado(a).`);
     const dono = Number(row.empresa_id ?? EMPRESA_PADRAO);
@@ -317,16 +300,41 @@ export async function validarReferenciasDeSaida(
       if (valor === undefined || valor === null || valor === '') continue;
       const id = Number(valor);
       const alvo = getResource(field.ref);
-      if (!alvo || !Number.isInteger(id) || id <= 0 || !await ler(alvo, id, dono)) {
+      if (!alvo || !Number.isInteger(id) || id <= 0) {
         throw new HttpError(404, `${field.label} não encontrado(a).`);
+      }
+      refs.push({ field, alvo, id, dono });
+      const empresaId = temEscopoEmpresa(alvo) ? dono : undefined;
+      const chave = `${alvo.key}:${empresaId ?? 0}`;
+      if (!referenciasPrecarregadas?.has(chave)) {
+        const grupo = pendentes.get(chave) ?? { alvo, empresaId, ids: new Set<number>() };
+        grupo.ids.add(id);
+        pendentes.set(chave, grupo);
       }
     }
     // compra_id é coluna legada inteira (não declarada como `ref` no Resource).
     if (r.key === 'movimentacoes' && row.compra_id !== undefined && row.compra_id !== null && row.compra_id !== '') {
       const id = Number(row.compra_id);
-      const compra = Number.isInteger(id) && id > 0 ? await ler(getResource('compras')!, id, dono) : null;
-      if (!compra) throw new HttpError(404, 'Compra não encontrada.');
+      const alvo = getResource('compras')!;
+      if (!Number.isInteger(id) || id <= 0) throw new HttpError(404, 'Compra não encontrada.');
+      refs.push({ field: { label: 'Compra' } as (typeof r.fields)[number], alvo, id, dono });
+      const chave = `${alvo.key}:${dono}`;
+      const grupo = pendentes.get(chave) ?? { alvo, empresaId: dono, ids: new Set<number>() };
+      grupo.ids.add(id);
+      pendentes.set(chave, grupo);
     }
+  }
+  const encontrados = new Map<string, Row>();
+  await Promise.all([...pendentes.values()].map(async ({ alvo, empresaId, ids }) => {
+    const linhas = await s.findManyByIds(alvo, [...ids], empresaId);
+    for (const linha of linhas) encontrados.set(`${alvo.key}:${empresaId ?? 0}:${Number(linha.id)}`, linha);
+  }));
+  for (const ref of refs) {
+    const empresaId = temEscopoEmpresa(ref.alvo) ? ref.dono : undefined;
+    const chave = `${ref.alvo.key}:${empresaId ?? 0}`;
+    const precarregado = referenciasPrecarregadas?.get(chave);
+    const existe = precarregado ? precarregado.has(ref.id) : encontrados.has(`${chave}:${ref.id}`);
+    if (!existe) throw new HttpError(404, `${ref.field.label} não encontrado(a).`);
   }
 }
 

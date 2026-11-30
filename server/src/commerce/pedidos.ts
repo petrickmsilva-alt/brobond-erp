@@ -1092,31 +1092,63 @@ export async function listarFulfillmentCommerce(req: Request, res: Response) {
   const actor = currentUser(req);
   const escopo = escopoDoAtor(actor);
   checkAccess(R_PEDIDOS(), actor, 'read');
-  const s = getStore();
-  const pedidos = await s.list(R_PEDIDOS(), { page: 1, pageSize: 200, filter: { empresa_id: escopo.empresaId }, sort: 'id', dir: 'desc' });
-  const convertidos = pedidos.rows.filter((p) => ['CONVERTIDO', 'ESTORNADO'].includes(String(p.estado)) && p.venda_id);
-  const linhas: Record<string, unknown>[] = [];
-  for (const p of convertidos) {
-    const venda = await s.findOneWhere(R_VENDAS(), { id: Number(p.venda_id), empresa_id: escopo.empresaId });
-    if (!venda) continue;
-    const rastreio = await s.findOneWhere(R_RASTREIO(), { empresa_id: escopo.empresaId, venda_id: Number(venda.id) });
-    const sale = await s.findOneWhere(R_SALES(), { id: String(p.sale_id), empresa_id: escopo.empresaId });
-    linhas.push({
-      sale_id: String(p.sale_id),
-      pedido_externo: String(p.pedido_externo),
-      canal: String(p.canal),
-      venda_id: Number(venda.id),
-      numero: venda.numero ? String(venda.numero) : String(venda.id),
-      comprador: (p.comprador && typeof p.comprador === 'object' ? (p.comprador as { nome?: string }).nome : null) ?? sale?.buyer_name ?? null,
-      status_venda: venda.status ? String(venda.status) : null,
-      faturada_em: venda.faturada_em ? String(venda.faturada_em) : null,
-      expedicao_etapa: venda.expedicao_etapa ? String(venda.expedicao_etapa) : null,
-      rastreio: rastreio
-        ? { codigo: rastreio.codigo ? String(rastreio.codigo) : null, status: rastreio.status ? String(rastreio.status) : null, transportadora: rastreio.transportadora ? String(rastreio.transportadora) : null }
-        : null,
-      convertido_em: p.convertido_em ? String(p.convertido_em) : null,
-    });
-  }
+  // O endpoint era um N+1 triplo: depois da listagem de até 200 pedidos,
+  // executava uma consulta para `vendas`, uma para `commerce_rastreio` e uma
+  // para `sales` por pedido convertido. As quatro fontes continuam
+  // independentes; esta é apenas uma projeção de leitura com isolamento de
+  // tenant explícito em todos os predicados.
+  const { rows } = await query(
+    `SELECT
+       p.sale_id,
+       p.pedido_externo,
+       p.canal,
+       p.venda_id,
+       p.comprador,
+       p.convertido_em,
+       v.numero,
+       v.status AS status_venda,
+       v.faturada_em,
+       v.expedicao_etapa,
+       s.buyer_name,
+       r.codigo AS rastreio_codigo,
+       r.status AS rastreio_status,
+       r.transportadora AS rastreio_transportadora
+     FROM commerce_pedidos p
+     JOIN vendas v
+       ON v.empresa_id = p.empresa_id
+      AND v.id = p.venda_id
+     LEFT JOIN sales s
+       ON s.empresa_id = p.empresa_id
+      AND s.id = p.sale_id
+     LEFT JOIN commerce_rastreio r
+       ON r.empresa_id = p.empresa_id
+      AND r.venda_id = p.venda_id
+     WHERE p.empresa_id = $1
+       AND p.estado IN ('CONVERTIDO', 'ESTORNADO')
+       AND p.venda_id IS NOT NULL
+     ORDER BY p.id DESC
+     LIMIT 200`,
+    [escopo.empresaId]
+  );
+  const linhas = rows.map((p) => ({
+    sale_id: String(p.sale_id),
+    pedido_externo: String(p.pedido_externo),
+    canal: String(p.canal),
+    venda_id: Number(p.venda_id),
+    numero: p.numero ? String(p.numero) : String(p.venda_id),
+    comprador: (p.comprador && typeof p.comprador === 'object' ? (p.comprador as { nome?: string }).nome : null) ?? p.buyer_name ?? null,
+    status_venda: p.status_venda ? String(p.status_venda) : null,
+    faturada_em: p.faturada_em ? String(p.faturada_em) : null,
+    expedicao_etapa: p.expedicao_etapa ? String(p.expedicao_etapa) : null,
+    rastreio: p.rastreio_codigo || p.rastreio_status || p.rastreio_transportadora
+      ? {
+          codigo: p.rastreio_codigo ? String(p.rastreio_codigo) : null,
+          status: p.rastreio_status ? String(p.rastreio_status) : null,
+          transportadora: p.rastreio_transportadora ? String(p.rastreio_transportadora) : null,
+        }
+      : null,
+    convertido_em: p.convertido_em ? String(p.convertido_em) : null,
+  }));
   res.json({ total: linhas.length, linhas });
 }
 
