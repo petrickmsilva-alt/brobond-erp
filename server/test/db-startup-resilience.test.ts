@@ -93,6 +93,8 @@ function createMemoryMigrationClient() {
       if (/FAIL_MIGRATION/i.test(trimmed)) {
         throw new Error('erro SQL simulado na migration');
       }
+      // SETs de sessão do boot (timeouts relaxados) não são DDL de migration.
+      if (/^SET /i.test(trimmed)) return { rows: [] };
       executedSql.push(trimmed);
       return { rows: [] };
     },
@@ -263,6 +265,9 @@ describe('PostgreSQL startup resilience (10 cenarios)', () => {
     assert.equal(releasedDestroy, false);
     assert.deepEqual(queries, [
       'SELECT 1',
+      // Sessao de migracao roda sem teto de statement/idle (DDL longo nao e abortado).
+      'SET statement_timeout = 0',
+      'SET idle_in_transaction_session_timeout = 0',
       'BEGIN',
       "SELECT pg_advisory_xact_lock(hashtext('brobond_schema_bootstrap'))",
       'BOOTSTRAP',
@@ -743,4 +748,3 @@ describe('PostgreSQL startup resilience (10 cenarios)', () => {
     }
   });
 });
-

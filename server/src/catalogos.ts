@@ -12,6 +12,7 @@ import QRCode from 'qrcode';
 import { createRequire } from 'node:module';
 import { createHash, randomBytes } from 'node:crypto';
 import { HttpError } from './errors';
+import { ipDoRequisitante } from './security';
 import { assertRegistroDaEmpresaParaEscrita, buscarRegistroDaEmpresa, clienteNaCarteiraVigente, idsClientesDaCarteira, empresaDoRegistroAudit, escopoDeSistema, type EscopoEmpresa } from './empresa';
 import { RESOURCES } from './resources';
 import { escopoDe, exigirComercial, getStore, toHttpError } from './services';
@@ -38,7 +39,7 @@ const JANELA_MS = 10 * 60 * 1000;
 const ips = new Map<string, { count: number; desde: number }>();
 
 export function rateLimitPublico(req: Request, res: Response, next: () => void) {
-  const ip = String(req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() || req.socket.remoteAddress || '?');
+  const ip = ipDoRequisitante(req);
   const agora = Date.now();
   let b = ips.get(ip);
   if (!b || agora - b.desde > JANELA_MS) b = { count: 0, desde: agora };

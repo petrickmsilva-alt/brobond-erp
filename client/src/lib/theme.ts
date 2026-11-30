@@ -13,13 +13,20 @@ function apply(pref: ThemePref) {
   document.documentElement.classList.toggle('dark', dark);
 }
 
-/** Lê a preferência salva (ou 'dark' — padrão Brobond AI ERP — se nunca escolhida). */
+/**
+ * Lê a preferência salva. Padrão: 'light'.
+ *
+ * O tema escuro ainda não tem cobertura completa de variantes `dark:` em todas
+ * as telas (gráficos com cores fixas, seções sem variante), então um usuário
+ * novo entrava no tema com blocos ilegíveis. Até o escuro estar completo, o
+ * claro é o padrão; quem já escolheu 'dark' continua no escuro.
+ */
 export function getStoredTheme(): ThemePref {
   try {
     const raw = localStorage.getItem(KEY);
-    return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'dark';
+    return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 

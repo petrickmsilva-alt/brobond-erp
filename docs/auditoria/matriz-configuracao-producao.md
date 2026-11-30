@@ -22,6 +22,8 @@ Versão auditada: branch `arena/c0104925-brobond-erp`, commit `34bc655` (+ docs 
 | `DATABASE_URL` | Banco | `server/src/db.ts:28`, `services.ts` (`getStore`) | **Sim em produção** | **Usa `MemStore` (memória), com aviso no log.** Não há trava que recuse subir em produção | produção | `PGSSL`, `PG_*` | declarada (ver nota R-3) |
 | `PGSSL` | Banco | `server/src/db.ts:75` | Não | SSL ativo se `NODE_ENV=production` ou `PGSSL=true` (desligável com `PGSSL=false` ou `sslmode=disable`) | Todos | Com `DATABASE_URL` | ausente |
 | `PG_POOL_MAX`, `PG_IDLE_TIMEOUT`, `PG_CONNECT_TIMEOUT` | Banco | `server/src/db.ts` | Não | Padrões do código (`PG_CONNECT_TIMEOUT` = `10000` ms) | Todos | — | ausente |
+| `PG_STATEMENT_TIMEOUT` | Banco | `server/src/db.ts:86` | Não | `30000` ms. Teto por consulta na API (a sessão de migração roda com `0`, sem teto) | Todos | Evita consulta pendurada segurar conexão no plano free | ausente |
+| `PG_IDLE_TX_TIMEOUT` | Banco | `server/src/db.ts:87` | Não | `60000` ms. Encerra transação aberta e ociosa (a sessão de migração roda com `0`) | Todos | Libera locks de transação esquecida | ausente |
 | `PG_STARTUP_TIMEOUT_MS`, `PG_STARTUP_RETRY_BASE_MS`, `PG_STARTUP_RETRY_MAX_MS`, `PG_STARTUP_MAX_ATTEMPTS` | Banco | `server/src/db.ts` | Não | Padrões: `60000` ms total, `500` ms base, `8000` ms teto, `20` tentativas | Todos | Com `DATABASE_URL` | ausente |
 | `PG_APP_NAME` | Banco | `server/src/db.ts` | Não | `brobond-api` | Todos | Aparece em `pg_stat_activity` (diagnóstico de locks e consultas lentas). Não é dado sensível | declarada (`brobond-api`) |
 | `BOOT_HOLD_MS` | HTTP / disponibilidade | `server/src/index.ts` (`bloqueioDeProntidao`) | Não | `20000` ms. `0` volta ao 503 imediato durante o boot | Todos | Define se uma requisição feita durante o boot ESPERA a prontidão ou recebe 503 (o cliente repete 5xx com backoff de 1s+2s) | declarada (`"20000"`) |
@@ -103,6 +105,11 @@ Regra de cifra (Fase 2, `chavesCifra.ts`): a primária é a chave dedicada, quan
 | `SMTP_PORT` | `mail.ts:24,94` | **Sim pelo código** | `smtpConfigurado()` é falso **mesmo com as outras três**. O transporte usaria 587 por padrão (desalinhado, R-9) | — | declarada |
 | `SMTP_SECURE` | `mail.ts:98-100` | Não | `true` se porta 465; senão `false` | Aceita `1/true/yes/on` | declarada |
 | `SMTP_FROM` | `mail.ts:149` | Não | Usa `SMTP_USER` | — | declarada |
+| `MAIL_HTTP_URL` | `mail.ts:35,49` | Não | Padrão `https://api.resend.com/emails` (endpoint de envio da Resend; qualquer provedor compatível serve) | `MAIL_HTTP_KEY` | ausente (Fase 1: `sync:false` planejado) |
+| `MAIL_HTTP_KEY` | `mail.ts:35,54` | Não | Sem transporte HTTP; volta ao SMTP | Habilita `mailHttpConfigurado()` | ausente (Fase 1: `sync:false` planejado) |
+| `MAIL_HTTP_FROM` | `mail.ts:35,42` | Não | `SMTP_FROM` ou `SMTP_USER` | Remetente verificado no provedor HTTP | ausente |
+| `MAIL_HTTP_TIMEOUT_MS` | `mail.ts:64` | Não | `10000` ms (`AbortSignal.timeout`) | — | ausente |
+| `RENDER` | `mail.ts:148` | Não | Fora do Render: sem aviso extra | Definida pelo próprio Render. Só dispara aviso quando há `SMTP_PORT` 25/465/587 sem `MAIL_HTTP_KEY` (SMTP bloqueado no plano free) | definida pela plataforma |
 | `NOTIFICAR_EMAILS` | `server/src/notifications.ts:44`, `server/src/scheduled.ts:40` | **Sim para receber** | Nenhum destinatário; alertas não saem | Lista separada por vírgula; **fallback** de `SCHEDULE_EMAILS` | ausente |
 | `SCHEDULE_EMAILS` | `server/src/scheduled.ts:40` | Não | Usa `NOTIFICAR_EMAILS` | Prioridade sobre `NOTIFICAR_EMAILS` | ausente |
 | `SCHEDULE_ALERTAS` | `server/src/scheduled.ts:295,345,369` (`getSchedule('ALERTAS')`) | **Sim para o relatório** | Padrão `off`: **relatório de alertas e de falhas nunca roda** | `daily`, `weekly` (segunda) | ausente |

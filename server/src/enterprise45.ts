@@ -17,7 +17,7 @@ import { currentUser } from './auth';
 import { escopoDoAtor } from './empresa';
 import { HttpError } from './errors';
 import { getResource } from './resources';
-import { checkAccess, getStore } from './services';
+import { checkAccess, checkFluxoEscrita, getStore } from './services';
 import { domainLock } from './domainLock';
 import { round2 } from './utils';
 import type { Row, Tx } from './store';
@@ -69,7 +69,7 @@ function chaveDe(req: Request): string {
  */
 export async function dispararAutomacao(req: Request, res: Response) {
   const actor = currentUser(req);
-  checkAccess(getResource('marketing_automations')!, actor, 'read');
+  checkFluxoEscrita(getResource('marketing_automations')!, actor, 'update');
   const escopo = escopoDe(req);
   const automacaoId = idDe(req.params.id, 'Automação');
   const chave = chaveDe(req);
@@ -177,7 +177,7 @@ async function saldoPontos(s: S, empresaId: number, programaId: number, clienteI
 /** Credita pontos por venda paga (chave idempotente por venda). */
 export async function creditarPontosVenda(req: Request, res: Response) {
   const actor = currentUser(req);
-  checkAccess(getResource('loyalty_movements')!, actor, 'read');
+  checkFluxoEscrita(getResource('loyalty_movements')!, actor, 'update');
   const escopo = escopoDe(req);
   const body = (req.body ?? {}) as Row;
   const programaId = idDe(body.programa_id, 'Programa');
@@ -235,7 +235,7 @@ export async function saldoFidelidade(req: Request, res: Response) {
  */
 export async function expirarPontosFidelidade(req: Request, res: Response) {
   const actor = currentUser(req);
-  checkAccess(getResource('loyalty_movements')!, actor, 'read');
+  checkFluxoEscrita(getResource('loyalty_movements')!, actor, 'update');
   const escopo = escopoDe(req);
   const s = getStore();
   const body = (req.body ?? {}) as Row;
@@ -300,7 +300,7 @@ export async function expirarPontosFidelidade(req: Request, res: Response) {
  */
 export async function estornarPontosVenda(req: Request, res: Response) {
   const actor = currentUser(req);
-  checkAccess(getResource('loyalty_movements')!, actor, 'read');
+  checkFluxoEscrita(getResource('loyalty_movements')!, actor, 'update');
   const escopo = escopoDe(req);
   const s = getStore();
   const body = (req.body ?? {}) as Row;
@@ -345,7 +345,7 @@ export async function estornarPontosVenda(req: Request, res: Response) {
  */
 export async function apurarComissaoAfiliado(req: Request, res: Response) {
   const actor = currentUser(req);
-  checkAccess(getResource('affiliate_commissions')!, actor, 'read');
+  checkFluxoEscrita(getResource('affiliate_commissions')!, actor, 'update');
   const escopo = escopoDe(req);
   const partnershipId = idDe(req.params.partnershipId, 'Parceria');
   const s = getStore();
@@ -386,7 +386,7 @@ export async function apurarComissaoAfiliado(req: Request, res: Response) {
 export async function pagarComissaoAfiliado(req: Request, res: Response) {
   const actor = currentUser(req);
   // A comissão é append-only na API; o encaminhamento ao financeiro é server-side.
-  checkAccess(getResource('affiliate_commissions')!, actor, 'read');
+  checkFluxoEscrita(getResource('affiliate_commissions')!, actor, 'update');
   const escopo = escopoDe(req);
   const comissaoId = idDe(req.params.id, 'Comissão');
   const s = getStore();
@@ -449,7 +449,7 @@ export async function roiCampanha(req: Request, res: Response) {
 /** Recalcula as projeções de BI do período e devolve o que foi materializado. */
 export async function reconstruirBi(req: Request, res: Response) {
   const actor = currentUser(req);
-  checkAccess(getResource('bi_read_models')!, actor, 'read');
+  checkFluxoEscrita(getResource('bi_read_models')!, actor, 'update');
   const escopo = escopoDe(req);
   const periodo = periodoValido((req.body ?? {}).periodo);
   const s = getStore();

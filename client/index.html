@@ -23,7 +23,7 @@
       // o "flash" de tela clara em quem usa modo escuro. Mesma lógica de src/lib/theme.ts.
       (function () {
         try {
-          var pref = localStorage.getItem('brobond_theme') || 'dark';
+          var pref = localStorage.getItem('brobond_theme') || 'light';
           var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
           if (dark) document.documentElement.classList.add('dark');
         } catch (e) {}

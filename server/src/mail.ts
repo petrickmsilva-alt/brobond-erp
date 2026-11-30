@@ -8,12 +8,19 @@
 // server/src/urlPublica.ts, e enviarEmail() avisa no log se algum href relativo
 // aparecer aqui dentro.
 //
-// SMTP opcional (nodemailer — dependência instalada em server/package.json):
-//   SMTP_HOST=<servidor SMTP>  SMTP_PORT=587  SMTP_USER=<usuário SMTP>
-//   SMTP_PASS=<senha de app>  SMTP_FROM=<remetente>
-// Sem SMTP, nenhuma mensagem ou link secreto é registrado no console. Convites
-// podem ser entregues manualmente pelo administrador autenticado; recuperação
-// de senha exige SMTP ou suporte administrativo.
+// Dois transportes, nesta ordem de preferência:
+//
+//   1. HTTP (API compatível com a Resend) — necessário na Render, cujo plano
+//      free bloqueia tráfego de saída nas portas SMTP 25/465/587:
+//        MAIL_HTTP_URL=https://api.resend.com/emails  MAIL_HTTP_KEY=<chave>
+//        MAIL_HTTP_FROM=ERP <nao-responda@dominio>
+//   2. SMTP (nodemailer):
+//        SMTP_HOST=<servidor SMTP>  SMTP_PORT=587  SMTP_USER=<usuário SMTP>
+//        SMTP_PASS=<senha de app>  SMTP_FROM=<remetente>
+//
+// Sem transporte configurado, nenhuma mensagem ou link secreto é registrado no
+// console. Convites podem ser entregues manualmente pelo administrador
+// autenticado; recuperação de senha exige um transporte ou suporte.
 // ============================================================
 import { createRequire } from 'node:module';
 import { hostInterno } from './urlPublica';
@@ -22,6 +29,49 @@ const require = createRequire(import.meta.url);
 
 export function smtpConfigurado(): boolean {
   return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS && process.env.SMTP_PORT);
+}
+/** Provedor HTTP configurado (API compatível com a Resend: {from,to,subject,html,text}). */
+export function mailHttpConfigurado(): boolean {
+  return Boolean(process.env.MAIL_HTTP_KEY && (process.env.MAIL_HTTP_URL || process.env.MAIL_HTTP_FROM));
+}
+/** Existe ALGUM transporte de e-mail utilizável (HTTP tem prioridade sobre SMTP). */
+export function emailConfigurado(): boolean {
+  return mailHttpConfigurado() || smtpConfigurado();
+}
+function remetenteEmail(): string | undefined {
+  return process.env.MAIL_HTTP_FROM || process.env.SMTP_FROM || process.env.SMTP_USER;
+}
+/**
+ * Envia pela API HTTP. Erros do provedor não são registrados crus: a resposta
+ * pode conter a chave ou o destinatário.
+ */
+async function enviarPorHttp(msg: EmailMsg, texto: string): Promise<'enviado' | 'nao_enviado'> {
+  const url = process.env.MAIL_HTTP_URL || 'https://api.resend.com/emails';
+  try {
+    const resposta = await fetch(url, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${process.env.MAIL_HTTP_KEY}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: remetenteEmail(),
+        to: [msg.to],
+        subject: msg.assunto,
+        html: msg.html,
+        text: texto,
+      }),
+      signal: AbortSignal.timeout(Number(process.env.MAIL_HTTP_TIMEOUT_MS) || 10_000),
+    });
+    if (!resposta.ok) {
+      console.warn(`[mail] Provedor HTTP recusou o envio (status ${resposta.status}); mensagem não enviada.`);
+      return 'nao_enviado';
+    }
+    return 'enviado';
+  } catch {
+    console.warn('[mail] Falha de rede/timeout no provedor HTTP; mensagem não enviada.');
+    return 'nao_enviado';
+  }
 }
 
 type EmailMsg = { to: string; assunto: string; html: string };
@@ -92,6 +142,12 @@ function criarTransporteSmtp(): any | null {
     return null;
   }
   const port = Number(process.env.SMTP_PORT) || 587;
+  // A Render bloqueia saída em 25/465/587 nos web services free. O aviso é
+  // emitido uma vez por criação de transporte, sem derrubar o boot: quem
+  // estiver no free deve usar o transporte HTTP (MAIL_HTTP_*).
+  if (process.env.RENDER && [25, 465, 587].includes(port) && !process.env.MAIL_HTTP_KEY) {
+    console.warn(`⚠️  [mail] SMTP na porta ${port} é bloqueado pela Render no plano free; configure MAIL_HTTP_URL/MAIL_HTTP_KEY.`);
+  }
   return nodemailer.createTransport({
     host: process.env.SMTP_HOST,
     port,
@@ -123,9 +179,9 @@ export async function verificarConexaoSmtp(): Promise<VerificacaoSmtp> {
   }
 }
 
-/** Envia por SMTP; sem transporte funcional, não registra mensagem nem destinatário. */
+/** Envia por HTTP ou SMTP; sem transporte funcional, não registra mensagem nem destinatário. */
 export async function enviarEmail(msg: EmailMsg): Promise<'enviado' | 'nao_enviado'> {
-  const cfg = smtpConfigurado();
+  const cfg = emailConfigurado();
   const quebrados = linksQueNaoAbrem(msg.html);
   if (quebrados.length) {
     console.warn(
@@ -136,9 +192,10 @@ export async function enviarEmail(msg: EmailMsg): Promise<'enviado' | 'nao_envia
   }
   const texto = msg.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   if (!cfg) {
-    console.warn('[mail] SMTP não configurado; mensagem não enviada.');
+    console.warn('[mail] Nenhum transporte de e-mail configurado; mensagem não enviada.');
     return 'nao_enviado';
   }
+  if (mailHttpConfigurado()) return enviarPorHttp(msg, texto);
   try {
     const transporter = criarTransporteSmtp();
     if (!transporter) {
@@ -146,7 +203,7 @@ export async function enviarEmail(msg: EmailMsg): Promise<'enviado' | 'nao_envia
       return 'nao_enviado';
     }
     await transporter.sendMail({
-      from: process.env.SMTP_FROM || process.env.SMTP_USER,
+      from: remetenteEmail(),
       to: msg.to,
       subject: msg.assunto,
       html: msg.html,

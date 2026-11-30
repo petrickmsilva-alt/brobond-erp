@@ -169,7 +169,10 @@ const ROTAS_ADMIN: RotaAdmin[] = [
   { metodo: 'GET', rota: '/admin/scheduled/run', adminOnly: true, nota: 'dispara relatórios/rotinas (handler já exigia admin)' },
   // POST /admin/scheduled/cron: contrato PRÓPRIO (Bearer CRON_SECRET, fora do requireAuth). Testado abaixo.
   { metodo: 'GET', rota: '/admin/notificacoes/status', adminOnly: true, nota: 'status/infra de notificações' },
-  { metodo: 'GET', rota: '/admin/ws/status', adminOnly: true, nota: 'status do WebSocket/salas' },
+  // /admin/ws/status foi removida na Fase 1 junto com o canal Socket.IO (sem
+  // consumidores). No lugar, a lista cobre a reconciliação de webhooks, que
+  // antes da Fase 1 respondia 200 até para anônimos (achado crítico).
+  { metodo: 'POST', rota: '/admin/webhooks/reconciliacao', adminOnly: true, nota: 'reconciliação de webhooks legados (Fase 1: saiu de fora do requireAuth)' },
   { metodo: 'GET', rota: '/admin/backup/info', adminOnly: true, nota: 'resumo do banco/backup' },
   { metodo: 'GET', rota: '/admin/backup', adminOnly: true, nota: 'dump SQL (handler já exigia admin)' },
   { metodo: 'GET', rota: '/admin/backup/xlsx', adminOnly: true, nota: 'planilha completa (handler já exigia admin)' },

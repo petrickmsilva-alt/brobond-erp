@@ -79,6 +79,12 @@ export const pool: Pool | null = databaseUrl
       max: Number(process.env.PG_POOL_MAX) || 10,
       connectionTimeoutMillis: parseEnvInt('PG_CONNECT_TIMEOUT', 10_000, 50, 120_000),
       idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT) || 30000,
+      // PERF-02 — teto para consulta travada: sem isso, uma consulta presa
+      // segura a conexão para sempre e, com max 10, o pool esgota.
+      // A sessão de MIGRAÇÃO zera os dois limites logo após conectar (DDL
+      // longa não pode ser abortada no meio do boot).
+      statement_timeout: parseEnvInt('PG_STATEMENT_TIMEOUT', 30_000, 1_000, 600_000),
+      idle_in_transaction_session_timeout: parseEnvInt('PG_IDLE_TX_TIMEOUT', 60_000, 1_000, 600_000),
       // TCP keep-alive: Neon e PgBouncer derrubam conexões ociosas. Sem isso, a
       // primeira consulta depois de um período parado paga reconexão + TLS
       // (dezenas/centenas de ms) no meio da requisição do usuário.
@@ -547,6 +553,15 @@ export async function migrate(opts: MigrateOptions = {}): Promise<void> {
       }
 
       await candidate.query('SELECT 1');
+      // DDL de migração pode levar minutos (CREATE INDEX em tabela grande).
+      // O teto global do pool vale para a API; o boot roda sem limite de
+      // statement para não ser abortado no meio de uma migração.
+      try {
+        await candidate.query('SET statement_timeout = 0');
+        await candidate.query('SET idle_in_transaction_session_timeout = 0');
+      } catch (e) {
+        logger.warn('⚠️  Não foi possível relaxar timeouts da sessão de migração:', sanitizarMensagemErro(e));
+      }
 
       // Não adquirir advisory lock de sessão aqui. Em Neon/PgBouncer com
       // transaction pooling, lock/unlock de sessão pode atingir backends

@@ -24,7 +24,7 @@ import { currentUser } from '../auth';
 import { escopoDoAtor } from '../empresa';
 import { getResource } from '../resources';
 import { enfileirarOutbox } from './outbox';
-import { enviarEmail, smtpConfigurado, escaparHtml, corpoEmail, blocoLinkEmail } from '../mail';
+import { enviarEmail, emailConfigurado, escaparHtml, corpoEmail, blocoLinkEmail } from '../mail';
 import { log } from '../log';
 import type { Row, Tx } from '../store';
 import { nomesProdutos } from './grade';
@@ -512,10 +512,10 @@ type ResultadoAdapter = {
 async function adapterEmail(row: Row, dados: DadosPedidoNotificacao): Promise<ResultadoAdapter> {
   const evento = String(row.evento) as EventoNotificacao;
   const naoConfigurado = motivoNaoConfigurado('EMAIL', evento);
-  if (naoConfigurado || !smtpConfigurado()) return { estado: 'PENDENTE', erro: naoConfigurado ?? 'NÃO CONFIGURADO: SMTP incompleto.', providerStatus: 'NAO_CONFIGURADO' };
+  if (naoConfigurado || !emailConfigurado()) return { estado: 'PENDENTE', erro: naoConfigurado ?? 'NÃO CONFIGURADO: transporte de e-mail incompleto (SMTP ou MAIL_HTTP_*).', providerStatus: 'NAO_CONFIGURADO' };
   const { assunto, html } = montarEmailPedido(evento, dados);
   const resultado = await enviarEmail({ to: String(row.destinatario), assunto, html });
-  if (resultado !== 'enviado') return { estado: 'PENDENTE', erro: 'Transporte SMTP indisponível no momento; nova tentativa agendada.' };
+  if (resultado !== 'enviado') return { estado: 'PENDENTE', erro: 'Transporte de e-mail indisponível no momento; nova tentativa agendada.' };
   return { estado: 'ENVIADO', providerStatus: 'SMTP_ACCEPTED' };
 }
 

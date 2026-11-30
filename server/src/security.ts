@@ -188,6 +188,17 @@ export type RateBucket = 'login' | 'reset' | 'mfa' | 'convite' | 'reauth' | 'pai
 const WINDOW_MS = Number(process.env.LOGIN_WINDOW_MS) || 15 * 60_000; // 15 min
 const MAX_ATTEMPTS = Number(process.env.LOGIN_MAX_ATTEMPTS) || 5;
 
+/**
+ * IP do cliente para rate limit e registro de decisão.
+ *
+ * Usa `req.ip` (Express), que respeita a configuração explícita de
+ * `trust proxy` (TRUST_PROXY em render.yaml). O header `X-Forwarded-For` cru
+ * NUNCA é lido aqui: sem proxy confiável, o cliente escolheria a própria chave
+ * do rate limit enviando o header, anulando o limite.
+ */
+export function ipDoRequisitante(req: Request): string {
+  return String(req.ip || req.socket?.remoteAddress || '?');
+}
 export function rateWindowMs(): number {
   return WINDOW_MS;
 }

@@ -15,7 +15,7 @@
 //   NOTIFICAR_OP_CONCLUIDA=true (padrão: false)
 //   NOTIFICAR_PEDIDO=true       (padrão: false)
 // ============================================================
-import { enviarEmail, smtpConfigurado, verificarConexaoSmtp } from './mail';
+import { enviarEmail, emailConfigurado, smtpConfigurado, verificarConexaoSmtp } from './mail';
 import { destinosPorEmpresa } from './destinatariosEmpresa';
 import { currentUser } from './auth';
 import type { Request, Response } from 'express';
@@ -274,7 +274,7 @@ export async function notificarLembreteCrm(params: {
   lead: string | null;
   oportunidade: string | null;
 }, enviador: EnviadorNotificacao = enviarEmail): Promise<boolean> {
-  if (enviador === enviarEmail && !smtpConfigurado()) return false;
+  if (enviador === enviarEmail && !emailConfigurado()) return false;
   const quando = params.quando ? new Date(String(params.quando)) : null;
   const quandoTxt = quando && !Number.isNaN(quando.getTime()) ? quando.toLocaleString('pt-BR') : '—';
   const alvo = params.oportunidade ?? params.lead ?? 'sem vínculo';
@@ -326,6 +326,7 @@ export async function verificarAlertasEstoque(): Promise<{ produtos: number; ins
 export function notificacoesStatus() {
   return {
     smtp_configurado: smtpConfigurado(),
+    email_configurado: emailConfigurado(),
     // R-12: a lista global não é exposta. Destinatários são por empresa (vínculo + vigência + RBAC).
     escopo_destinatarios: 'por_empresa',
     candidatos_configurados: destinatarios().length,
