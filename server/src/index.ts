@@ -6,7 +6,7 @@ import cors from 'cors';
 import compression from 'compression';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bootFailure, dbBootState, dbConnectionEstablished, dbStatus, hasDatabaseUrl, isDbConnected, isDbDegraded, migrate, migrationError, query as queryDb } from './db';
+import { bootFailure, dbBootState, dbConnectionEstablished, dbStatus, hasDatabaseUrl, isDbConnected, isDbDegraded, migrate, migrationError, query as queryDb, sanitizarMensagemErro } from './db';
 import {
   ADMIN_EMAIL,
   changePassword,
@@ -62,7 +62,7 @@ import { assertProductionSecrets, bancoAusenteEmProducao, bloquearSenhaProvisori
 import { initSentry, log, reportarErro } from './log';
 import { requestObservability } from './observability';
 import { iniciarColetaDeProcesso, instrumentarFetchGlobal, prometheus, registrarFrontend, snapshot } from './metrics';
-import { smtpConfigurado } from './mail';
+import { emailConfigurado, mailHttpConfigurado, smtpConfigurado } from './mail';
 import { carregarOrigemDoBanco, revisarConfiguracaoOrigem, statusOrigemAsync } from './urlPublica';
 import { obterEnderecoPublico, removerEnderecoPublico, salvarEnderecoPublico } from './configSistema';
 import { estoqueDisponivel, estoqueGrade, estornarMovimentacao, fecharInventario, getInventarioDetalhe, listItensInventario, updateItensInventario, conferirContagemCiclica, aprovarContagemCiclica, cancelarContagemCiclica } from './estoque';
@@ -476,7 +476,6 @@ import {
   negociosResumo,
   negociosVendaManual,
 } from './negocios';
-import { initWebSocket, wsStatus } from './websocket';
 import { concederEmpresa, configurarAlcadaCompra, empresaAtiva, listarEmpresasDoUsuario, revogarEmpresa, trocarEmpresaAtiva } from './empresasApi';
 import { createServer } from 'node:http';
 
@@ -608,6 +607,15 @@ let appReady = false;
 // ----------------------------------------------------------------------------
 // Público
 // ----------------------------------------------------------------------------
+// Liveness (processo vivo, porta aberta) — NÃO consulta o banco.
+// É o health check da Render (render.yaml): durante uma migração longa o
+// processo está saudável e não deve ser reiniciado. A prontidão do banco
+// continua em /api/health, que segue respondendo 503 até a migração concluir
+// (contrato "nunca 200 sem banco pronto" preservado para monitores de negócio).
+app.get('/api/health/live', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, processo: processStarted ? 'iniciado' : 'iniciando', version: VERSION });
+});
 app.get('/api/health', (_req, res) => {
   // PROD-DB-01.2 / Boot resilience — estados explícitos (nunca 200 sem banco
   // obrigatório pronto):
@@ -773,7 +781,12 @@ async function aguardarProntidao(limiteMs: number): Promise<boolean> {
 }
 
 async function bloqueioDeProntidao(req: Request, res: Response, next: NextFunction) {
-  if (req.path === '/api/health') return next();
+  // Liveness nunca espera banco (ver /api/health/live).
+  if (req.path === '/api/health' || req.path === '/api/health/live') return next();
+  // O front (HTML, JS, CSS, service worker) não depende do banco. Servir os
+  // estáticos durante a migração de boot evita 503 em massa no navegador; a
+  // API continua bloqueada até a prontidão.
+  if ((req.method === 'GET' || req.method === 'HEAD') && !req.path.startsWith('/api/')) return next();
   // R-3: produção sem DATABASE_URL não atende negócio (defesa além do boot).
   if (bancoAusenteEmProducao(process.env, hasDatabaseUrl())) {
     return res.status(503).json({ error: 'Banco de dados obrigatório em produção não configurado.' });
@@ -862,8 +875,6 @@ app.post('/api/print/agent/jobs/:id/lease', autenticarAgente, exigirNonceAgente,
 // Montado ANTES da guarda de sessão: sessão de usuário não entra aqui.
 // `/cron` executa só o processo `relatorios`; `/cron/:processo` executa um processo por chamada.
 // Recorrências financeiras não têm rota de cron (somente /api/admin/financeiro/recorrencias, com confirmação).
-// Reconciliação de webhooks legados (Fase 4.3): dry-run por padrão; aplicar exige confirmação.
-app.post('/api/admin/webhooks/reconciliacao', wrap(reconciliarWebhooksLegados));
 app.post('/api/admin/scheduled/cron', wrap(cronScheduled));
 app.post('/api/admin/scheduled/cron/:processo', wrap(cronProcesso));
 
@@ -972,6 +983,11 @@ app.post('/api/metrics/frontend', wrap(async (req: Request, res: Response) => {
 // autenticado recebe 403. O acesso de emergência (id 0) NÃO alcança este
 // prefixo: o guard de emergência acima o barra antes.
 app.use('/api/admin', requireRole('admin'));
+// Reconciliação de webhooks legados (Fase 4.3): dry-run por padrão; aplicar
+// exige confirmação. Montada DEPOIS de requireAuth + requireRole('admin') de
+// propósito: antes da Fase 1 ela vivia acima do requireAuth e respondia 200
+// (inclusive no modo "aplicar") para qualquer cliente anônimo.
+app.post('/api/admin/webhooks/reconciliacao', wrap(reconciliarWebhooksLegados));
 
 app.get('/api/auth/me', me);
 app.post('/api/auth/change-password', wrap(changePassword));
@@ -1045,6 +1061,8 @@ app.get(
       version: VERSION,
       user: currentUser(req),
       smtp: { configurado: smtpConfigurado() },
+      email_http: { configurado: mailHttpConfigurado() },
+      email: { configurado: emailConfigurado() },
       // Origem usada nos links de e-mail (convite/redefinição). APP_URL ausente
       // significa link derivado da requisição; `aviso` vem preenchido quando isso
       // pode resultar em URL inválida para quem recebeu o e-mail.
@@ -1669,8 +1687,6 @@ app.post('/api/commerce/woocommerce/lojas/:store/divergencias/:id/corrigir', wra
 app.get('/api/commerce/omnichannel/painel', wrap(painelOmnichannelHandler));
 app.post('/api/commerce/omnichannel/reconciliar', wrap(reconciliarOmnichannelHandler));
 
-// WebSocket status
-app.get('/api/admin/ws/status', (_req, res) => res.json(wsStatus()));
 
 // Cockpit da Produção — KPIs das OPs (antes das rotas genéricas)
 app.get('/api/producao/painel', wrap(producaoPainel));
@@ -1909,7 +1925,6 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
 async function start() {
   const port = Number(process.env.PORT) || 3001;
   const httpServer = createServer(app);
-  initWebSocket(httpServer);
 
   // Render only considers a deployment ready after it can connect to PORT.
   // Start listening before database migrations and other boot tasks: a slow or
@@ -2020,6 +2035,21 @@ async function start() {
   console.log(`🔐 Administrador: ${ADMIN_EMAIL}`);
 }
 
+// Rede de segurança do processo. Sem estes handlers, uma rejeição não tratada
+// derrubava a instância sem log estruturado e sem distinguir falha de boot de
+// falha em timer/worker.
+process.on('unhandledRejection', (motivo) => {
+  log.error('unhandled_rejection', { erro: sanitizarMensagemErro(motivo) });
+  reportarErro(motivo, { origem: 'unhandledRejection' });
+});
+process.on('uncaughtException', (erro) => {
+  log.error('uncaught_exception', { erro: sanitizarMensagemErro(erro) });
+  reportarErro(erro, { origem: 'uncaughtException' });
+  // Estado após exceção síncrona não capturada é indefinido: encerra de forma
+  // controlada (a plataforma reinicia) em vez de seguir servindo pela metade.
+  process.exitCode = 1;
+  setTimeout(() => process.exit(1), 1_000).unref?.();
+});
 start().catch((e) => {
   console.error('Falha ao iniciar:', e);
   process.exit(1);
