@@ -408,7 +408,7 @@ export async function query<T extends Record<string, any> = any>(
 }
 
 /** Executa `fn` dentro de uma transação. */
-export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>, isolation: 'read committed' | 'repeatable read' | 'serializable' = 'serializable'): Promise<T> {
+export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>, isolation: 'read committed' | 'repeatable read' | 'serializable' = 'read committed'): Promise<T> {
   if (!pool) throw new Error('NO_DB');
   const client = await pool.connect();
   try {

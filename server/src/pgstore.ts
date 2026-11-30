@@ -395,7 +395,7 @@ export class PgStore implements Store {
   readonly kind = 'postgres' as const;
 
   transaction<T>(fn: (tx: Tx) => Promise<T>, options?: TransactionOptions): Promise<T> {
-    return withTransaction((client: PoolClient) => fn(client), options?.isolation || 'serializable');
+    return withTransaction((client: PoolClient) => fn(client), options?.isolation || 'read committed');
   }
 
   async list(r: Resource, p: ListParams, tx?: Tx): Promise<ListResult> {
