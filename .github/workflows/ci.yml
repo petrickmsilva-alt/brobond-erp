@@ -6,9 +6,18 @@ on:
   push:
     branches: ['**']
   pull_request:
+# Um run novo do mesmo ref cancela o anterior: sem isso, pushes em sequência
+# mantêm runs antigos consumindo minutos de runner até o fim.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+# O workflow só lê o repositório; não precisa de escrita de token.
+permissions:
+  contents: read
 jobs:
   verificar:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -83,6 +92,7 @@ jobs:
   # Postgres de verdade (o modo demonstração não tem isolamento por transação).
   testes-postgres:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     services:
       postgres:
         # Versão oficial das evidências ERP-02.1; manter alinhada ao PostgreSQL local 16.14.

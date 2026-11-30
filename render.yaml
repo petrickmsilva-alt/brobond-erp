@@ -49,15 +49,26 @@ services:
     # installs the server runtime (including tsx) before the start command.
     rootDir: .
     plan: free
-    buildCommand: npm install --include=dev && npm run build
+    # `--include=dev` é necessário para o Vite; `npm prune --omit=dev` remove
+    # Vite/Tailwind/PostCSS da imagem final (o runtime usa apenas dependencies,
+    # incluindo o tsx).
+    buildCommand: npm install --include=dev && npm run build && npm prune --omit=dev
     startCommand: npm --workspace server start
-    healthCheckPath: /api/health
+    # Liveness (processo + porta), não prontidão do banco: durante uma migração
+    # longa o processo está saudável e não deve ser reiniciado. A prontidão do
+    # banco continua exposta em /api/health (503 até concluir).
+    healthCheckPath: /api/health/live
     envVars:
       - key: NODE_ENV
         value: production
       - key: PORT
         value: 10000
       - key: DATABASE_URL
+        sync: false
+      # Token do cron externo (POST /api/admin/scheduled/cron). Sem ele o cron
+      # responde 503 e as filas dependentes de cron não rodam. Valor somente
+      # no painel/secret manager.
+      - key: CRON_SECRET
         sync: false
       # GitHub App já existente; valores somente no painel/secret manager.
       - key: GITHUB_APP_ID
