@@ -25,7 +25,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -121,22 +121,39 @@ async function esperarHealth(baseUrl: string, pred: (h: { status: number; body: 
   return last;
 }
 
-/** Handshake WebSocket (Socket.IO) com o token no query — devolve se conectou. */
-async function wsHandshake(baseUrl: string, token: string): Promise<{ connected: boolean; detail: string }> {
-  const { default: WebSocket } = await import('ws');
-  const url = `${baseUrl.replace(/^http/, 'ws')}/socket.io/?EIO=4&transport=websocket&token=${encodeURIComponent(token)}`;
+/**
+ * Tenta um upgrade WebSocket cru em /socket.io/ com o token no query.
+ * A Fase 1 removeu o canal Socket.IO (sem consumidores reais no cliente), então
+ * o servidor NUNCA pode responder "101 Switching Protocols" — com ou sem token.
+ */
+async function tentarUpgradeWebSocket(baseUrl: string, token: string): Promise<{ aceito: boolean; status: string }> {
+  const alvo = new URL(baseUrl);
+  const host = alvo.hostname;
+  const port = Number(alvo.port || 80);
   return await new Promise((resolve) => {
-    const ws = new WebSocket(url);
-    let settled = false;
-    const done = (r: { connected: boolean; detail: string }) => { if (!settled) { settled = true; try { ws.close(); } catch { /* ignore */ } resolve(r); } };
-    ws.on('message', (data: any) => {
-      const s = String(data);
-      if (s.startsWith('0')) { try { ws.send('40'); } catch { /* ignore */ } }
-      else if (s.startsWith('40')) done({ connected: true, detail: s.slice(0, 80) });
-      else if (s.startsWith('44')) done({ connected: false, detail: s.slice(0, 120) });
+    const socket = connect(port, host, () => {
+      socket.write(
+        `GET /socket.io/?EIO=4&transport=websocket&token=${encodeURIComponent(token)} HTTP/1.1\r\n` +
+        `Host: ${host}:${port}\r\n` +
+        'Upgrade: websocket\r\nConnection: Upgrade\r\n' +
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'
+      );
     });
-    ws.on('error', (e: any) => done({ connected: false, detail: String(e?.message || e) }));
-    setTimeout(() => done({ connected: false, detail: 'timeout' }), 8_000);
+    let buffer = '';
+    let settled = false;
+    const fim = (r: { aceito: boolean; status: string }) => {
+      if (settled) return;
+      settled = true;
+      try { socket.destroy(); } catch { /* ignore */ }
+      resolve(r);
+    };
+    socket.on('data', (d) => {
+      buffer += String(d);
+      if (buffer.includes('\r\n')) fim({ aceito: /^HTTP\/1\.[01] 101/i.test(buffer), status: buffer.split('\r\n')[0] });
+    });
+    socket.on('error', (e: any) => fim({ aceito: false, status: `erro: ${e?.code || e?.message || e}` }));
+    socket.on('close', () => fim({ aceito: false, status: 'conexão fechada sem resposta' }));
+    setTimeout(() => fim({ aceito: false, status: 'timeout' }), 8_000);
   });
 }
 
@@ -224,10 +241,10 @@ test('PROD-DB-01.3 — token de emergência limitado a diagnóstico (HTTP real +
     assert.ok(r.status === 403 || r.status === 503, `A: ${metodo} ${rota} deveria ser 403/503; veio ${r.status} (${r.text.slice(0, 160)})`);
     evidence.push(`A degradado: ${metodo} ${rota} → ${r.status}`);
   }
-  // WebSocket: o token de emergência pode abrir o canal (diagnóstico), mas não
-  // entra nas salas globais — coberto pelo fix em websocket.ts.
-  const wsA = await wsHandshake(a.baseUrl, tokenEmergencia);
-  evidence.push(`A degradado: WebSocket handshake emergência → ${wsA.connected ? 'conectado' : `recusado (${wsA.detail})`}`);
+  // WebSocket: o canal Socket.IO foi removido na Fase 1 — nenhum upgrade é aceito.
+  const wsA = await tentarUpgradeWebSocket(a.baseUrl, tokenEmergencia);
+  assert.equal(wsA.aceito, false, `A: upgrade WebSocket não pode ser aceito (${wsA.status})`);
+  evidence.push(`A degradado: upgrade WebSocket (canal removido) → recusado (${wsA.status})`);
   await stopServer(a.child);
 
   // ---------------------------------------------------------------------
@@ -249,9 +266,9 @@ test('PROD-DB-01.3 — token de emergência limitado a diagnóstico (HTTP real +
   assert.equal(desativarB.status, 401, `B: token de emergência NÃO pode desativar usuário após a recuperação; veio ${desativarB.status}`);
   const vendasB = await http(b.baseUrl, 'GET', '/vendas', tokenEmergencia);
   assert.equal(vendasB.status, 401, `B: token de emergência NÃO pode ver negócio após a recuperação; veio ${vendasB.status}`);
-  const wsB = await wsHandshake(b.baseUrl, tokenEmergencia);
-  assert.equal(wsB.connected, false, `B: WebSocket NÃO pode aceitar o token de emergência após a recuperação (${wsB.detail})`);
-  evidence.push(`B recuperado: token da queda → /auth/me ${meB.status}; /admin/notificacoes/status ${adminB.status}; /usuarios/:id/desativar ${desativarB.status}; /vendas ${vendasB.status}; WebSocket ${wsB.connected ? 'aceito' : 'recusado'}`);
+  const wsB = await tentarUpgradeWebSocket(b.baseUrl, tokenEmergencia);
+  assert.equal(wsB.aceito, false, `B: upgrade WebSocket não pode ser aceito após a recuperação (${wsB.status})`);
+  evidence.push(`B recuperado: token da queda → /auth/me ${meB.status}; /admin/notificacoes/status ${adminB.status}; /usuarios/:id/desativar ${desativarB.status}; /vendas ${vendasB.status}; upgrade WebSocket recusado (${wsB.status})`);
 
   // ---------------------------------------------------------------------
   // C. REGRESSÃO: login normal (sessão real) continua funcionando.
