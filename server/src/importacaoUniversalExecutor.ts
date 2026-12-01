@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import { createHash } from 'node:crypto';
 import { query as queryDb } from './db';
-import { currentUser } from './auth';
+import { currentUser, type AuthUser } from './auth';
 import { HttpError } from './errors';
 import { getResource, type Resource } from './resources';
 import { getStore, createRecord, lancarMovimentacaoDentro, escopoDe, type Actor } from './services';
@@ -33,6 +33,8 @@ type SheetRow={linhaOrigem:number;valores:Record<string,unknown>};
 type Mapping={aba:string;colunaOriginal:string;campoCanonico:string|null;ignorado?:boolean};
 type Relation={origemAba:string;destinoAba:string;campoOrigem:string;campoDestino:string;tipo:string;confirmado?:boolean};
 type Session={id:string;empresa_id:number;usuario_id:number;status:string;versao:number;sha256:string;interpretacao:any;reconciliacao:any;preview:any;inventario_abas:any[];resultado:any;arquivo_original:Buffer|Uint8Array|null;nome_arquivo:string};
+type ExecucaoLote={referencias:Set<string>};
+type OpcoesExecucao={lote?:ExecucaoLote};
 function mapRow(values:Record<string,unknown>,aba:string,mappings:Mapping[]){const out:Record<string,unknown>={};for(const m of mappings)if(m.aba===aba&&m.campoCanonico&&!m.ignorado&&values[m.colunaOriginal]!==undefined)out[m.campoCanonico]=values[m.colunaOriginal];return out;}
 export function buildExtraAttributes(values:Record<string,unknown>,aba:string,mappings:Mapping[]){const used=new Set(mappings.filter(m=>m.aba===aba&&m.campoCanonico&&!m.ignorado).map(m=>m.colunaOriginal));const ignored=new Set(mappings.filter(m=>m.aba===aba&&m.ignorado===true).map(m=>m.colunaOriginal));const extras:Record<string,unknown>={};for(const [k,v] of Object.entries(values))if(!used.has(k)&&!ignored.has(k)&&v!==null&&v!==undefined&&String(v).trim()!=='')extras[k]=v;return extras;}
 export function mergeExtraAttributes(existing:unknown,incoming:Record<string,unknown>):Record<string,unknown>{const preserved=existing&&typeof existing==='object'&&!Array.isArray(existing)?existing as Record<string,unknown>:{};return{...preserved,...incoming};}
@@ -100,7 +102,7 @@ async function auditImport(s:any,tx:Tx,actor:Actor,empresaId:number,r:Resource,r
  await s.audit({usuario_id:actor.id??null,usuario:actor.name,acao:'importar',recurso:r.key,registro_id:rowId,descricao:'Importação universal: '+source.operation,empresa_id:empresaId,dados:{sessao:source.sessionId,arquivo_sha256:source.sha,aba:source.sheet,linha:source.line,chave:source.key??null,operacao:source.operation}},tx);
 }
 
-export async function executarImportacaoUniversalHandler(req:Request,res:Response):Promise<void>{
+async function executarImportacaoUniversal(req:Request,res:Response,options:OpcoesExecucao={}):Promise<any>{
  const user=currentUser(req);if(!user)throw new HttpError(403,'Usuário sem empresa ativa para executar importação.');
  const empresaId=Number(user.empresa_id);if(!Number.isInteger(empresaId)||empresaId<=0)throw new HttpError(403,'Usuário sem empresa ativa para executar importação.');
  const id=String(req.params?.id||'');
@@ -115,7 +117,7 @@ export async function executarImportacaoUniversalHandler(req:Request,res:Respons
    if(!lock.rows.length)throw new HttpError(404,'Sessão não encontrada.');
    const session=lock.rows[0] as Session;
    if(session.status==='concluido'||session.status==='importado')return{alreadyCompleted:true,result:session.resultado,versao:Number(session.versao)};
-   if(session.status!=='aprovado')throw new HttpError(409,'Somente sessões aprovadas podem executar. Status atual: '+session.status);
+   if(session.status!=='aprovado'&&!(options.lote&&session.status==='importando'))throw new HttpError(409,'Somente sessões aprovadas podem executar. Status atual: '+session.status);
    const interpret=session.interpretacao||{},confirmed=interpret.mapeamentoConfirmado,recon=session.reconciliacao,approval=session.preview?.aprovacao;
    if(!confirmed||!recon||!approval?.hash||!Array.isArray(recon.divergencias))throw new HttpError(409,'Checkpoint de aprovação incompleto. Reconcile e aprove novamente.');
    const hash=hashAprovacaoImportacaoUniversal(session.id,empresaId,String(session.sha256),Number(approval.versao),confirmed,recon);
@@ -123,7 +125,7 @@ export async function executarImportacaoUniversalHandler(req:Request,res:Respons
    const blocking=recon.divergencias.filter((d:any)=>BLOQUEADORES.has(String(d.tipo)));
    const pendingDependencies=(recon.dependencias||[]).filter((d:any)=>['sku','variacao','estoque','preco','movimentacao'].includes(String(d.tipo))&&d.estado==='pendente'&&Array.isArray(d.bloqueios)&&d.bloqueios.length>0);
    if(blocking.length||pendingDependencies.length)throw new HttpError(409,'Importação bloqueada por divergências ou dependências pendentes.',{bloqueadores:blocking,dependencias:pendingDependencies});
-   const started=await tx.query(`UPDATE importacao_universal_sessoes SET status='importando',importacao_iniciada_em=COALESCE(importacao_iniciada_em,now()),atualizado_em=now() WHERE id=$1 AND empresa_id=$2 AND usuario_id=$3 AND status='aprovado' AND versao=$4 RETURNING id`,[id,empresaId,user.id,Number(session.versao)]);if(!started.rows.length)throw new HttpError(409,'A sessão perdeu o gate de execução; nenhuma gravação foi iniciada.');
+   const started=await tx.query(`UPDATE importacao_universal_sessoes SET status='importando',importacao_iniciada_em=COALESCE(importacao_iniciada_em,now()),atualizado_em=now() WHERE id=$1 AND empresa_id=$2 AND usuario_id=$3 AND ${options.lote?'status IN (\'aprovado\',\'importando\')':'status=\'aprovado\''} AND versao=$4 RETURNING id`,[id,empresaId,user.id,Number(session.versao)]);if(!started.rows.length)throw new HttpError(409,'A sessão perdeu o gate de execução; nenhuma gravação foi iniciada.');
    if(normalizarDestinoImportacao(interpret.destino)==='politica_comercial'){
     const {enfileirarExecucaoPoliticaComercial}=await import('./importacaoUniversalPolitica');
     const bytes=session.arquivo_original instanceof Buffer?session.arquivo_original:Buffer.from((session as any).arquivo_original||[]);
@@ -136,7 +138,8 @@ export async function executarImportacaoUniversalHandler(req:Request,res:Respons
      versao:Number(session.versao)+1};
    }
    const mappings:Mapping[]=confirmed.mapeamentos||[],entities:any[]=confirmed.entidades||[],relations:Relation[]=confirmed.relacionamentos||[];
-   const rowsBySheet=new Map<string,SheetRow[]>((session.inventario_abas||[]).map((a:any)=>[String(a.nome),Array.isArray(a.linhas)?a.linhas:[]]));
+   const incluirLinha=(aba:string,linha:number)=>!options.lote||options.lote.referencias.has(`${aba}::${linha}`);
+   const rowsBySheet=new Map<string,SheetRow[]>((session.inventario_abas||[]).map((a:any)=>[String(a.nome),(Array.isArray(a.linhas)?a.linhas:[]).filter((row:any)=>incluirLinha(String(a.nome),Number(row.linhaOrigem)))]));
    const types=['produto','sku','variacao','preco','estoque','movimentacao','cliente','fornecedor','insumo','tabela_generica'];
    const report:{total:number;criados:number;atualizados:number;ignorados:number;porEntidade:Record<string,{criados:number;atualizados:number;ignorados:number}>;linhas:any[];iniciadoEm:string;finalizadoEm?:string}={total:0,criados:0,atualizados:0,ignorados:0,porEntidade:{},linhas:[],iniciadoEm:new Date().toISOString()};
    for(const t of types)report.porEntidade[t]={criados:0,atualizados:0,ignorados:0};
@@ -152,6 +155,7 @@ export async function executarImportacaoUniversalHandler(req:Request,res:Respons
    const chavesHierarquia=new Set<string>();
    const familiasHierarquia:any[]=Array.isArray(planoHierarquia?.familias)?planoHierarquia.familias:[];
    const independentesHierarquia:any[]=Array.isArray(planoHierarquia?.independentes)?planoHierarquia.independentes:[];
+   if(options.lote&&familiasHierarquia.length)throw new HttpError(409,'Importação em lotes não pode dividir uma família hierárquica; use o executor atômico do adaptador.');
    const abasHierarquia=new Set<string>(Object.entries(planoHierarquia?.porAba??{})
     .filter(([aba,r]:any)=>r?.aplicavel&&r?.resolvida&&TIPOS_CATALOGO_HIERARQUIA.has(tipoEntidadePorAba.get(aba)??''))
     .map(([aba])=>aba));
@@ -463,6 +467,7 @@ export async function executarImportacaoUniversalHandler(req:Request,res:Respons
    report.finalizadoEm=new Date().toISOString();
    await s.audit({usuario_id:user.id,usuario:user.name,acao:'importar',recurso:'importacao_universal_sessoes',registro_id:null,descricao:'Importação universal concluída atomically',empresa_id:empresaId,dados:{sessionId:id,fileSha256:sessionMeta.sha,totais:report.porEntidade,summary:{total:report.total,created:report.criados,updated:report.atualizados,skipped:report.ignorados}}},tx);
    const resultPayload={version:1,sessionId:id,fileSha256:sessionMeta.sha,summary:{total:report.total,created:report.criados,updated:report.atualizados,skipped:report.ignorados},entities:report.porEntidade,rows:report.linhas,startedAt:report.iniciadoEm,finishedAt:report.finalizadoEm,atomic:true,idempotent:true};
+   if(options.lote)return{alreadyCompleted:false,result:resultPayload,versao:Number(session.versao)};
    const saved=await tx.query(`UPDATE importacao_universal_sessoes SET status='concluido',resultado=$4::jsonb,importacao_iniciada_em=COALESCE(importacao_iniciada_em,now()),importacao_finalizada_em=now(),versao=versao+1,atualizado_em=now(),erro=NULL WHERE id=$1 AND empresa_id=$2 AND usuario_id=$3 AND status='importando' AND versao=$5 RETURNING versao`,[id,empresaId,user.id,JSON.stringify(resultPayload),Number(session.versao)]);
    if(!saved.rows.length)throw new HttpError(409,'A sessão não pôde finalizar por alteração concorrente. A transação foi revertida.');
    return{alreadyCompleted:false,result:resultPayload,versao:Number(saved.rows[0].versao)};
@@ -470,9 +475,42 @@ export async function executarImportacaoUniversalHandler(req:Request,res:Respons
   res.json({id,status:completed.aguardandoJob?'processando':'concluido',idempotente:completed.alreadyCompleted===true,resultado:completed.result,versao:completed.versao,gravacaoAtomica:true,jobId:completed.jobId??null});
  }catch(error:any){
   const message=String(error?.message||error).slice(0,4000);
-  await queryDb(`UPDATE importacao_universal_sessoes SET status='falhou',erro=$4,resultado=COALESCE(resultado,'{}'::jsonb)||$5::jsonb,atualizado_em=now() WHERE id=$1 AND empresa_id=$2 AND usuario_id=$3 AND status IN ('aprovado','importando')`,[id,empresaId,user.id,message,JSON.stringify({version:1,atomicRollback:true,failedAt:new Date().toISOString(),error:message})]).catch(()=>undefined);
+  if(!options.lote)await queryDb(`UPDATE importacao_universal_sessoes SET status='falhou',erro=$4,resultado=COALESCE(resultado,'{}'::jsonb)||$5::jsonb,atualizado_em=now() WHERE id=$1 AND empresa_id=$2 AND usuario_id=$3 AND status IN ('aprovado','importando')`,[id,empresaId,user.id,message,JSON.stringify({version:1,atomicRollback:true,failedAt:new Date().toISOString(),error:message})]).catch(()=>undefined);
   throw error instanceof HttpError?error:new HttpError(500,'Importação universal falhou. A transação foi revertida.',{detalhe:message});
  }
+}
+
+export async function executarImportacaoUniversalHandler(req:Request,res:Response):Promise<void>{
+ const user=currentUser(req);const id=String(req.params?.id||'');
+ if(user&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)){
+  const sessionResult=await queryDb(`SELECT id,empresa_id,usuario_id,status,versao,interpretacao,reconciliacao,inventario_abas FROM importacao_universal_sessoes WHERE id=$1 AND empresa_id=$2 AND usuario_id=$3 LIMIT 1`,[id,Number(user.empresa_id),Number(user.id)]);
+  const session=sessionResult.rows[0];
+  const destino=normalizarDestinoImportacao(session?.interpretacao?.destino);
+  const planoHierarquia=session?.reconciliacao?.hierarquia??session?.interpretacao?.mapeamentoConfirmado?.hierarquia;
+  const hasHierarchyFamilies=Array.isArray(planoHierarquia?.familias)&&planoHierarquia.familias.length>0;
+  const totalLinhas=Array.isArray(session?.inventario_abas)?session.inventario_abas.reduce((total:number,aba:any)=>total+(Array.isArray(aba?.linhas)?aba.linhas.length:0),0):0;
+  const deveProcessarEmLotes=totalLinhas>1;
+  if(session&&destino!=='politica_comercial'&&!hasHierarchyFamilies&&deveProcessarEmLotes&&(session.status==='aprovado'||session.status==='importando')){
+   const {criarLotesImportacaoUniversal,listarLotesImportacaoUniversal}=await import('./importacaoUniversalLotes');
+   const transitioned=await queryDb(`UPDATE importacao_universal_sessoes SET status='importando',importacao_iniciada_em=COALESCE(importacao_iniciada_em,now()),atualizado_em=now() WHERE id=$1 AND empresa_id=$2 AND usuario_id=$3 AND status='aprovado' AND versao=$4 RETURNING id`,[id,Number(user.empresa_id),Number(user.id),Number(session.versao)]);
+   if(transitioned.rows.length||session.status==='importando'){
+    const lotes=await criarLotesImportacaoUniversal({sessaoId:id,empresaId:Number(user.empresa_id),usuarioId:Number(user.id),abas:Array.isArray(session.inventario_abas)?session.inventario_abas:[]});
+    const existentes=lotes.length?lotes:await listarLotesImportacaoUniversal(id,Number(user.empresa_id));
+    if(!existentes.length){
+     await queryDb(`UPDATE importacao_universal_sessoes SET status='concluido',resultado=$3::jsonb,importacao_finalizada_em=now(),versao=versao+1,atualizado_em=now() WHERE id=$1 AND empresa_id=$2 AND status='importando'`,[id,Number(user.empresa_id),JSON.stringify({version:1,sessionId:id,status:'concluido',lotes:{total:0}})]);
+    }
+    res.status(202).json({id,status:existentes.length?'processando':'concluido',idempotente:session.status==='importando',resultado:{sessionId:id,lotes:existentes.length},gravacaoAtomica:false});
+    return;
+   }
+  }
+ }
+ await executarImportacaoUniversal(req,res);
+}
+
+export async function executarImportacaoUniversalLote(input:{sessaoId:string;actor:AuthUser;referencias:Array<{aba:string;linha:number}>}):Promise<any>{
+ const req={params:{id:input.sessaoId},user:input.actor} as unknown as Request;
+ const res={json:(_value:unknown)=>undefined} as unknown as Response;
+ return executarImportacaoUniversal(req,res,{lote:{referencias:new Set(input.referencias.map((ref)=>`${ref.aba}::${ref.linha}`))}});
 }
 
 export async function retryImportacaoUniversalHandler(req:Request,res:Response):Promise<void>{

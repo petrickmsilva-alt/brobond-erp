@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { pool } from './db';
+import { pool, query as queryDb } from './db';
 import { enqueueAsyncJob, processOneAsyncJob, type AsyncJobHandler, type AsyncJobRow } from './asyncJobs';
+import { executarImportacaoUniversalLote } from './importacaoUniversalExecutor';
+import type { AuthUser } from './auth';
 
 export type ReferenciaLinhaImportacao = { aba: string; linha: number };
 export type PlanoLoteImportacao = {
@@ -97,6 +99,46 @@ export async function listarLotesImportacaoUniversal(sessaoId: string, empresaId
 }
 
 export type ProcessadorLoteImportacao = (lote: LoteImportacaoRow, job: AsyncJobRow) => Promise<unknown>;
+
+/** Processador oficial: usa o mesmo executor canônico, limitado ao checkpoint do lote. */
+export function criarProcessadorCanonicoImportacaoUniversal(): ProcessadorLoteImportacao {
+  return async (lote, job) => {
+    const usuario = await queryDb<{
+      id: number; nome: string; email: string; perfil: AuthUser['perfil']; empresa_id: number;
+    }>(
+      `SELECT id, nome, email, perfil, empresa_id FROM usuarios
+         WHERE id = $1 AND ativo = true LIMIT 1`,
+      [lote.usuario_id],
+    );
+    const row = usuario.rows[0];
+    if (!row || Number(row.empresa_id) !== Number(lote.empresa_id)) {
+      throw new Error('Usuário do lote não está ativo ou não pertence à empresa persistida.');
+    }
+    const actor: AuthUser = {
+      id: Number(row.id), name: String(row.nome), email: String(row.email), perfil: row.perfil,
+      empresa_id: Number(lote.empresa_id), empresas: [Number(lote.empresa_id)],
+      empresa_sessao: Number(lote.empresa_id), pode_consolidar: false, consolidar: false,
+    };
+    const resultado = await executarImportacaoUniversalLote({
+      sessaoId: String(lote.sessao_id), actor,
+      referencias: Array.isArray(lote.referencias) ? lote.referencias : [],
+    });
+    const resumo = await resumoLotesImportacaoUniversal(String(lote.sessao_id), Number(lote.empresa_id));
+    if (resumo.total > 0 && resumo.pendentes === 0 && resumo.falhos === 0) {
+      await queryDb(
+        `UPDATE importacao_universal_sessoes
+            SET status = 'concluido', resultado = $3::jsonb,
+                importacao_finalizada_em = COALESCE(importacao_finalizada_em, clock_timestamp()),
+                versao = versao + 1, atualizado_em = clock_timestamp(), erro = NULL
+          WHERE id = $1 AND empresa_id = $2 AND status = 'importando'`,
+        [lote.sessao_id, lote.empresa_id, JSON.stringify({
+          version: 1, sessionId: lote.sessao_id, status: 'concluido', lotes: resumo,
+        })],
+      );
+    }
+    return { ...((resultado as Record<string, unknown>) ?? {}), jobId: job.id, lotes: resumo };
+  };
+}
 
 /**
  * Adapta um processador de domínio ao worker durável. O handler de domínio roda
