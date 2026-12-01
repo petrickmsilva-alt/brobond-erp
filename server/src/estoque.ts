@@ -417,7 +417,7 @@ export async function updateItensInventario(req: Request, res: Response) {
         );
       }
       return { ok: true, alterados };
-    });
+    }, { isolation: 'serializable' });
     res.json(out);
   } catch (e) {
     throw toHttpError(e, RESOURCES.itens_inventario);
@@ -445,7 +445,7 @@ export async function conferirContagemCiclica(req: Request, res: Response) {
       await s.update(RESOURCES.inventarios, id, { contagem_status: 'CONFERIDA', conferido_por: actor.id || null, conferido_em: agora, aprovado_por: null, aprovado_em: null }, tx);
       await s.audit({ usuario_id: actor.id || null, usuario: actor.name, acao: 'editar', recurso: 'inventarios', registro_id: id, descricao: `Contagem cíclica #${id} conferida (${itens.rows.length} itens)`, dados: { itens: itens.rows.length }, empresa_id: empresaDoRegistroAudit(RESOURCES.inventarios, inv, actor) }, tx);
       return { ok: true, contagem_status: 'CONFERIDA', itens: itens.rows.length, conferido_em: agora };
-    });
+    }, { isolation: 'serializable' });
     res.json(result);
   } catch (error) { throw toHttpError(error, RESOURCES.inventarios); }
 }
@@ -469,7 +469,7 @@ export async function aprovarContagemCiclica(req: Request, res: Response) {
       await s.update(RESOURCES.inventarios, id, { contagem_status: 'APROVADA', aprovado_por: actor.id || null, aprovado_em: agora }, tx);
       await s.audit({ usuario_id: actor.id || null, usuario: actor.name, acao: 'editar', recurso: 'inventarios', registro_id: id, descricao: `Contagem cíclica #${id} aprovada para ajuste de estoque`, dados: { itens: itens.rows.length }, empresa_id: empresaDoRegistroAudit(RESOURCES.inventarios, inv, actor) }, tx);
       return { ok: true, contagem_status: 'APROVADA', aprovado_em: agora };
-    });
+    }, { isolation: 'serializable' });
     res.json(result);
   } catch (error) { throw toHttpError(error, RESOURCES.inventarios); }
 }
@@ -492,7 +492,7 @@ export async function cancelarContagemCiclica(req: Request, res: Response) {
       await s.update(RESOURCES.inventarios, id, { status: 'fechado', fechado_por: actor.name, fechado_em: agora, contagem_status: 'CANCELADA' }, tx);
       await s.audit({ usuario_id: actor.id || null, usuario: actor.name, acao: 'editar', recurso: 'inventarios', registro_id: id, descricao: `Plano de contagem cíclica #${id} cancelado; nenhum ajuste de estoque foi aplicado`, empresa_id: empresaDoRegistroAudit(RESOURCES.inventarios, inv, actor) }, tx);
       return { ok: true, contagem_status: 'CANCELADA', fechado_em: agora };
-    });
+    }, { isolation: 'serializable' });
     res.json(result);
   } catch (error) { throw toHttpError(error, RESOURCES.inventarios); }
 }
@@ -610,7 +610,7 @@ export async function fecharInventario(req: Request, res: Response) {
         tx
       );
       return { ok: true, ajustes, deslocados, fechado_em: new Date().toISOString() };
-    });
+    }, { isolation: 'serializable' });
     res.json(out);
   } catch (e) {
     throw toHttpError(e, RESOURCES.inventarios);
@@ -802,7 +802,7 @@ export async function estornarMovimentacao(req: Request, res: Response) {
         tipo_inverso: tipoInverso,
         quantidade_inversa: quantidadeInversa,
       };
-    });
+    }, { isolation: 'serializable' });
     res.json(result);
   } catch (e) {
     throw toHttpError(e, RESOURCES.movimentacoes);

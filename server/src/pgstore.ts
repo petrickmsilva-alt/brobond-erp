@@ -395,7 +395,7 @@ export class PgStore implements Store {
   readonly kind = 'postgres' as const;
 
   transaction<T>(fn: (tx: Tx) => Promise<T>, options?: TransactionOptions): Promise<T> {
-    return withTransaction((client: PoolClient) => fn(client), options?.isolation || 'serializable');
+    return withTransaction((client: PoolClient) => fn(client), options?.isolation || 'read committed');
   }
 
   async list(r: Resource, p: ListParams, tx?: Tx): Promise<ListResult> {
@@ -485,6 +485,19 @@ export class PgStore implements Store {
     }).join(' AND ');
     const res = await q(`SELECT * FROM ${r.table} WHERE ${cond} LIMIT 1`, params, tx);
     return res.rows[0] ?? null;
+  }
+
+  async findManyByIds(r: Resource, ids: number[], empresaId?: number, tx?: Tx): Promise<Row[]> {
+    const alvos = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))];
+    if (!alvos.length) return [];
+    const params: unknown[] = [alvos];
+    const predicates = ['id = ANY($1)'];
+    if (temEscopoEmpresa(r) && empresaId !== undefined) {
+      params.push(empresaId);
+      predicates.push(`empresa_id = $${params.length}`);
+    }
+    const res = await q(`SELECT * FROM ${r.table} WHERE ${predicates.join(' AND ')}`, params, tx);
+    return res.rows;
   }
 
   async countWhere(r: Resource, where: Payload, tx?: Tx): Promise<number> {

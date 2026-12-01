@@ -154,6 +154,8 @@ export interface Store {
   get(r: Resource, id: number, tx?: Tx): Promise<Row | null>;
   options(r: Resource, tx?: Tx): Promise<Option[]>;
   findOneWhere(r: Resource, where: Payload, tx?: Tx): Promise<Row | null>;
+  /** Lê vários IDs em uma única operação, opcionalmente recortada por empresa. */
+  findManyByIds(r: Resource, ids: number[], empresaId?: number, tx?: Tx): Promise<Row[]>;
   countWhere(r: Resource, where: Payload, tx?: Tx): Promise<number>;
   /**
    * UTILIZAÇÃO AGREGADA — quantas linhas de `r` referenciam cada id de `ids`

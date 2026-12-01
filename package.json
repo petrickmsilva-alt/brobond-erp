@@ -8,12 +8,17 @@
     "server",
     "client"
   ],
+  "engines": {
+    "node": ">=24 <25",
+    "npm": ">=10"
+  },
   "scripts": {
     "dev": "concurrently -k -n SERVER,CLIENT -c blue,green \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "npm --workspace server run dev",
     "dev:client": "npm --workspace client run dev",
     "install:all": "npm install",
     "build": "npm --workspace client run build",
+    "build:server": "npm --workspace server run build",
     "typecheck": "npm run typecheck:domain && npm --workspace server run typecheck && npm --workspace client run typecheck",
     "typecheck:domain": "npm --workspace @brobond/domain run typecheck",
     "test": "npm --workspace server test && npm --workspace client test",
@@ -51,6 +56,7 @@
     "@typescript-eslint/eslint-plugin": "^8.69.0",
     "@typescript-eslint/parser": "^8.69.0",
     "concurrently": "^9.1.0",
+    "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",

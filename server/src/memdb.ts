@@ -302,6 +302,15 @@ export class MemStore implements Store {
     return null;
   }
 
+  async findManyByIds(r: Resource, ids: number[], empresaId?: number): Promise<Row[]> {
+    const alvos = new Set(ids.filter((id) => Number.isInteger(id) && id > 0));
+    if (!alvos.size) return [];
+    return [...this.table(r.table).rows.values()]
+      .filter((row) => alvos.has(Number(row.id)))
+      .filter((row) => !temEscopoEmpresa(r) || empresaId === undefined || Number(row.empresa_id ?? EMPRESA_PADRAO) === empresaId)
+      .map((row) => ({ ...row }));
+  }
+
   async countWhere(r: Resource, where: Payload): Promise<number> {
     let n = 0;
     for (const row of this.table(r.table).rows.values()) {
