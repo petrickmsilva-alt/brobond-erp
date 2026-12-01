@@ -1,19 +1,19 @@
 {
-  "gerado_em": "2026-11-24T01:18:02.130Z",
+  "gerado_em": "2026-12-01T13:26:05.438Z",
   "fonte_de_verdade_do_schema": "db/schema.sql + db/migrations/*.sql (PostgreSQL); Prisma = bounded context do commerce",
   "migrations": {
-    "sql": 129,
-    "sql_com_conteudo": 129,
+    "sql": 133,
+    "sql_com_conteudo": 133,
     "prisma": 7
   },
   "tabelas": {
-    "total": 239,
-    "com_empresa_id": 218,
+    "total": 241,
+    "com_empresa_id": 219,
     "sem_empresa_id": 22,
-    "fora_do_prisma": 228
+    "fora_do_prisma": 230
   },
-  "indices": 670,
-  "constraints": 485,
+  "indices": 680,
+  "constraints": 496,
   "recursos": {
     "total": 199,
     "com_tabela": 199,
@@ -101,7 +101,7 @@
       "DELETE": 14,
       "PATCH": 3
     },
-    "publicas_por_desenho": 45,
+    "publicas_por_desenho": 46,
     "routers_montados": [
       {
         "base": "/api/operational-control",
@@ -215,20 +215,25 @@
   },
   "testes": {
     "server": {
-      "arquivos": 371,
-      "casos": 2991
+      "arquivos": 374,
+      "casos": 3003
     },
     "client": {
       "arquivos": 133,
       "casos": 1122
     },
-    "total": 4113
+    "total": 4125
   },
   "integracoes": {
     "arquivos_modules": 129,
     "arquivos_server_modules": 1
   },
   "achados": [
+    {
+      "nivel": "AVISO",
+      "regra": "TABELA_SEM_RECURSO",
+      "mensagem": "A tabela \"async_jobs\" tem empresa_id, mas nenhum recurso a expõe no CRUD genérico (escopo aplicado por endpoint próprio)."
+    },
     {
       "nivel": "AVISO",
       "regra": "TABELA_SEM_RECURSO",
@@ -283,6 +288,11 @@
       "nivel": "AVISO",
       "regra": "TABELA_SEM_RECURSO",
       "mensagem": "A tabela \"gateway_webhook_events\" tem empresa_id, mas nenhum recurso a expõe no CRUD genérico (escopo aplicado por endpoint próprio)."
+    },
+    {
+      "nivel": "AVISO",
+      "regra": "TABELA_SEM_RECURSO",
+      "mensagem": "A tabela \"importacao_universal_lotes\" tem empresa_id, mas nenhum recurso a expõe no CRUD genérico (escopo aplicado por endpoint próprio)."
     },
     {
       "nivel": "AVISO",
@@ -439,6 +449,7 @@
     "alert_rules",
     "aportes",
     "arquivos",
+    "async_jobs",
     "auditoria",
     "bi_read_models",
     "carga_politica_comercial_jobs",
@@ -547,6 +558,7 @@
     "gateway_webhook_events",
     "grade_tamanhos",
     "grades",
+    "importacao_universal_lotes",
     "importacao_universal_sessoes",
     "importacoes_nfe",
     "insumos",

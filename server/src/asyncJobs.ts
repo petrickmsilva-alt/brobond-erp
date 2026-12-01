@@ -103,10 +103,11 @@ export async function enqueueAsyncJob(input: {
 }
 
 /** Recolhe leases vencidos e reivindica atomicamente um único job disponível. */
-export async function claimAsyncJob(options: { workerId?: string; leaseMs?: number } = {}): Promise<{ job: AsyncJobRow; lease: AsyncJobLease } | null> {
+export async function claimAsyncJob(options: { workerId?: string; leaseMs?: number; tipo?: string | string[] } = {}): Promise<{ job: AsyncJobRow; lease: AsyncJobLease } | null> {
   const db = requirePool();
   const owner = options.workerId?.trim() || workerId;
   const leaseMs = Math.max(100, Math.min(1_800_000, Math.trunc(options.leaseMs ?? 30_000)));
+  const tipos = options.tipo ? (Array.isArray(options.tipo) ? options.tipo : [options.tipo]).map((tipo) => tipo.trim()).filter(Boolean) : null;
   const token = randomUUID();
   const client = await db.connect();
   try {
@@ -124,6 +125,7 @@ export async function claimAsyncJob(options: { workerId?: string; leaseMs?: numb
       `WITH candidato AS (
          SELECT id FROM async_jobs
           WHERE status = 'queued' AND disponivel_em <= clock_timestamp()
+            AND ($4::text[] IS NULL OR tipo = ANY($4::text[]))
           ORDER BY prioridade DESC, criado_em ASC, id ASC
           FOR UPDATE SKIP LOCKED LIMIT 1
        )
@@ -135,7 +137,7 @@ export async function claimAsyncJob(options: { workerId?: string; leaseMs?: numb
          FROM candidato c
         WHERE j.id = c.id
         RETURNING j.*`,
-      [owner, token, leaseMs],
+      [owner, token, leaseMs, tipos],
     );
     await client.query('COMMIT');
     const job = result.rows[0];
@@ -210,7 +212,7 @@ export async function getAsyncJob(id: string): Promise<AsyncJobRow | null> {
   return result.rows[0] ?? null;
 }
 
-export async function processOneAsyncJob(handlers: AsyncJobHandlers, options: { workerId?: string; leaseMs?: number } = {}): Promise<boolean> {
+export async function processOneAsyncJob(handlers: AsyncJobHandlers, options: { workerId?: string; leaseMs?: number; tipo?: string | string[] } = {}): Promise<boolean> {
   const claimed = await claimAsyncJob(options);
   if (!claimed) return false;
   const { job, lease } = claimed;
@@ -236,7 +238,7 @@ export async function processOneAsyncJob(handlers: AsyncJobHandlers, options: { 
   }
 }
 
-export async function processAsyncJobs(handlers: AsyncJobHandlers, options: { maxJobs?: number; workerId?: string; leaseMs?: number } = {}): Promise<{ processados: number; vazios: boolean }> {
+export async function processAsyncJobs(handlers: AsyncJobHandlers, options: { maxJobs?: number; workerId?: string; leaseMs?: number; tipo?: string | string[] } = {}): Promise<{ processados: number; vazios: boolean }> {
   const maxJobs = Math.max(1, Math.min(100, Math.trunc(options.maxJobs ?? 10)));
   let processados = 0;
   for (; processados < maxJobs; processados++) {
