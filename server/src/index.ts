@@ -75,6 +75,7 @@ import { exportarRecurso } from './export';
 import { analisarImportacaoUniversalHandler, recuperarSessaoImportacaoUniversalHandler, salvarMapeamentoImportacaoUniversalHandler, consultarImportacaoUniversalHandler, reconciliarImportacaoUniversalHandler, aprovarImportacaoUniversalHandler, modeloImportacaoUniversalHandler, statusImportacaoUniversalHandler } from './importacaoUniversalHandler';
 import { executarImportacaoUniversalHandler, retryImportacaoUniversalHandler } from './importacaoUniversalExecutor';
 import { processarFilaCargaComercial } from './cargaPoliticaComercial';
+import { criarProcessadorCanonicoImportacaoUniversal, processarProximoLoteImportacaoUniversal } from './importacaoUniversalLotes';
 import {
   aplicarPrecoFicha,
   cancelarOrdem,
@@ -2010,6 +2011,11 @@ async function start() {
       void processarFilaCargaComercial().catch(() => log.error('carga_politica_comercial_worker_error'));
     }, 5_000);
     filaCargaComercial.unref?.();
+    const filaImportacaoUniversal = setInterval(() => {
+      if (hasDatabaseUrl() && !isDbConnected()) return;
+      void processarProximoLoteImportacaoUniversal(criarProcessadorCanonicoImportacaoUniversal()).catch(() => log.error('importacao_universal_lote_worker_error'));
+    }, 5_000);
+    filaImportacaoUniversal.unref?.();
     const filaCommerce = setInterval(() => {
       if (hasDatabaseUrl() && !isDbConnected()) return;
       void processarComercioAgendado().then((result) => {
