@@ -2,19 +2,30 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) throw new Error('DATABASE_URL obrigatório para jobs assíncronos.');
-process.env.NODE_ENV = 'test';
-const { migrate, pool, query } = await import('../src/db');
-const jobs = await import('../src/asyncJobs');
-
-await migrate();
-const empresa = Number((await query('SELECT id FROM empresas ORDER BY id LIMIT 1')).rows[0]?.id);
-assert.ok(empresa, 'bootstrap deve criar uma empresa para o teste');
+const skip = databaseUrl ? false : 'requer DATABASE_URL (job testes-postgres do CI)';
+type AsyncJobsModule = typeof import('../src/asyncJobs');
+type Query = typeof import('../src/db')['query'];
+type Pool = typeof import('../src/db')['pool'];
+let query: Query;
+let pool: Pool;
+let jobs: AsyncJobsModule;
+let empresa = 0;
 const prefixo = `wave2-${Date.now()}-`;
+
+if (databaseUrl) {
+  process.env.NODE_ENV = 'test';
+  const db = await import('../src/db');
+  query = db.query;
+  pool = db.pool;
+  jobs = await import('../src/asyncJobs');
+  await db.migrate();
+  empresa = Number((await query('SELECT id FROM empresas ORDER BY id LIMIT 1')).rows[0]?.id);
+  assert.ok(empresa, 'bootstrap deve criar uma empresa para o teste');
+}
 
 function chave(nome: string): string { return `${prefixo}${nome}`; }
 
- test('jobs assíncronos: enqueue é idempotente por empresa, tipo e chave', async () => {
+test('jobs assíncronos: enqueue é idempotente por empresa, tipo e chave', { skip }, async () => {
   const primeiro = await jobs.enqueueAsyncJob({ empresaId: empresa, tipo: 'teste.idempotencia', idempotencyKey: chave('idem'), payload: { valor: 1 } });
   const segundo = await jobs.enqueueAsyncJob({ empresaId: empresa, tipo: 'teste.idempotencia', idempotencyKey: chave('idem'), payload: { valor: 2 } });
   assert.equal(segundo.id, primeiro.id);
@@ -22,7 +33,7 @@ function chave(nome: string): string { return `${prefixo}${nome}`; }
   assert.equal(segundo.status, 'queued');
 });
 
-test('jobs assíncronos: claim concorrente tem um único vencedor e conclusão é fenced', async () => {
+test('jobs assíncronos: claim concorrente tem um único vencedor e conclusão é fenced', { skip }, async () => {
   const criado = await jobs.enqueueAsyncJob({ empresaId: empresa, tipo: 'teste.concorrencia', idempotencyKey: chave('claim'), payload: { ok: true } });
   const claims = await Promise.all(Array.from({ length: 8 }, (_, i) => jobs.claimAsyncJob({ workerId: `teste-worker-${i}`, leaseMs: 10_000 })));
   const vencedores = claims.filter((x) => x?.job.id === criado.id);
@@ -32,7 +43,7 @@ test('jobs assíncronos: claim concorrente tem um único vencedor e conclusão �
   assert.equal((await jobs.getAsyncJob(criado.id))?.status, 'succeeded');
 });
 
-test('jobs assíncronos: lease expirado é retomado e token anterior não conclui', async () => {
+test('jobs assíncronos: lease expirado é retomado e token anterior não conclui', { skip }, async () => {
   const criado = await jobs.enqueueAsyncJob({ empresaId: empresa, tipo: 'teste.lease', idempotencyKey: chave('expiracao'), payload: {} });
   const antigo = await jobs.claimAsyncJob({ workerId: 'worker-antigo', leaseMs: 100 });
   assert.equal(antigo?.job.id, criado.id);
@@ -47,7 +58,7 @@ test('jobs assíncronos: lease expirado é retomado e token anterior não conclu
   assert.equal(final?.attempts, 2);
 });
 
-test('jobs assíncronos: retry respeita backoff e dead-letter no limite', async () => {
+test('jobs assíncronos: retry respeita backoff e dead-letter no limite', { skip }, async () => {
   const criado = await jobs.enqueueAsyncJob({ empresaId: empresa, tipo: 'teste.retry', idempotencyKey: chave('retry'), payload: {}, maxAttempts: 2 });
   const primeiro = await jobs.claimAsyncJob({ workerId: 'worker-retry-a', leaseMs: 10_000 });
   assert.equal(primeiro?.job.id, criado.id);
@@ -64,7 +75,7 @@ test('jobs assíncronos: retry respeita backoff e dead-letter no limite', async 
   assert.match(String(final?.ultimo_erro), /falha definitiva/);
 });
 
-test('jobs assíncronos: worker executa handler, registra resultado e envia erro não retryable para failed', async () => {
+test('jobs assíncronos: worker executa handler, registra resultado e envia erro não retryable para failed', { skip }, async () => {
   const sucesso = await jobs.enqueueAsyncJob({ empresaId: empresa, tipo: 'teste.handler', idempotencyKey: chave('handler-ok'), payload: { n: 7 } });
   const processados = await jobs.processOneAsyncJob({
     'teste.handler': async (job) => ({ dobro: Number(job.payload.n) * 2 }),
@@ -79,7 +90,7 @@ test('jobs assíncronos: worker executa handler, registra resultado e envia erro
   assert.equal((await jobs.getAsyncJob(desconhecido.id))?.status, 'failed');
 });
 
-after(async () => {
+after({ skip }, async () => {
   await query('DELETE FROM async_jobs WHERE idempotency_key LIKE $1', [`${prefixo}%`]);
   await pool?.end();
 });
