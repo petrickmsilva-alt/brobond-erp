@@ -24,6 +24,7 @@
     "test": "npm --workspace server test && npm --workspace client test",
     "test:pg": "node scripts/test-pg-gate.mjs",
     "test:pg:async-jobs": "node --import tsx --test --test-concurrency=1 server/test/pg-async-jobs.test.ts",
+    "test:pg:import-lotes": "node --import tsx --test --test-concurrency=1 server/test/pg-importacao-universal-lotes.test.ts",
     "test:cron-lock:pg": "node --import tsx --test server/test/cron-lock-distributed-pg.ts server/test/cron-jobs-distributed-pg.ts",
     "audit:menu": "node --import tsx scripts/auditar-menu.ts",
     "architecture:audit": "node --import tsx scripts/arquitetura-audit.ts",
