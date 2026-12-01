@@ -11,7 +11,7 @@ import { PgStore, isPgAvailable, translatePgError } from './pgstore';
 import { hasDatabaseUrl } from './db';
 import { getResource, publicMeta, RESOURCES, type Resource } from './resources';
 import { validarFornecedorParaNovoPedido } from './fornecedorHomologacaoGuard';
-import { labelOf, type ListParams, type ListResult, type Payload, type Row, type Store, type Tx } from './store';
+import { labelOf, type ListParams, type ListResult, type Payload, type Row, type Store, type Tx, type TransactionOptions } from './store';
 import { validatePayload } from './validate';
 import { apenasDigitos, cnpjValido, cpfValido, tipoDocumento } from './documentos';
 import type { Request } from 'express';
@@ -1557,7 +1557,7 @@ export async function createRecord(r: Resource, body: unknown, actor: Actor, ctx
   }
 }
 
-export type UpdateOpts = { forcar?: boolean; escopo?: EscopoOuAtor };
+export type UpdateOpts = { forcar?: boolean; escopo?: EscopoOuAtor; isolation?: TransactionOptions['isolation'] };
 
 export async function updateRecord(r: Resource, id: number, body: unknown, actor: Actor, opts: UpdateOpts = {}): Promise<Row> {
   const data = validatePayload(r, body, 'update');
@@ -1848,7 +1848,7 @@ export async function updateRecord(r: Resource, id: number, body: unknown, actor
       const final = (await s.get(r, id, tx)) ?? row;
       await attachGradeTamanhos(r, [final], tx);
       return final;
-    });
+    }, { isolation: opts.isolation || (r.key === 'ordens' || r.key === 'estoques' || r.key === 'estoque_insumos' ? 'serializable' : undefined) });
     // A06-14: pós-commit, o vínculo representante ↔ usuário entra em vigor no
     // cache de carteira (a transação já confirmou).
     if (r.key === 'representantes' && 'usuario_id' in data) invalidarCacheCarteira();

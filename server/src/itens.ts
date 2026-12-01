@@ -150,7 +150,7 @@ export async function createItem(req: Request, res: Response) {
       );
       await auditarAlteracaoTabela(cfg.parent, id, Number(item.id), alteracaoTabela, pedido, actor, tx);
       return out;
-    });
+    }, { isolation: tipo === 'compra' ? 'serializable' : undefined });
     res.status(201).json(full);
   } catch (e) {
     throw toHttpError(e, cfg.itens);
@@ -209,7 +209,7 @@ export async function updateItem(req: Request, res: Response) {
       );
       await auditarAlteracaoTabela(cfg.parent, id, itemId, alteracaoTabela, pedido, actor, tx);
       return out;
-    });
+    }, { isolation: tipo === 'compra' ? 'serializable' : undefined });
     res.json(full);
   } catch (e) {
     throw toHttpError(e, cfg.itens);
@@ -246,7 +246,7 @@ export async function deleteItem(req: Request, res: Response) {
         },
         tx
       );
-    });
+    }, { isolation: tipo === 'compra' ? 'serializable' : undefined });
     res.json({ ok: true });
   } catch (e) {
     throw toHttpError(e, cfg.itens);

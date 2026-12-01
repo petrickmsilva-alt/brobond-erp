@@ -1413,7 +1413,7 @@ export async function liberarOrdem(req: Request, res: Response) {
         }, tx, escopo);
       }
       return atualizada;
-    });
+    }, { isolation: 'serializable' });
     res.json(out);
   } catch (e) {
     throw toHttpError(e, op);
@@ -1445,7 +1445,7 @@ export async function iniciarOrdem(req: Request, res: Response) {
       );
       await registrarEventoOrdem(id, 'iniciada', { de, para: 'em_producao', mensagem: 'Produção iniciada', usuario_id: actor.id || null }, tx, escopo);
       return atualizada;
-    });
+    }, { isolation: 'serializable' });
     res.json(out);
   } catch (e) {
     throw toHttpError(e, op);
@@ -1668,7 +1668,7 @@ export async function criarApontamento(req: Request, res: Response) {
         }, tx, escopo);
       }
       return { ...(await s.findOneWhere(recursoEventos().apontamentos, { id: Number(apontamento.id), ordem_id: id, empresa_id: escopo.empresaId }, tx))!, idempotente: false };
-    });
+    }, { isolation: 'serializable' });
     res.status(out.idempotente ? 200 : 201).json(out);
   } catch (e) {
     throw toHttpError(e, op);
@@ -1683,7 +1683,7 @@ export async function concluirOrdemHandler(req: Request, res: Response) {
   const escopo = escopoDe(actor);
   const id = parseId(req.params.id);
   const forcar = req.query.forcar === 'true' || req.query.forcar === '1';
-  const out = await updateRecord(op, id, { status: 'concluida' }, actor, { forcar, escopo });
+  const out = await updateRecord(op, id, { status: 'concluida' }, actor, { forcar, escopo, isolation: 'serializable' });
   res.json(out);
 }
 
@@ -1737,7 +1737,7 @@ export async function cancelarOrdem(req: Request, res: Response) {
         tx
       );
       return atualizada;
-    });
+    }, { isolation: 'serializable' });
     res.json(out);
   } catch (e) {
     throw toHttpError(e, op);
@@ -1756,7 +1756,7 @@ export async function reabrirOrdem(req: Request, res: Response) {
   if (String(ordem.status) !== 'concluida') throw erroEstado(ordem, 'reabrir a OP', ['concluida']);
   // A tela usa `planejada`; `?produzindo=true` reabre já no chão de fábrica.
   const para: StatusOp = req.query.produzindo === 'true' ? 'em_producao' : 'planejada';
-  const out = await updateRecord(op, id, { status: para }, actor, { escopo });
+  const out = await updateRecord(op, id, { status: para }, actor, { escopo, isolation: 'serializable' });
   res.json(out);
 }
 

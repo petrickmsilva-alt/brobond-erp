@@ -290,7 +290,7 @@ export async function criarTransferencia(req: Request, res: Response) {
       }
       await registrarEvento(s, tx, escopo.empresaId, Number(doc.id), null, 'solicitada', actor.id ?? null, 'Solicitação criada');
       return { ...doc, itens: await itensDa(s, escopo, Number(doc.id), tx) };
-    });
+    }, { isolation: 'serializable' });
     return res.json(resultado);
   } catch (e) {
     throw toHttpError(e);
@@ -335,7 +335,7 @@ export async function aprovarTransferencia(req: Request, res: Response) {
       );
       await registrarEvento(s, tx, escopo.empresaId, id, status, 'aprovada', actor.id ?? null, 'Transferência aprovada');
       return atualizado;
-    });
+    }, { isolation: 'serializable' });
     return res.json(resultado);
   } catch (e) {
     throw toHttpError(e);
@@ -381,7 +381,7 @@ export async function expedirTransferencia(req: Request, res: Response) {
       const atualizado = await s.update(R_TRANSF(), id, { status: 'em_transito', expedida_em: new Date().toISOString() }, tx);
       await registrarEvento(s, tx, escopo.empresaId, id, status, 'em_transito', actor.id ?? null, 'Saída lançada no local de origem');
       return atualizado;
-    });
+    }, { isolation: 'serializable' });
     return res.json(resultado);
   } catch (e) {
     throw toHttpError(e);
@@ -436,7 +436,7 @@ export async function receberTransferencia(req: Request, res: Response) {
       const atualizado = await s.update(R_TRANSF(), id, { status: 'recebida', recebida_em: new Date().toISOString() }, tx);
       await registrarEvento(s, tx, escopo.empresaId, id, status, 'recebida', actor.id ?? null, 'Entrada lançada no local de destino');
       return { ...atualizado, itens: await itensDa(s, escopo, id, tx) };
-    });
+    }, { isolation: 'serializable' });
     return res.json(resultado);
   } catch (e) {
     throw toHttpError(e);
@@ -469,7 +469,7 @@ export async function cancelarTransferencia(req: Request, res: Response) {
       );
       await registrarEvento(s, tx, escopo.empresaId, id, status, 'cancelada', actor.id ?? null, motivo);
       return atualizado;
-    });
+    }, { isolation: 'serializable' });
     return res.json(resultado);
   } catch (e) {
     throw toHttpError(e);
@@ -547,6 +547,19 @@ export async function criarReservaInterna(escopo: EscopoEmpresa, payload: Reserv
     }
   }
 
+  // A disponibilidade é físico menos reservas ativas. Em READ COMMITTED,
+  // duas reservas poderiam ler o mesmo saldo antes de inserir; o lock da
+  // célula física serializa esse trecho sem alterar o default transacional.
+  if (tx && s.kind === 'postgres') {
+    await tx.query(
+      `SELECT id FROM estoques
+        WHERE empresa_id = $1 AND produto_id = $2
+          AND tamanho_id IS NOT DISTINCT FROM $3
+          AND ($4::int IS NULL OR local_id = $4)
+        FOR UPDATE`,
+      [escopo.empresaId, produtoId, tamanhoId, localId]
+    );
+  }
   const disponibilidade = await calcularDisponibilidade(s, escopo, { produto_id: produtoId, tamanho_id: tamanhoId, local_id: localId }, tx);
   const disponivel = disponibilidade.reduce((t, l) => t + l.disponivel, 0);
   if (disponivel < quantidade) {
@@ -597,7 +610,7 @@ export async function criarReserva(req: Request, res: Response) {
         },
         tx
       )
-    );
+    , { isolation: 'serializable' });
     return res.json(resultado);
   } catch (e) {
     throw toHttpError(e);
@@ -637,7 +650,7 @@ export async function liberarReserva(req: Request, res: Response) {
   const id = parseId(req.params.id);
   const s = getStore();
   try {
-    const resultado = await s.transaction(async (tx) => liberarReservaInterna(escopo, id, tx));
+    const resultado = await s.transaction(async (tx) => liberarReservaInterna(escopo, id, tx), { isolation: 'serializable' });
     return res.json(resultado);
   } catch (e) {
     throw toHttpError(e);
