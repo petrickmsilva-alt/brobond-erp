@@ -19,7 +19,7 @@ pendência declarada — nunca `pronto`.
 | Estoque canônico + disponibilidade | **pronto** | `server/src/estoqueCanonico.ts`, `estoqueTransferencia.ts` (`disponivel = físico − reservado − bloqueado − empenho`), `GET /api/estoques/disponivel` |
 | Reposição (MRP): lead time, lote mínimo, múltiplo, estoque de segurança | **pronto** | migração `0107` (`produtos`/`estoque_insumos`), `sugerirQuantidade` + `sugestaoCompra` em `compras.ts`, `GET /api/suprimentos/sugestao-compra`, tela `SugestaoCompraPage.tsx` |
 | Endereçamento WMS (armazém → zona → endereço) | **pronto (fundação)** | `locais.nivel_wms`/`local_pai_id`, `server/src/wmsEnderecamento.ts`, migração `0072` |
-| Put-away dirigido, waves, slotting, replenishment | **pendente** | não há tabela/rota; endereço é metadata do local |
+| Put-away dirigido, waves, slotting, replenishment | **em execução (fundação entregue)** | migration `0133_wms_ondas_tarefas.sql` + `server/src/wmsDirigido.ts`: ondas/tarefas multiempresa, idempotência, endereços válidos, claim `SKIP LOCKED` e fencing; integração de saldo/packing/slotting ainda pendente |
 | Recebimento de compra (parcial/total, idempotente) | **pronto** | `server/src/compras.ts` `receberParcial`, `POST /api/compras/:id/receber`, `compra_recebimentos` |
 | Compras, cotação, homologação de fornecedor | **pronto** | `cotacoesCompra.ts`, `comprasFornecedor.ts`, `fornecedor_scorecards`, `POST /api/compras/:id/aprovar` |
 | Requisição interna / solicitação de compra formal | **parcial** | sugestão de compra (`suprimentos.ts`) e cotação existem; requisição interna como documento próprio não |

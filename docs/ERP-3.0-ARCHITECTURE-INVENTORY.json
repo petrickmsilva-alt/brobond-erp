@@ -1,19 +1,19 @@
 {
-  "gerado_em": "2026-12-01T13:26:05.438Z",
+  "gerado_em": "2026-12-02T09:40:23.116Z",
   "fonte_de_verdade_do_schema": "db/schema.sql + db/migrations/*.sql (PostgreSQL); Prisma = bounded context do commerce",
   "migrations": {
-    "sql": 133,
-    "sql_com_conteudo": 133,
+    "sql": 134,
+    "sql_com_conteudo": 134,
     "prisma": 7
   },
   "tabelas": {
-    "total": 241,
-    "com_empresa_id": 219,
+    "total": 243,
+    "com_empresa_id": 221,
     "sem_empresa_id": 22,
-    "fora_do_prisma": 230
+    "fora_do_prisma": 232
   },
-  "indices": 680,
-  "constraints": 496,
+  "indices": 686,
+  "constraints": 503,
   "recursos": {
     "total": 199,
     "com_tabela": 199,
@@ -215,14 +215,14 @@
   },
   "testes": {
     "server": {
-      "arquivos": 374,
-      "casos": 3003
+      "arquivos": 375,
+      "casos": 3004
     },
     "client": {
       "arquivos": 133,
       "casos": 1122
     },
-    "total": 4125
+    "total": 4126
   },
   "integracoes": {
     "arquivos_modules": 129,
@@ -413,6 +413,16 @@
       "nivel": "AVISO",
       "regra": "TABELA_SEM_RECURSO",
       "mensagem": "A tabela \"webhooks\" tem empresa_id, mas nenhum recurso a expõe no CRUD genérico (escopo aplicado por endpoint próprio)."
+    },
+    {
+      "nivel": "AVISO",
+      "regra": "TABELA_SEM_RECURSO",
+      "mensagem": "A tabela \"wms_ondas\" tem empresa_id, mas nenhum recurso a expõe no CRUD genérico (escopo aplicado por endpoint próprio)."
+    },
+    {
+      "nivel": "AVISO",
+      "regra": "TABELA_SEM_RECURSO",
+      "mensagem": "A tabela \"wms_tarefas\" tem empresa_id, mas nenhum recurso a expõe no CRUD genérico (escopo aplicado por endpoint próprio)."
     }
   ],
   "tabelas_sem_empresa_id": [
@@ -666,6 +676,8 @@
     "vendas_status_historico",
     "webhook_entregas",
     "webhooks",
+    "wms_ondas",
+    "wms_tarefas",
     "woocommerce_product_links",
     "woocommerce_reconciliacao_divergencias",
     "woocommerce_sync_state",
