@@ -499,6 +499,7 @@ export const RELACOES_FK: RelacaoFkDeclarada[] = [
   // COMMERCE OS (0068) — pedido omnichannel e rastreio presos à venda convertida.
   { alvo: 'vendas', tabela: 'commerce_pedidos', colunas: ['venda_id'], acao: 'SET_NULL' },
   { alvo: 'vendas', tabela: 'commerce_rastreio', colunas: ['venda_id'], acao: 'NO_ACTION' },
+  { alvo: 'vendas', tabela: 'wms_tarefas', colunas: ['venda_id'], acao: 'SET_NULL' },
   // Ondas 4–5: o pedido faturado é a origem do crédito de fidelidade e do
   // ticket de atendimento — vínculo histórico protegido, nunca apagado.
   { alvo: 'vendas', tabela: 'loyalty_movements', colunas: ['venda_id'], acao: 'NO_ACTION' },
@@ -590,6 +591,7 @@ export const RELACOES_FK: RelacaoFkDeclarada[] = [
   { alvo: 'devolucoes', tabela: 'devolucao_itens', colunas: ['devolucao_id'], acao: 'CASCADE' },
   { alvo: 'documentos_fiscais', tabela: 'documentos_fiscais_eventos', colunas: ['documento_id'], acao: 'CASCADE' },
   { alvo: 'envios', tabela: 'envio_eventos', colunas: ['envio_id'], acao: 'CASCADE' },
+  { alvo: 'envios', tabela: 'wms_tarefas', colunas: ['envio_id'], acao: 'SET_NULL' },
   { alvo: 'pdv_caixas', tabela: 'pdv_caixa_movimentos', colunas: ['caixa_id'], acao: 'CASCADE' },
   { alvo: 'pdv_caixas', tabela: 'pdv_pagamentos', colunas: ['caixa_id'], acao: 'SET_NULL' },
   { alvo: 'propostas', tabela: 'proposta_itens', colunas: ['proposta_id'], acao: 'CASCADE' },
