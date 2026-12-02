@@ -97,7 +97,10 @@ async function planoDeRestauracao(pool: any, tabelas: string[]) {
   };
   const diferidas = new Map<string, Set<string>>();
   const imediatas = arestas.filter((e: any) => {
-    if (e.anulaveis.length && caminho(e.mae, e.filha)) {
+    // A auto-FK hierárquica de locais não é um ciclo operacional: os pais
+    // podem ser inseridos antes dos filhos. Diferir local_pai_id para NULL
+    // quebraria o CHECK que exige pai em zonas/endereços.
+    if (e.filha !== e.mae && e.anulaveis.length && caminho(e.mae, e.filha)) {
       const cols = diferidas.get(e.filha) || new Set<string>();
       for (const c of e.anulaveis) cols.add(c);
       diferidas.set(e.filha, cols);
@@ -162,7 +165,18 @@ export async function montarBackupSql(pool: any, tabelas: string[], usuario: str
     const colunas = (await colunasDaTabela(pool, tabela)).filter((c) => !EXCLUIR_COLUNAS.has(c) && (c === 'token' || c.endsWith('token_hash') || !/(?:senha|password|secret|token|credencia|cifrad|mfa_backup)/i.test(c)));
     if (!colunas.length) continue;
     const resQ = await pool.query(`SELECT ${colunas.map((c) => `"${c}"`).join(', ')} FROM "${tabela}"`);
-    conteudo.push({ tabela, colunas, rows: resQ.rows });
+    const rows = resQ.rows;
+    if (tabela === 'locais' && colunas.includes('local_pai_id')) {
+      const porId = new Map(rows.map((row: any) => [Number(row.id), row]));
+      const profundidade = (row: any, vistos = new Set<number>()): number => {
+        const pai = Number(row.local_pai_id);
+        if (!Number.isInteger(pai) || pai <= 0 || vistos.has(pai) || !porId.has(pai)) return 0;
+        vistos.add(pai);
+        return 1 + profundidade(porId.get(pai), vistos);
+      };
+      rows.sort((a: any, b: any) => profundidade(a) - profundidade(b) || Number(a.id) - Number(b.id));
+    }
+    conteudo.push({ tabela, colunas, rows });
   }
   // Ordena as tabelas de acordo com as FKs REAIS (mães antes das filhas), para
   // que a reinserção não esbarre em constraint. A ordem alfabética não serve:
