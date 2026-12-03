@@ -5,6 +5,8 @@
 // npm --workspace client run dev
 // node scripts/smoke-creators.mjs
 // Browser opcional: SMOKE_BROWSER=1 (playwright-core + @sparticuz/chromium).
+// As duas são peerDependencies OPCIONAIS da raiz: o `npm ci` não as instala.
+// Para usar: npm i --no-save playwright-core @sparticuz/chromium
 import { createHmac } from 'node:crypto';
 
 const BASE = process.env.SMOKE_BASE || 'http://127.0.0.1:3001/api';

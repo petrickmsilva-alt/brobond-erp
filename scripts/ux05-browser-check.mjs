@@ -1,5 +1,7 @@
 // UX-05 — validação real de viewports/teclado/responsividade da Master Top
 // Navigation. Uso: node scripts/ux05-browser-check.mjs [baseURL]
+// Requer puppeteer-core (peerDependency OPCIONAL da raiz, fora do `npm ci`):
+// npm i --no-save puppeteer-core
 import puppeteer from 'puppeteer-core';
 import { totpAgora } from './ux05-totp.mjs';
 

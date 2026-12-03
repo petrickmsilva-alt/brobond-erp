@@ -121,8 +121,8 @@ Resumo do que existe hoje no código:
 ## Como rodar localmente
 
 ```bash
-# 1) instalar dependências (client + server)
-npm run install:all
+# 1) instalar dependências (client + server) exatamente como no CI
+npm ci
 
 # 2) (opcional) configurar o banco — copie e ajuste
 cp server/.env.example server/.env

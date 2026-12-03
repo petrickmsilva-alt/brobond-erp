@@ -1,5 +1,7 @@
 // UX-05 — teste de RBAC da Master Top Navigation (ADMIN/GERENTE/OPERADOR).
 // Uso: node scripts/ux05-rbac-check.mjs [baseURL]
+// Requer puppeteer-core (peerDependency OPCIONAL da raiz, fora do `npm ci`):
+// npm i --no-save puppeteer-core
 //
 // Este script depende de FIXTURES provisionadas (perfis gerente/operador e as
 // expectativas de módulos proibidos em UX05_ESPERADO). Sem elas não há o que
