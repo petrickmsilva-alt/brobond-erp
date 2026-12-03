@@ -87,6 +87,11 @@ jobs:
         run: npm run lint
       - name: Build do front
         run: npm --prefix client run build
+      # O startCommand de produção (Render e VPS) é `node dist/index.js` dentro
+      # de `server/`. Sem este passo, um erro de empacotamento só apareceria no
+      # boot de produção (MODULE_NOT_FOUND), não no CI.
+      - name: Build da API
+        run: npm run build:server && test -s server/dist/index.js
 
   # As regras de saldo e o runner de migração só podem ser provados contra um
   # Postgres de verdade (o modo demonstração não tem isolamento por transação).
