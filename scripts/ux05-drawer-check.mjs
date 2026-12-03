@@ -1,4 +1,6 @@
 // UX-05 — drawer mobile/tablet + CompanySwitcher/multiempresa.
+// Requer puppeteer-core (peerDependency OPCIONAL da raiz, fora do `npm ci`):
+// npm i --no-save puppeteer-core
 import puppeteer from 'puppeteer-core';
 import { totpAgora } from './ux05-totp.mjs';
 
