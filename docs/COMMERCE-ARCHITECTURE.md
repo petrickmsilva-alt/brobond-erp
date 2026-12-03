@@ -261,8 +261,7 @@ Comandos oficiais: `npm run typecheck`, `test:server`, `test:client`,
   `/commerce/providers` → `/commerce/pagamentos/provedores`; `/payment-engine`,
   `/payments` → `/commerce/pagamentos`. As rotas `/commerce/pagamentos/*`
   passaram a usar o módulo `commerce-pagamentos` (gerente+, igual à API).
-- Nenhuma rota “Em breve”: `scripts/auditar-menu.ts` e
-  `scripts/commerce-enterprise-audit.ts` verificam.
+- Nenhuma rota “Em breve”: `scripts/auditar-menu.ts` verifica.
 
 ## 10. Cadeia de pagamento e estado dos providers
 
@@ -312,5 +311,7 @@ Checkout (vitrine.ts) → Payment Engine (paymentEngine.createForOrder)
 - Imagem do produto COTTON “B”: a vitrine usa a foto cadastrada; a divergência
   imagem/SKU de produção só pode ser corrigida com evidência do cadastro real.
 
-Auditoria: `npm run commerce:enterprise-audit` (verificações reais, sai com
-código 1 se houver qualquer P0/P1/P2).
+Auditoria: o gate da loja nativa (`npm run commerce:enterprise-audit`) foi
+removido junto com a vitrine (ADR-0007). As checagens que seguem valendo
+estão em `audit:menu`, `audit:ux`, `commerce:go-live`, `payment:go-live` e
+`server/test/commerce-invariantes-fontes.test.ts`.
