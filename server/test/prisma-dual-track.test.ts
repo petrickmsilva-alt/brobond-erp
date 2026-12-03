@@ -26,6 +26,48 @@ const prismaSemComentarios = (fonte: string) => fonte.replace(/\/\*[\s\S]*?\*\//
 const limpo = (identificador: string) => identificador.replace(/"/g, '').replace(/^.*\./, '');
 const RESTRICOES = new Set(['PRIMARY', 'FOREIGN', 'UNIQUE', 'CHECK', 'CONSTRAINT', 'EXCLUDE', 'LIKE']);
 
+/** Comandos SQL normalizados (sem comentários, sem quebras): `;` fora de strings e de blocos `$$`. */
+function comandos(sql: string): string[] {
+  const partes: string[] = [];
+  let atual = '';
+  let emString = false;
+  let emDollar = false;
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i];
+    if (!emString && !emDollar && sql.startsWith('$$', i)) {
+      emDollar = true;
+      atual += '$$';
+      i++;
+      continue;
+    }
+    if (emDollar && sql.startsWith('$$', i)) {
+      emDollar = false;
+      atual += '$$';
+      i++;
+      continue;
+    }
+    if (!emDollar && c === "'") {
+      emString = !emString;
+      atual += c;
+      continue;
+    }
+    if (!emString && !emDollar && c === ';') {
+      partes.push(atual);
+      atual = '';
+      continue;
+    }
+    atual += c;
+  }
+  if (atual.trim()) partes.push(atual);
+  return partes.map((s) => s.replace(/\s+/g, ' ').trim().toLowerCase()).filter(Boolean);
+}
+
+const diretoriosPrisma = () =>
+  readdirSync(path.join(RAIZ, 'prisma/migrations')).filter((d) => statSync(path.join(RAIZ, 'prisma/migrations', d)).isDirectory());
+const arquivosSql = () => readdirSync(path.join(RAIZ, 'db/migrations')).filter((f) => f.endsWith('.sql'));
+/** Espelho de uma migration Prisma: `db/migrations/NNNN_<mesmo nome>.sql`. */
+const espelhoDe = (diretorio: string, sql: string[]) => sql.find((f) => new RegExp(`^\\d+_${diretorio.replace(/^\d+_/, '')}\\.sql$`).test(f));
+
 /** Divide o corpo de um CREATE TABLE nas definições de nível superior. */
 function dividirTopo(corpo: string): string[] {
   const partes: string[] = [];
@@ -118,20 +160,34 @@ function modelosPrisma(): { modelo: string; tabela: string; colunas: string[] }[
 }
 
 test('toda migration Prisma tem espelho em db/migrations (dual-track)', () => {
-  const prisma = readdirSync(path.join(RAIZ, 'prisma/migrations')).filter((d) =>
-    statSync(path.join(RAIZ, 'prisma/migrations', d)).isDirectory(),
-  );
-  const sql = readdirSync(path.join(RAIZ, 'db/migrations')).filter((f) => f.endsWith('.sql'));
+  const prisma = diretoriosPrisma();
+  const sql = arquivosSql();
   assert.ok(prisma.length > 0, 'o bounded context Prisma precisa ter migrations');
-  const semEspelho = prisma.filter((dir) => {
-    const sufixo = dir.replace(/^\d+_/, '');
-    return !sql.some((f) => new RegExp(`^\\d+_${sufixo}\\.sql$`).test(f));
-  });
+  const semEspelho = prisma.filter((dir) => !espelhoDe(dir, sql));
   assert.deepEqual(
     semEspelho,
     [],
     `migration Prisma sem espelho em db/migrations: ${semEspelho.join(', ')}. ` +
       'O boot do ERP aplica só db/migrations; o que existe só no Prisma diverge do banco real.',
+  );
+});
+
+test('o espelho contém todos os comandos da migration Prisma (mesmo SQL)', () => {
+  const sql = arquivosSql();
+  const divergentes: string[] = [];
+  for (const dir of diretoriosPrisma()) {
+    const espelho = espelhoDe(dir, sql);
+    if (!espelho) continue; // coberto pelo teste anterior
+    const doPrisma = comandos(sqlSemComentarios(ler(`prisma/migrations/${dir}/migration.sql`)));
+    const doEspelho = new Set(comandos(sqlSemComentarios(ler(`db/migrations/${espelho}`))));
+    const faltando = doPrisma.filter((c) => !doEspelho.has(c));
+    if (faltando.length) divergentes.push(`${dir} → ${espelho}: ${faltando.length} comando(s) só no Prisma (ex.: ${faltando[0].slice(0, 90)}…)`);
+  }
+  assert.deepEqual(
+    divergentes,
+    [],
+    `espelho incompleto: ${divergentes.join(' | ')}. ` +
+      'O espelho pode ter comentários e blocos repetidos a mais, nunca um comando a menos.',
   );
 });
 
