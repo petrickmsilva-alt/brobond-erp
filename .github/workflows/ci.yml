@@ -190,10 +190,10 @@ jobs:
           export CRON_JOBS_TEST_DATABASE_URL="${DATABASE_URL%/*}/brobond_test_cron_jobs"
           npm run test:cron-lock:pg
       # Recovery ANTES das migrações Prisma: source e target devem ter o
-      # mesmo schema (apenas SQL). Se rodar depois do prisma migrate deploy,
-      # o source teria tenant_id em sales (via Prisma migration
-      # 20261005130000_unified_order) mas o target não, fazendo o restore
-      # falhar com "column tenant_id of relation sales does not exist".
+      # mesmo schema (apenas SQL). O dual-track é conferido por
+      # server/test/prisma-dual-track.test.ts (toda migration Prisma tem
+      # espelho em db/migrations), então as duas trilhas convergem para o
+      # mesmo estado e a ordem deixa de ser um requisito de correção.
       - name: Recovery — backup restaura em banco vazio (D8)
         if: ${{ !cancelled() }}
         run: |
