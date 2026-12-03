@@ -1,10 +1,10 @@
 {
-  "gerado_em": "2026-12-02T09:40:23.116Z",
+  "gerado_em": "2026-12-03T19:32:36.343Z",
   "fonte_de_verdade_do_schema": "db/schema.sql + db/migrations/*.sql (PostgreSQL); Prisma = bounded context do commerce",
   "migrations": {
     "sql": 134,
     "sql_com_conteudo": 134,
-    "prisma": 7
+    "prisma": 6
   },
   "tabelas": {
     "total": 243,
@@ -179,14 +179,14 @@
       {
         "modelo": "Sale",
         "tabela": "sales",
-        "campos": 24,
+        "campos": 23,
         "temEmpresa": true,
         "temUsuarioTenancy": true
       },
       {
         "modelo": "SaleItem",
         "tabela": "sale_items",
-        "campos": 14,
+        "campos": 13,
         "temEmpresa": false,
         "temUsuarioTenancy": false
       },
@@ -215,14 +215,14 @@
   },
   "testes": {
     "server": {
-      "arquivos": 375,
-      "casos": 3004
+      "arquivos": 377,
+      "casos": 3010
     },
     "client": {
       "arquivos": 133,
       "casos": 1122
     },
-    "total": 4126
+    "total": 4132
   },
   "integracoes": {
     "arquivos_modules": 129,

@@ -97,6 +97,9 @@
 //     SQL é aplicado pelo boot do ERP (db/migrations/0012 e seguintes).
 //     Elas estão registradas em _prisma_migrations para o `migrate
 //     deploy` não tentar recriar o que o boot já criou.
+//   • Por isso TODA migration Prisma tem espelho `db/migrations/NNNN_<mesmo
+//     nome>.sql`, e nenhum modelo declara coluna que o ERP não cria. Os dois
+//     casos são reprovados por `server/test/prisma-dual-track.test.ts`.
 
 generator client {
   provider        = "prisma-client-js"
@@ -495,7 +498,6 @@ model ConnectorOAuthState {
 /// Valores em CENTAVOS (Int) — convenção do motor financeiro do
 /// commerce (BRL inteiro evita erro de ponto flutuante).
 model Sale {
-  tenantId    String     @map("tenant_id") @db.Uuid
   id          String     @id @default(cuid())
   reference   String     @unique @default(cuid())
   quantity    Int        @default(1)
@@ -558,7 +560,6 @@ model Sale {
   /// próprio — Postgres trata NULLs como distintos em índices
   /// únicos, então essas linhas ficam fora da chave.
   @@unique([empresaId, usuarioId, channel, externalOrderId])
-  @@index([tenantId, channel])
   @@index([status])
   @@index([usuarioId])
   @@index([usuarioId, status])
@@ -575,7 +576,6 @@ model Sale {
 /// ao produto (`produtos`) e tamanho (`tamanhos`) do catálogo real,
 /// espelhando a semântica de itens_venda.
 model SaleItem {
-  tenantId String @map("tenant_id") @db.Uuid
   id String @id @default(cuid())
 
   saleId String @map("sale_id")
