@@ -91,6 +91,7 @@ export function reqDe(
     body,
     path: '',
     user: opts.user || ADMIN,
+    sid: 'test-session-' + Number(opts.user?.id || ADMIN.id),
     socket: { remoteAddress: '203.0.113.10' },
   };
 }
