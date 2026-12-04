@@ -1059,33 +1059,6 @@ export class MemStore implements Store {
     return registros.filter((item) => !item.usado_em).length;
   }
 
-  async setSessionReauth(usuarioId: number, sid: string, validUntil: string): Promise<boolean> {
-    const row = this.sessoes.get(sid);
-    if (!row || Number(row.usuario_id) !== Number(usuarioId) || row.revogada_em || new Date(row.expira_em).getTime() <= Date.now()) return false;
-    row.reauth_valid_until = validUntil;
-    return true;
-  }
-
-  async hasSessionReauth(usuarioId: number, sid: string): Promise<boolean> {
-    const row = this.sessoes.get(sid);
-    return !!row && Number(row.usuario_id) === Number(usuarioId) && !row.revogada_em &&
-      new Date(row.expira_em).getTime() > Date.now() &&
-      !!row.reauth_valid_until && new Date(row.reauth_valid_until).getTime() > Date.now();
-  }
-
-  async consumeMfaBackupCode(usuarioId: number, hash: string): Promise<number | null> {
-    const { RESOURCES } = await import('./resources');
-    const { lerRegistro, serializarRegistro } = await import('./mfaBackup');
-    const row = await this.findOneWhere(RESOURCES.usuarios, { id: usuarioId });
-    if (!row) return null;
-    const registros = lerRegistro(row.mfa_backup_hashes);
-    const alvo = registros.find((item) => item.hash === hash && !item.usado_em);
-    if (!alvo) return null;
-    alvo.usado_em = new Date().toISOString();
-    await this.update(RESOURCES.usuarios, usuarioId, { mfa_backup_hashes: serializarRegistro(registros) });
-    return registros.filter((item) => !item.usado_em).length;
-  }
-
   async revogarSessoes(usuarioId: number, exceto?: string): Promise<number> {
     let n = 0;
     for (const s of this.sessoes.values()) {
