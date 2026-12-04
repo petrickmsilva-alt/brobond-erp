@@ -17,7 +17,16 @@ import { getStore } from './services';
 import { currentUser } from './auth';
 import { parseId } from './validate';
 import { getResource } from './resources';
-import type { Row, Tx } from './store';
+import type { Row } from './store';
+
+const instanteMs = (valor: unknown): number => {
+  const n = new Date(String(valor ?? '')).getTime();
+  return Number.isFinite(n) ? n : 0;
+};
+const instanteISO = (valor: unknown): string => {
+  const n = instanteMs(valor);
+  return n ? new Date(n).toISOString() : '';
+};
 
 /** GET /api/chat/conversas — lista conversas (última mensagem de cada). */
 export async function listConversas(req: Request, res: Response) {
@@ -42,7 +51,7 @@ export async function listConversas(req: Request, res: Response) {
     const key = String(Math.min(de, para)) + '-' + String(Math.max(de, para));
 
     if (!conversas.has(key)) {
-      conversas.set(key, { com_usuario_id: outroId, com_usuario: outroNome, ultima_msg: String(dados.texto || ''), ultima_data: String(m.data), nao_lidas: 0 });
+      conversas.set(key, { com_usuario_id: outroId, com_usuario: outroNome, ultima_msg: String(dados.texto || ''), ultima_data: instanteISO(m.data), nao_lidas: 0 });
     }
     // Conta não lidas (mensagens recebidas não marcadas como lidas)
     if (para === actor.id && !dados.lido) {
@@ -67,7 +76,7 @@ export async function listMensagens(req: Request, res: Response) {
     const de = Number(dados.de_id);
     const para = Number(dados.para_id);
     return (de === actor.id && para === outroId) || (de === outroId && para === actor.id);
-  }).sort((a, b) => String(a.data || '').localeCompare(String(b.data || '')) || Number(a.id) - Number(b.id));
+  }).sort((a, b) => instanteMs(a.data) - instanteMs(b.data) || Number(a.id) - Number(b.id));
 
   // Marca como lidas
   // (Em implementação completa, atualizaria o campo dados.lido)
