@@ -18,7 +18,7 @@ import { currentUser } from '../../../server/src/auth';
 import { checkAccess } from '../../../server/src/services';
 import { getStore } from '../../../server/src/services';
 import { getResource } from '../../../server/src/resources';
-import { escopoDoAtor, empresaDoRegistroAudit, assertRegistroDaEmpresa } from '../../../server/src/empresa';
+import { escopoDoAtor, empresaDoRegistroAudit, assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita } from '../../../server/src/empresa';
 import { HttpError } from '../../../server/src/errors';
 import { round2 } from '../../../server/src/utils';
 import { parseId } from '../../../server/src/validate';
@@ -236,7 +236,7 @@ export const cotarVenda = async (req: Request, res: Response): Promise<void> => 
   const body = (req.body || {}) as Record<string, unknown>;
   const vendaId = parseId(body.venda_id);
   const s = getStore();
-  const venda = assertRegistroDaEmpresa(getResource('vendas')!, await s.get(getResource('vendas')!, vendaId), escopo);
+  const venda = assertRegistroDaEmpresaParaEscrita(getResource('vendas')!, await s.get(getResource('vendas')!, vendaId), escopo);
   const empresaId = Number(venda.empresa_id) || escopo.empresaId;
   const { montarContextoVenda } = await import('../application/contexto');
   const ctx = await montarContextoVenda(empresaId, venda, {
@@ -273,7 +273,7 @@ export const criarRemessaRota = async (req: Request, res: Response): Promise<voi
   const body = (req.body || {}) as Record<string, unknown>;
   const vendaId = parseId(body.venda_id);
   const s = getStore();
-  const venda = assertRegistroDaEmpresa(getResource('vendas')!, await s.get(getResource('vendas')!, vendaId), escopo);
+  const venda = assertRegistroDaEmpresaParaEscrita(getResource('vendas')!, await s.get(getResource('vendas')!, vendaId), escopo);
   const empresaId = Number(venda.empresa_id) || escopo.empresaId;
 
   // Localiza a cotação selecionada e REVALIDA no backend (nunca confia no valor do navegador).
@@ -380,7 +380,7 @@ export const avancarStatusRota = async (req: Request, res: Response): Promise<vo
   const id = parseId(req.params.id);
   const body = (req.body || {}) as Record<string, unknown>;
   const s = getStore();
-  const envio = assertRegistroDaEmpresa(getResource('envios')!, await s.get(getResource('envios')!, id), escopo);
+  const envio = assertRegistroDaEmpresaParaEscrita(getResource('envios')!, await s.get(getResource('envios')!, id), escopo);
   const empresaId = Number(envio.empresa_id);
   const alvo = String(body.status || '').toLowerCase();
   const r = await avancarStatusEnvio(empresaId, id, alvo as never, { mensagem: body.mensagem ? String(body.mensagem).slice(0, 500) : undefined, codigo: body.codigo_rastreamento ? String(body.codigo_rastreamento) : undefined, origem: 'manual', usuarioId: actor.id ?? null });
@@ -395,7 +395,7 @@ export const gerarEtiquetaRota = async (req: Request, res: Response): Promise<vo
   const escopo = escopoDoAtor(actor);
   const id = parseId(req.params.id);
   const s = getStore();
-  const envio = assertRegistroDaEmpresa(getResource('envios')!, await s.get(getResource('envios')!, id), escopo);
+  const envio = assertRegistroDaEmpresaParaEscrita(getResource('envios')!, await s.get(getResource('envios')!, id), escopo);
   const empresaId = Number(envio.empresa_id);
   const chave = String((req.body?.idempotency_key as string) || req.header('idempotency-key') || `label:envio:${id}`).slice(0, 120);
   const r = await gerarEtiqueta(empresaId, id, chave, actor.id ?? null);
@@ -408,7 +408,7 @@ export const rastrearRemessa = async (req: Request, res: Response): Promise<void
   const escopo = escopoDoAtor(currentUser(req));
   const id = parseId(req.params.id);
   const s = getStore();
-  const envio = assertRegistroDaEmpresa(getResource('envios')!, await s.get(getResource('envios')!, id), escopo);
+  const envio = assertRegistroDaEmpresaParaEscrita(getResource('envios')!, await s.get(getResource('envios')!, id), escopo);
   const empresaId = Number(envio.empresa_id);
   const adapter = carrier(String(envio.provider));
   if (!adapter) throw new HttpError(404, 'Operador da remessa não está registrado.');
@@ -423,7 +423,7 @@ export const publicarRastreioRota = async (req: Request, res: Response): Promise
   const escopo = escopoDoAtor(currentUser(req));
   const id = parseId(req.params.id);
   const s = getStore();
-  const envio = assertRegistroDaEmpresa(getResource('envios')!, await s.get(getResource('envios')!, id), escopo);
+  const envio = assertRegistroDaEmpresaParaEscrita(getResource('envios')!, await s.get(getResource('envios')!, id), escopo);
   const empresaId = Number(envio.empresa_id);
   const evento = await enfileirarRastreioLoja(empresaId, id);
   if (!evento) throw new HttpError(409, 'Esta remessa não está associada a uma loja WooCommerce (ou a loja não está configurada para esta empresa).');

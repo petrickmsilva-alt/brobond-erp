@@ -646,6 +646,22 @@ test('logística: envio da EMPRESA A é invisível para a EMPRESA B', async () =
   await esperarErro(() => log.cotarFrete(reqDe({}, { user: b, query: { venda_id: venda.id } }), resFake().res), 404);
   await esperarErro(() => log.gerarEnvio(reqDe({}, { user: b, params: { id: venda.id } }), resFake().res), 404);
 
+  // A consolidação amplia LEITURA, mas não pode transformar os endpoints de
+  // remessa em escrita cross-tenant.
+  const gerenteConsolidado = {
+    ...b,
+    empresas: [1, 2],
+    empresa_sessao: 2,
+    consolidar: true,
+    pode_consolidar: true,
+  };
+  await esperarErro(() => log.gerarEnvio(reqDe({}, { user: gerenteConsolidado, params: { id: venda.id } }), resFake().res), 404);
+  await esperarErro(() => log.rastrearEnvio(reqDe({}, { user: gerenteConsolidado, params: { id: criado.envio.id } }), resFake().res), 404);
+  await esperarErro(() => log.atualizarStatusEnvio(reqDe({ status: 'cancelado' }, { user: gerenteConsolidado, params: { id: criado.envio.id } }), resFake().res), 404);
+  await esperarErro(() => log.cancelarEnvio(reqDe({ motivo: 'Cancelamento em modo consolidado' }, { user: gerenteConsolidado, params: { id: criado.envio.id } }), resFake().res), 404);
+  const eventosConsolidados = await chamar(log.eventosEnvio, reqDe({}, { user: gerenteConsolidado, params: { id: criado.envio.id } }));
+  assert.ok(Array.isArray(eventosConsolidados), 'a leitura consolidada do histórico continua permitida');
+
   // Nada mudou na remessa de A.
   const intacto = await s.get(RESOURCES.envios, Number(criado.envio.id));
   assert.equal(intacto.status, 'postado');
