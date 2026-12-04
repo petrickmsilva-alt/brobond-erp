@@ -184,12 +184,6 @@ const resolverPadrao: ResolvedorDns = async (host) =>
   (await dnsLookup(host, { all: true, verbatim: true })).map((r) => r.address);
 
 /**
- * Confere TODOS os endereços que o host resolve agora. Falha fechada: se não
- * resolver, a entrega não acontece. Mensagem nunca revela o endereço.
- * Limite conhecido: um DNS que mude depois desta checagem (rebinding) não é
- * coberto aqui; a mitigação completa exige fixar o IP na conexão.
- */
-/**
  * Resolve e valida o destino uma única vez. A lista devolvida é usada também
  * pelo transporte HTTP(S), que fixa a conexão a um dos IPs validados.
  * Qualquer IP interno na resposta DNS bloqueia o destino inteiro.
@@ -319,6 +313,8 @@ export function conectarWebhookIpFixo(url: URL, enderecoValidado: string, init: 
       headers,
       ...(tls && !isIP(hostnameOriginal) ? { servername: hostnameOriginal } : {}),
       timeout: TIMEOUT_MS,
+      // O AbortSignal do chamador também precisa alcançar o transporte Node.
+      signal: init.signal ?? undefined,
     };
     const req = request(options, (res) => {
       let bytes = 0;
