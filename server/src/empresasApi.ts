@@ -30,6 +30,31 @@ function exigirAdmin(req: Request) {
   return actor;
 }
 
+/**
+ * A administração de concessões é uma operação sensível de segurança.
+ * Administrador local só pode administrar vínculos da empresa ativa. Para
+ * operar sobre outra empresa, exige privilégio de consolidação E ativação
+ * explícita da visão consolidada, além de a empresa constar nas concessões
+ * vigentes do próprio ator. Ser admin local, isoladamente, não é autoridade
+ * para conceder/remover acesso em outro tenant.
+ */
+function exigirAdminNaEmpresa(actor: ReturnType<typeof currentUser>, empresaId: number): number {
+  const alvo = Number(empresaId);
+  if (!Number.isInteger(alvo) || alvo <= 0) throw new HttpError(400, 'Empresa inválida.');
+  const escopo = escopoDoAtor(actor as any);
+  if (alvo === escopo.empresaId) return alvo;
+  if (!escopo.consolidado || !podeAcessarEmpresa(actor as any, alvo)) {
+    throw new HttpError(403, 'Administração de acesso fora da empresa ativa exige consolidação autorizada e explicitamente ativada.');
+  }
+  return alvo;
+}
+
+function exigirAdminSobreUsuario(actor: ReturnType<typeof currentUser>, usuario: Row): number {
+  const empresaId = Number(usuario.empresa_id) > 0 ? Number(usuario.empresa_id) : 1;
+  exigirAdminNaEmpresa(actor, empresaId);
+  return empresaId;
+}
+
 async function empresasPorId(ids: number[]): Promise<Map<number, Row>> {
   const r = getResource('empresas')!;
   const { rows } = await getStore().list(r, { page: 1, pageSize: 500 });
@@ -101,7 +126,11 @@ export async function listarEmpresasDoUsuario(req: Request, res: Response) {
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
 
   const padrao = Number(usuario.empresa_id) || 1;
-  const ids = await empresasDoUsuario(usuarioId, padrao);
+  exigirAdminSobreUsuario(actor, usuario);
+  const escopo = escopoDoAtor(actor as any);
+  const ids = (await empresasDoUsuario(usuarioId, padrao)).filter(
+    (id) => id === escopo.empresaId || (escopo.consolidado && podeAcessarEmpresa(actor as any, id))
+  );
   const mapa = await empresasPorId(ids);
   const vinculos = await listarTodos(getResource('usuario_empresas')!, { usuario_id: usuarioId });
 
@@ -124,6 +153,7 @@ export async function concederEmpresa(req: Request, res: Response) {
   const usuarioId = parseId(req.params.id);
   const empresaId = Number((req.body as Record<string, unknown>)?.empresa_id);
   if (!Number.isInteger(empresaId) || empresaId <= 0) throw new HttpError(400, 'Informe a empresa.');
+  exigirAdminNaEmpresa(actor, empresaId);
 
   const s = getStore();
   const [usuario, empresa] = await Promise.all([
@@ -131,6 +161,7 @@ export async function concederEmpresa(req: Request, res: Response) {
     s.findOneWhere(getResource('empresas')!, { id: empresaId }),
   ]);
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
+  exigirAdminSobreUsuario(actor, usuario);
   if (!empresa) throw new HttpError(404, 'Empresa não encontrada.');
 
   const r = getResource('usuario_empresas')!;
@@ -157,13 +188,17 @@ export async function configurarAlcadaCompra(req: Request, res: Response) {
   const actor = exigirAdmin(req);
   const usuarioId = parseId(req.params.id);
   const empresaId = parseId(req.params.empresaId);
-  exigirEmpresaPermitida(actor, empresaId);
+  exigirAdminNaEmpresa(actor, empresaId);
+  const s = getStore();
+  const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId });
+  if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
+  exigirAdminSobreUsuario(actor, usuario);
   const body = (req.body || {}) as Record<string, unknown>;
   if (!Object.prototype.hasOwnProperty.call(body, 'limite_aprovacao_compra')) throw new HttpError(400, 'Informe a alçada ou null para removê-la.');
   const raw = body.limite_aprovacao_compra;
   if (raw !== null && (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0 || raw > 999_999_999_999.99 || Math.abs(raw * 100 - Math.round(raw * 100)) > 1e-5))
     throw new HttpError(400, 'Alçada inválida: informe valor não negativo em reais com até dois decimais.');
-  const s = getStore(); const r = getResource('usuario_empresas')!;
+  const r = getResource('usuario_empresas')!;
   const updated = await s.transaction(async (tx) => {
     const link = await s.findOneWhere(r, { usuario_id: usuarioId, empresa_id: empresaId }, tx);
     if (!link) throw new HttpError(404, 'Concessão de empresa não encontrada.');
@@ -185,6 +220,8 @@ export async function revogarEmpresa(req: Request, res: Response) {
   const s = getStore();
   const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId });
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
+  exigirAdminNaEmpresa(actor, empresaId);
+  exigirAdminSobreUsuario(actor, usuario);
 
   // A empresa padrão não é revogável: deixaria o usuário sem lugar algum.
   if (Number(usuario.empresa_id || 1) === empresaId) {
