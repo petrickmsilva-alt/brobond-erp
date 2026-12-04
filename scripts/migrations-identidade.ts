@@ -52,7 +52,7 @@
  *      migration aditiva que faz INSERT ... SELECT do id novo ('0124_...')
  *      quando o id antigo existir (ON CONFLICT DO NOTHING), e SÓ ENTÃO o
  *      rename do arquivo na mesma release. Como 0122–0135 foram alocados
- *      posteriormente, a reconciliação futura deverá usar 0136;
+ *      posteriormente, a reconciliação futura deverá usar 0137;
  *   c. se NÃO estiver registrada: rename simples é seguro (nunca aplicou);
  *   d. remover a entrada desta lista junto com o rename.
  * Enquanto (a) não for possível, a colisão permanece registrada aqui.
