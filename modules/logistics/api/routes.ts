@@ -363,7 +363,7 @@ export const detalharRemessa = async (req: Request, res: Response): Promise<void
   const escopo = escopoDoAtor(currentUser(req));
   const id = parseId(req.params.id);
   const s = getStore();
-  const envio = assertRegistroDaEmpresaParaEscrita(getResource('envios')!, await s.get(getResource('envios')!, id), escopo);
+  const envio = assertRegistroDaEmpresa(getResource('envios')!, await s.get(getResource('envios')!, id), escopo);
   const empresaId = Number(envio.empresa_id);
   const [volumes, etiquetas, eventos] = await Promise.all([
     s.list(R_PACKAGES(), { page: 1, pageSize: 100, filter: { empresa_id: empresaId, envio_id: id }, sort: 'indice', dir: 'asc' }),
