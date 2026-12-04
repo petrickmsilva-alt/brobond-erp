@@ -273,7 +273,8 @@ export async function criarTransferencia(req: Request, res: Response) {
       );
       for (const item of itens) {
         const produtoId = n(item.produto_id);
-        const tamanhoId = n(item.tamanho_id);
+        const tamanhoRaw = item.tamanho_id;
+        const tamanhoId = tamanhoRaw === undefined || tamanhoRaw === null || tamanhoRaw === '' ? null : n(tamanhoRaw);
         const quantidade = n(item.quantidade);
         if (!produtoId || !Number.isSafeInteger(produtoId) || produtoId <= 0) {
           throw new HttpError(400, 'Item sem produto válido.', { itens: 'Produto obrigatório' });
@@ -281,7 +282,8 @@ export async function criarTransferencia(req: Request, res: Response) {
         if (!quantidade || !Number.isSafeInteger(quantidade) || quantidade <= 0) {
           throw new HttpError(400, 'Quantidade do item deve ser um inteiro maior que zero.', { itens: 'Quantidade inválida' });
         }
-        if (tamanhoId !== null && (!Number.isSafeInteger(tamanhoId) || tamanhoId <= 0)) {
+        if (tamanhoRaw !== undefined && tamanhoRaw !== null && tamanhoRaw !== '' &&
+            (!tamanhoId || !Number.isSafeInteger(tamanhoId) || tamanhoId <= 0)) {
           throw new HttpError(400, 'Tamanho inválido.', { itens: 'Tamanho inválido' });
         }
         // O item precisa pertencer à mesma empresa do documento antes de ser
@@ -538,11 +540,25 @@ export async function criarReservaInterna(escopo: EscopoEmpresa, payload: Reserv
   const produtoId = n(payload.produto_id);
   const quantidade = n(payload.quantidade);
   const tipo = String(payload.tipo ?? 'reserva');
-  if (!produtoId) throw new HttpError(400, 'Informe o produto.', { produto_id: 'Obrigatório' });
-  if (!quantidade || quantidade <= 0) throw new HttpError(400, 'A quantidade deve ser maior que zero.', { quantidade: 'Maior que zero' });
+  if (!produtoId || !Number.isSafeInteger(produtoId) || produtoId <= 0) {
+    throw new HttpError(400, 'Informe um produto válido.', { produto_id: 'Obrigatório' });
+  }
+  if (!quantidade || !Number.isSafeInteger(quantidade) || quantidade <= 0) {
+    throw new HttpError(400, 'A quantidade deve ser um inteiro maior que zero.', { quantidade: 'Maior que zero' });
+  }
   if (!['reserva', 'empenho', 'bloqueio'].includes(tipo)) throw new HttpError(400, 'Tipo de reserva inválido.', { tipo: 'reserva, empenho ou bloqueio' });
-  const localId = n(payload.local_id ?? null);
-  let tamanhoId = n(payload.tamanho_id ?? null);
+  const localRaw = payload.local_id;
+  const localId = localRaw === undefined || localRaw === null || localRaw === '' ? null : n(localRaw);
+  if (localRaw !== undefined && localRaw !== null && localRaw !== '' &&
+      (!localId || !Number.isSafeInteger(localId) || localId <= 0)) {
+    throw new HttpError(400, 'Local inválido.', { local_id: 'Informe um local válido' });
+  }
+  const tamanhoRaw = payload.tamanho_id;
+  let tamanhoId = tamanhoRaw === undefined || tamanhoRaw === null || tamanhoRaw === '' ? null : n(tamanhoRaw);
+  if (tamanhoRaw !== undefined && tamanhoRaw !== null && tamanhoRaw !== '' &&
+      (!tamanhoId || !Number.isSafeInteger(tamanhoId) || tamanhoId <= 0)) {
+    throw new HttpError(400, 'Tamanho inválido.', { tamanho_id: 'Informe um tamanho válido' });
+  }
   const s = getStore();
 
   // A reserva é um compromisso do tenant: validar explicitamente produto,
