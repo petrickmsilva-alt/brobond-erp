@@ -190,7 +190,7 @@ export async function gravarItensLista(req: Request, res: Response) {
 
   const s = getStore();
   const resultado = await s.transaction(async (tx) => {
-    const lista = assertRegistroDaEmpresa(R_LISTA(), await s.get(R_LISTA(), id, tx), escopo);
+    const lista = assertRegistroDaEmpresaParaEscrita(R_LISTA(), await s.get(R_LISTA(), id, tx), escopo);
     const produtos = await s.list(
       getResource('produtos')!,
       { page: 1, pageSize: 20000, filter: { empresa_id: escopo.empresaId } },
@@ -281,7 +281,7 @@ export async function removerItemLista(req: Request, res: Response) {
   const produtoId = parseId(req.params.produtoId);
   const s = getStore();
   await s.transaction(async (tx) => {
-    const lista = assertRegistroDaEmpresa(R_LISTA(), await s.get(R_LISTA(), id, tx), escopo);
+    const lista = assertRegistroDaEmpresaParaEscrita(R_LISTA(), await s.get(R_LISTA(), id, tx), escopo);
     const item = await s.findOneWhere(R_LISTA_ITEM(), { lista_id: id, produto_id: produtoId }, tx);
     if (!item) throw new HttpError(404, 'Este produto não tem preço nesta lista.');
     await s.remove(R_LISTA_ITEM(), Number(item.id), tx);
