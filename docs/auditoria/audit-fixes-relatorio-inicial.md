@@ -200,3 +200,10 @@ Foi adicionado ao workflow um passo não bloqueante que executa `npm audit --jso
 | ID | Severidade | Evidência | Correção/estado |
 |---|---|---|---|
 | AUD-PERF-002 | P2 — CPU/latência em relatórios agendados | `relatorioPosicaoEstoque` procurava cada produto com `Array.find` dentro do loop de até 5.000 linhas de estoque sobre até 2.000 produtos. `relatorioAlertas` repetia o padrão para produtos e insumos. Pior caso: milhões de comparações por empresa em um único ciclo de relatório | Substituída a busca aninhada por mapas indexados por ID, reduzindo lookup de O(N×M) para O(N+M) e mantendo o resultado. Testes de isolamento/relatórios existentes cobrem os dados de saída; execução no head atual ainda pendente |
+
+
+### 9.8 Nova finding — previsão de demanda com complexidade explosiva e N+1
+
+| ID | Severidade | Evidência | Correção/estado |
+|---|---|---|---|
+| AUD-PERF-003 | P1 — latência/CPU | `predicaoDemanda` varria vendas e todos os itens para cada produto e cada um dos 6 meses (O(P×6×V×I)). `predicaoInsumos` filtrava todos os itens por produto e disparava duas consultas sequenciais por produto com necessidade; além disso, carregava vendas sem filtrar status e deixava a variável sem uso, contando itens de vendas canceladas | Agregação única de quantidades por produto/mês, com datas normalizadas por `diaISO`; insumos contam apenas vendas faturadas/entregues nos últimos seis meses; fichas e itens de ficha são carregados em páginas e indexados em mapas, removendo N+1; lookup de insumo também indexado. Teste multiempresa ampliado para provar que venda cancelada não entra no consumo. Ainda sem CI no head atual |
