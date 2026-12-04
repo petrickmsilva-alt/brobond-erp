@@ -212,6 +212,28 @@ test('PROD-DB-01.3 — token de emergência limitado a diagnóstico (HTTP real +
   //    O login de emergência emite um token (id 0). Provamos as capacidades.
   // ---------------------------------------------------------------------
   const segredoCompartilhado = randomUUID();
+
+  // Acesso emergencial exige opt-in explícito E IP presente na allowlist.
+  for (const [cenario, config] of [
+    ['desabilitado por padrão', { EMERGENCY_ADMIN_LOGIN_ENABLED: 'false', EMERGENCY_ADMIN_ALLOWED_IPS: '127.0.0.1' }],
+    ['IP fora da allowlist', { EMERGENCY_ADMIN_LOGIN_ENABLED: 'true', EMERGENCY_ADMIN_ALLOWED_IPS: '192.0.2.10' }],
+  ] as Array<[string, NodeJS.ProcessEnv]>) {
+    const portaNegada = await reservarPorta();
+    const servidorNegado = await startServer(portaNegada, {
+      DATABASE_URL: 'postgresql://nao_existe:nao_existe@127.0.0.1:1/nao_existe',
+      PG_CONNECT_TIMEOUT: '1000',
+      JWT_SECRET: segredoCompartilhado,
+      ...config,
+    });
+    const tentativaNegada = await http(servidorNegado.baseUrl, 'POST', '/auth/login', undefined, {
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
+    });
+    assert.equal(tentativaNegada.status, 503, `A: login emergencial deve falhar fechado quando ${cenario}; veio ${tentativaNegada.status}`);
+    await stopServer(servidorNegado.child);
+    evidence.push(`A degradado: login emergencial negado (${cenario}) → 503`);
+  }
+
   const portaA = await reservarPorta();
   const a = await startServer(portaA, {
     DATABASE_URL: 'postgresql://nao_existe:nao_existe@127.0.0.1:1/nao_existe',
