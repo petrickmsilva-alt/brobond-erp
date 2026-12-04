@@ -1469,7 +1469,7 @@ CREATE INDEX IF NOT EXISTS produto_abc_classe_idx ON produto_abc (empresa_id, cl
 -- ==================================================================
 -- BLOCO P0 — MULTIEMPRESA, CADASTRO DE PRODUTO
 
--- 0121 — espelho pós-base: a migration cria as colunas antes deste índice.
+-- 0123 — espelho pós-base: a migration cria as colunas antes deste índice.
 CREATE INDEX IF NOT EXISTS idx_webhook_entregas_origem
   ON webhook_entregas (webhook_origem_id, id DESC)
   WHERE webhook_id IS NULL AND webhook_origem_id IS NOT NULL;, TRIBUTAÇÃO E
