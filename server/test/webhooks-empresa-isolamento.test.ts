@@ -80,6 +80,21 @@ test('listar: admin de A vê só webhooks de A (nem globais, nem de B)', async (
   assert.ok(txt.includes(`WH-A-${sufixo}`), 'webhook de A listado');
   assert.equal(txt.includes(`WH-G-${sufixo}`), false, 'webhook global NÃO listado para empresa (fora de escopo)');
   assert.equal(txt.includes(`WH-B-${sufixo}`), false, 'webhook de B NÃO listado para A');
+  const itemA = r.res.body.webhooks.find((w: any) => Number(w.id) === Number(wA.id));
+  assert.equal(itemA.entregas_24h, 1, 'contador ignora entrega vinculada ao webhook A, mas carimbada na empresa B');
+});
+
+test('exclusão: entrega de outra empresa bloqueia cascade destrutivo do webhook', async () => {
+  await cenario();
+  const cruzada = await s.insert(W.R_ENTREGAS, {
+    webhook_id: Number(wA.id), empresa_id: empB, evento: `EV-CROSS-DELETE-${sufixo}`,
+    payload: '{}', estado: 'ok', tentativas: 1, concluida_em: new Date().toISOString(),
+  } as any);
+  registrarReautenticacao(adminA.id, 'test-session-' + adminA.id);
+  const r = await chamar(W.excluirWebhook, { user: adminA, params: { id: String(wA.id) }, body: {}, query: {}, headers: {} });
+  assert.equal(r.status, 409, 'exclusão deve falhar fechada diante de vínculo cross-tenant');
+  assert.ok(await s.findOneWhere(W.R_WEBHOOKS, { id: Number(wA.id) }), 'webhook permanece íntegro');
+  assert.ok(await s.findOneWhere(W.R_ENTREGAS, { id: Number(cruzada.id) }), 'entrega estrangeira não é removida');
 });
 
 test('gerenciar: admin de A não altera, exclui, testa nem reenvia webhook de B (404)', async () => {
