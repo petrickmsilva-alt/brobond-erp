@@ -1388,9 +1388,13 @@ export async function validarVendaManual(body: unknown, actor: AuthUser): Promis
     return { productId, sizeId, quantity, unitPriceCents, discountCents, subtotalCents };
   });
 
-  const produtos = await s.list(RESOURCES.produtos, { page: 1, pageSize: 100000 });
-  const produtosExistentes = new Set(produtos.rows.map((p) => Number(p.id)));
-  const faltando = [...new Set(itens.map((i) => i.productId))].filter((id) => !produtosExistentes.has(id));
+  // A venda pertence a uma empresa específica: a referência de cada item
+  // precisa ser resolvida DENTRO do mesmo tenant, não apenas existir no catálogo
+  // global. IDs de produtos de outra empresa são tratados como inexistentes.
+  const idsProdutos = [...new Set(itens.map((i) => i.productId))];
+  const produtos = await s.findManyByIds(RESOURCES.produtos, idsProdutos, empresaId);
+  const produtosExistentes = new Set(produtos.map((p) => Number(p.id)));
+  const faltando = idsProdutos.filter((id) => !produtosExistentes.has(id));
   if (faltando.length) {
     throw new HttpError(400, `Produto(s) inexistente(s) no catálogo: ${faltando.join(', ')}.`);
   }
