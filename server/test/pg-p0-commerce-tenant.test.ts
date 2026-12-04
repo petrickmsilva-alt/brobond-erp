@@ -5,7 +5,8 @@ import type { ConnectorDatabase, SqlQueryResult } from '../../modules/connectors
 import { createConnectorRepository } from '../../modules/connectors/core/connector.repository';
 import { matchCatalogItem } from '../../modules/connectors/ingestion/catalog-matcher';
 import { createSalesService } from '../../modules/connectors/ingestion/sales.service';
-import { resolverEmpresaAuditConector } from '../../modules/connectors/core/audit';
+import { auditConnector } from '../../modules/connectors/core/audit';
+import { initConnectors } from '../src/connectors';
 import type { SaleChannelName } from '../../modules/connectors/core/providers';
 
 const temBanco = Boolean(process.env.DATABASE_URL);
@@ -122,19 +123,39 @@ test('P0-02 PostgreSQL: conexão/evento/venda têm chave tenant e matcher não c
     assert.equal((await repository.findByProvider(empresaB, usuarioId, 'NUVEMSHOP'))?.empresaId, empresaB);
     assert.equal(await repository.findByShopId('NUVEMSHOP', shopId), null, 'identidade externa ambígua não escolhe tenant');
 
-    // A resolução de tenant da auditoria deve seguir a conexão B, não a empresa padrão A.
-    const empresaDaAuditoria = await resolverEmpresaAuditConector(
-      { connectorId: conectorB.id, usuarioId },
-      async (connectorId, responsavelId) => {
-        const dono = await pool.query<{ empresa_id: number }>(
-          'SELECT empresa_id FROM connectors WHERE id = $1 AND usuario_id = $2 LIMIT 1',
-          [connectorId, responsavelId]
+    // Exercita o logger de produção e lê o registro dentro de uma transação
+    // que será revertida: prova o tenant persistido sem deixar fixture na trilha.
+    initConnectors();
+    const { getStore } = await import('../src/services');
+    const store: any = getStore();
+    const auditOriginal = store.audit.bind(store);
+    const rollbackAuditFixture = new Error('ROLLBACK_CONNECTOR_AUDIT_FIXTURE');
+    try {
+      await store.transaction(async (tx: any) => {
+        store.audit = (entry: any) => auditOriginal(entry, tx);
+        await auditConnector({
+          action: `P0_CONNECTOR_AUDIT_B_${sufixo}`,
+          usuarioId,
+          provider: 'NUVEMSHOP',
+          connectorId: conectorB.id,
+        });
+        const persisted = await tx.query(
+          `SELECT empresa_id FROM auditoria
+            WHERE usuario_id = $1 AND recurso = 'connectors' AND descricao LIKE $2
+            ORDER BY id DESC LIMIT 1`,
+          [usuarioId, `%P0_CONNECTOR_AUDIT_B_${sufixo}%`]
         );
-        return dono.rows[0]?.empresa_id == null ? null : Number(dono.rows[0].empresa_id);
-      }
-    );
-    assert.equal(empresaDaAuditoria, empresaB,
-      'auditoria do conector B não pode ser atribuída à empresa padrão A do usuário');
+        assert.equal(persisted.rows.length, 1, 'logger de produção persiste o evento');
+        assert.equal(Number(persisted.rows[0].empresa_id), empresaB,
+          'auditoria do conector B não pode ser atribuída à empresa padrão A do usuário');
+        throw rollbackAuditFixture;
+      }, { isolation: 'read committed' });
+      assert.fail('a fixture de auditoria deveria ser revertida');
+    } catch (error) {
+      assert.equal(error, rollbackAuditFixture);
+    } finally {
+      store.audit = auditOriginal;
+    }
 
     eventoExterno = `P0-EVENT-${sufixo}`;
     await Promise.all([
