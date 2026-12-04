@@ -26,7 +26,7 @@ import { listarTodos } from './paginacaoCompleta';
 
 function exigirAdmin(req: Request) {
   const actor = currentUser(req);
-  if (Number(actor.id) <= 0 || actor.perfil !== 'admin') throw new HttpError(403, 'Apenas administradores autenticados administram o acesso a empresas.');
+  if (!Number.isSafeInteger(Number(actor.id)) || Number(actor.id) <= 0 || actor.perfil !== 'admin') throw new HttpError(403, 'Apenas administradores autenticados administram o acesso a empresas.');
   return actor;
 }
 
