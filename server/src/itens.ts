@@ -791,7 +791,7 @@ async function estornarVenda(pedido: Row, actor: { id: number | null; name: stri
     tx
   );
   // ERP-04: o estorno também reescreve a projeção (a linha vira CANCELLED).
-  notificarVendaErpAlterada({ vendaId, empresaId: Number(pedido.empresa_id || 1), usuarioId: actor.id ?? null, status: 'cancelada' });
+  notificarVendaErpAlterada({ vendaId, empresaId: Number(pedido.empresa_id), usuarioId: actor.id ?? null, status: 'cancelada' });
 }
 
 // ----------------------------------------------------------------------------
