@@ -145,6 +145,9 @@ export async function concederEmpresa(req: Request, res: Response) {
   ]);
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
   if (!empresa) throw new HttpError(404, 'Empresa não encontrada.');
+  if (!escopoDoAtor(actor).consolidado && (usuario.perfil === 'admin' || usuario.pode_consolidar === true)) {
+    throw new HttpError(403, 'A concessão de vínculo a uma conta administradora ou consolidada exige administrador consolidado.');
+  }
 
   const r = getResource('usuario_empresas')!;
   const existente = await s.findOneWhere(r, { usuario_id: usuarioId, empresa_id: empresaId });
