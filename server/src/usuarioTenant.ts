@@ -12,10 +12,20 @@ async function listarVinculosUsuario(store: any, filtro?: Record<string, unknown
   const recurso = getResource('usuario_empresas');
   if (!recurso) return [];
   const linhas: any[] = [];
+  let totalEsperado = 0;
   for (let page = 1; page <= 200; page += 1) {
     const lote = await store.list(recurso, { page, pageSize: 1000, ...(filtro ? { filter: filtro } : {}) }, tx);
+    if (page === 1) totalEsperado = Number(lote.total) || 0;
     linhas.push(...lote.rows);
-    if (lote.rows.length < 1000) break;
+    if (linhas.length >= totalEsperado) return linhas;
+    if (!lote.rows.length) {
+      throw new HttpError(503, 'Não foi possível validar todos os vínculos entre empresas. Tente novamente.');
+    }
+  }
+  // Nunca tratar uma leitura truncada como conta exclusiva: isso poderia
+  // expor identidades compartilhadas em listas, exportações ou certificações.
+  if (linhas.length < totalEsperado) {
+    throw new HttpError(503, 'A leitura dos vínculos entre empresas excedeu o limite seguro. Tente novamente.');
   }
   return linhas;
 }
@@ -36,6 +46,12 @@ export async function exigirUsuarioNoEscopo(
   tx?: any,
 ): Promise<void> {
   if (!escopo || escopo.consolidado) return;
+  // O privilégio de consolidação é global, mesmo quando a conta tem apenas
+  // uma empresa vinculada. Um administrador local não pode resetar MFA,
+  // senha ou sessões de uma identidade capaz de administrar o grupo.
+  if (row.pode_consolidar === true) {
+    throw new HttpError(403, 'Conta com privilégio de consolidação exige administrador consolidado para gestão.');
+  }
   const vinculos = await listarVinculosUsuario(store, { usuario_id: Number(row.id) }, tx);
   const empresas = empresasDaConta(row, vinculos);
   if (!empresas.includes(Number(escopo.empresaId))) {
@@ -63,6 +79,7 @@ export async function filtrarUsuariosNoEscopo(
     porUsuario.set(usuarioId, lista);
   }
   return usuarios.filter((usuario) => {
+    if (usuario.pode_consolidar === true) return false;
     const empresas = empresasDaConta(usuario, porUsuario.get(Number(usuario.id)) ?? []);
     return empresas.length === 1 && empresas[0] === Number(escopo.empresaId);
   });
