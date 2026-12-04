@@ -1661,6 +1661,8 @@ export type ProjecaoErpResultado = {
   vendas: number;
   /** Linhas `sale_items` do namespace `erp:` criadas ou reescritas. */
   itens: number;
+  /** Itens operacionais rejeitados por apontarem para produto de outro tenant. */
+  itensRejeitados?: number;
   /** Projeções marcadas `CANCELLED` (venda cancelada depois de faturada). */
   canceladas: number;
   /** Projeções órfãs removidas (venda deixou de ser venda). */
@@ -1705,6 +1707,8 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
     (!escopo || escopo.includes(Number(v.id))) && (empresaId === undefined || Number(v.empresa_id ?? 1) === empresaId)
   );
   const itens = await listarRecursoCompleto(RESOURCES.itens_venda);
+  const produtos = await listarRecursoCompleto(RESOURCES.produtos);
+  const empresaPorProduto = new Map(produtos.map((p) => [Number(p.id), Number(p.empresa_id ?? 1)]));
   const itensPorVenda = new Map<number, Row[]>();
   for (const item of itens) {
     const vendaId = Number(item.venda_id);
@@ -1722,6 +1726,7 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
   let removidas = 0;
   let canceladas = 0;
   let itensAfetados = 0;
+  let itensRejeitados = 0;
   const idsProjetados: string[] = [];
   const empresas = new Set<number>();
 
@@ -1786,13 +1791,18 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
 
     memoria.itens = memoria.itens.filter((i) => i.sale_id !== salesId);
     for (const item of itensPorVenda.get(vendaId) ?? []) {
+      const produtoId = item.produto_id === null || item.produto_id === undefined ? null : Number(item.produto_id);
+      if (produtoId !== null && empresaPorProduto.get(produtoId) !== empresaId) {
+        itensRejeitados += 1;
+        continue;
+      }
       const preco = Number(item.preco_unitario || 0);
       const qtd = Number(item.quantidade || 0);
       const subtotal = Number(item.subtotal || 0);
       memoria.itens.push({
         id: `${ERP_ID_PREFIXO_ITEM}${Number(item.id)}`,
         sale_id: salesId,
-        product_id: item.produto_id === null || item.produto_id === undefined ? null : Number(item.produto_id),
+        product_id: produtoId,
         size_id: item.tamanho_id === null || item.tamanho_id === undefined || item.tamanho_id === '' ? null : Number(item.tamanho_id),
         quantity: qtd,
         unit_price_cents: Math.round(preco * 100),
@@ -1807,7 +1817,8 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
   }
 
   if (idsProjetados.length) await memRepo.recalcularMargens(idsProjetados);
-  return { vendas: idsProjetados.length, itens: itensAfetados, canceladas, removidas, empresas: empresas.size, idsProjetados };
+  if (itensRejeitados) console.warn(`⚠️  Motor 1. MEU NEGÓCIOS: ${itensRejeitados} item(ns) de venda ignorado(s) por referência de produto fora da empresa.`);
+  return { vendas: idsProjetados.length, itens: itensAfetados, itensRejeitados, canceladas, removidas, empresas: empresas.size, idsProjetados };
 }
 
 /**
@@ -1895,6 +1906,22 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
       params
     );
 
+    // Dados legados de itens operacionais podem conter referências de produto
+    // cruzadas apesar do FK simples. Contabilizamos e ignoramos somente essas
+    // linhas: uma inconsistência não deve abortar a projeção de outras vendas
+    // válidas nem de outras empresas.
+    const invalidos = await tx.query(
+      `SELECT COUNT(*)::int AS n
+         FROM itens_venda iv
+         JOIN vendas v ON v.id = iv.venda_id
+         JOIN produtos p ON p.id = iv.produto_id
+        WHERE v.status IN ('faturada', 'entregue')
+          ${filtroVendas}
+          AND p.empresa_id IS DISTINCT FROM v.empresa_id`,
+      params
+    );
+    const itensRejeitados = Number(invalidos.rows[0]?.n ?? 0);
+
     // 2) Itens da venda → linhas do namespace `erp:item:`.
     const { rowCount: itensProjetados } = await tx.query(
       `
@@ -1912,6 +1939,7 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
              COALESCE(v.criado_em, now())
         FROM itens_venda iv
         JOIN vendas v ON v.id = iv.venda_id
+        LEFT JOIN produtos p ON p.id = iv.produto_id
        WHERE v.status IN ('faturada', 'entregue')
          ${filtroVendas}
          AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.operational_venda_id = v.id)
@@ -1920,6 +1948,7 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
          -- entrava órfão e violava a FK "sale_items_sale_id_fkey" (23503), abortando
          -- a projeção inteira (400 "Referência inválida" na via sob demanda).
          AND EXISTS (SELECT 1 FROM sales s WHERE s.id = '${ERP_ID_PREFIXO_VENDA}' || iv.venda_id)
+         AND (iv.produto_id IS NULL OR p.empresa_id = v.empresa_id)
       ON CONFLICT (id) DO UPDATE SET
         product_id = EXCLUDED.product_id,
         size_id = EXCLUDED.size_id,
@@ -1970,9 +1999,11 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
       const margem = sqlRecalcularMargens(idsProjetados);
       await tx.query(margem.sql, margem.params);
     }
+    if (itensRejeitados) console.warn(`⚠️  Motor 1. MEU NEGÓCIOS: ${itensRejeitados} item(ns) de venda ignorado(s) por referência de produto fora da empresa.`);
     return {
       vendas: projetadas.length,
       itens: Number(itensProjetados ?? 0),
+      itensRejeitados,
       canceladas: Number(canceladas.rowCount ?? 0),
       removidas: Number(removidas.rowCount ?? 0),
       empresas,
