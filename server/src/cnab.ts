@@ -21,7 +21,7 @@ import { HttpError } from './errors';
 import { getResource } from './resources';
 import { checkAccess, getStore } from './services';
 import { currentUser, type AuthUser } from './auth';
-import { assertRegistroDaEmpresa, escopoDoAtor, empresaDoAtorAudit } from './empresa';
+import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, escopoDoAtor, empresaDoAtorAudit } from './empresa';
 import { round2 } from './utils';
 import { conciliarExtratoComLancamento, hashLinhaExtrato, R_EXTRATO } from './extrato';
 import { R_GATEWAY_COBRANCAS } from './gateway';
@@ -197,7 +197,7 @@ export async function importarCnab(req: Request, res: Response) {
 
   const s = getStore();
   const { locked } = await import('../../modules/payments/infrastructure/locking');
-  const conta = assertRegistroDaEmpresa(getResource('contas_financeiras')!, await s.get(getResource('contas_financeiras')!, contaId), escopo);
+  const conta = assertRegistroDaEmpresaParaEscrita(getResource('contas_financeiras')!, await s.get(getResource('contas_financeiras')!, contaId), escopo);
   const linhas = parser.parseRetorno(conteudo);
   if (!linhas.length) throw new HttpError(400, 'O arquivo não contém linhas de detalhe (segmentos T/U).');
 
