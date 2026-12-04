@@ -21,7 +21,7 @@ import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { getResource } from './resources';
 import { getStore, podeComercial } from './services';
-import { assertRegistroDaEmpresa, escopoDoAtor, empresaDoRegistroAudit } from './empresa';
+import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, escopoDoAtor, empresaDoRegistroAudit } from './empresa';
 import { currentUser } from './auth';
 import { registrarTransicaoStatus, validarTransicao } from './omsEstado';
 import type { AuthUser } from './auth';
@@ -134,7 +134,7 @@ export async function aprovarPedido(req: Request, res: Response) {
 
   // 404 (e não 403): dizer "não encontrado" é o que impede a empresa A de
   // descobrir que o id existe na empresa B.
-  const pedido = assertRegistroDaEmpresa(r, await s.get(r, id), escopo);
+  const pedido = assertRegistroDaEmpresaParaEscrita(r, await s.get(r, id), escopo);
   if (String(pedido.status) !== 'pendente_aprovacao') {
     throw new HttpError(409, 'Este pedido não está pendente de aprovação.');
   }
@@ -187,7 +187,7 @@ export async function rejeitarPedido(req: Request, res: Response) {
 
   if (!motivo) throw new HttpError(400, 'Informe o motivo da rejeição.', { motivo: 'Campo obrigatório' });
 
-  const pedido = assertRegistroDaEmpresa(r, await s.get(r, id), escopo);
+  const pedido = assertRegistroDaEmpresaParaEscrita(r, await s.get(r, id), escopo);
   if (String(pedido.status) !== 'pendente_aprovacao') {
     throw new HttpError(409, 'Este pedido não está pendente de aprovação.');
   }
