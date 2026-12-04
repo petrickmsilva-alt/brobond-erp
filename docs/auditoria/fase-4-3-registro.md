@@ -115,12 +115,10 @@ apenas relatórios rodarão. Ver seção G.
 - **Webhooks legados** (`empresa_id` NULL) **deixam de receber eventos de empresa** e não aparecem para
   administradores de empresa. Associação só por decisão operacional explícita: confirmar a empresa dona
   (fora do payload e da URL) e então atualizar `webhooks.empresa_id` por operação auditada. Não há automação.
-- **Rollback (manual, documentado; não há script de descida na pasta de migrações):**
-  1. Desativar os webhooks que dependem de escopo (`UPDATE webhooks SET ativo = false ...`) se necessário.
-  2. `ALTER TABLE webhook_entregas DROP COLUMN IF EXISTS empresa_id;`
-  3. `ALTER TABLE webhooks DROP COLUMN IF EXISTS empresa_id;`
-  Os índices caem junto com as colunas. Nenhuma linha é apagada; o teste PG valida o rollback e a reaplicação.
-  Após o rollback, a versão anterior volta a enviar eventos globalmente: **só reverter com decisão do Diretor.**
+- **Recuperação de histórico legado (migration 0135):** ao excluir webhook de empresa, entregas antigas com `empresa_id IS NULL` não são atribuídas à empresa nem descartadas. A aplicação grava `webhook_origem_id` e `webhook_origem_nome`, define `webhook_id = NULL` e preserva payload/resposta/estado; a linha continua com titularidade desconhecida. A FK passou a `ON DELETE SET NULL` como segunda proteção. A exclusão continua bloqueada (409) se houver entrega com `empresa_id` de outra empresa. Para localizar histórico desvinculado: `SELECT id, webhook_origem_id, webhook_origem_nome, evento, estado, criada_em FROM webhook_entregas WHERE webhook_id IS NULL AND webhook_origem_id IS NOT NULL ORDER BY id DESC;` Não preencher `empresa_id` sem evidência inequívoca.
+- **Aparagem de histórico global:** a retenção usa uma consulta PostgreSQL com `empresa_id IS NOT DISTINCT FROM $2`, que trata `NULL` corretamente e devolve somente IDs, contagem e lote máximo de 500; não carrega payloads nem percorre todo o histórico em memória. No modo memória, o Store espelha a mesma igualdade nula. A exclusão bloqueia o webhook e as linhas filhas, lendo apenas `id`/`empresa_id` antes de classificar.
+- **Rollback de 0135 (forward-only):** não há downgrade automático nem remoção manual das colunas/FK. A aplicação pode ter preservado linhas com `webhook_id IS NULL`; reverter DDL apagaria proveniência e, se o registro de `schema_migrations` permanecesse, o próximo boot pularia a migration e iniciaria código incompatível. Em falha de deploy, manter a estrutura 0135 e corrigir/rolar adiante o código. Recuperação de desastre exige: (a) desativar/frear todas as rotas e workers de webhook em todas as instâncias; (b) obter backup consistente; (c) reconciliar cada entrega desvinculada sem presumir titularidade; (d) alinhar schema, migration ledger e versão do servidor como uma única operação controlada. Não restaurar a versão de aplicação anterior que exclui entregas apenas por `webhook_id`.
+- **Rollback de R-14:** retirar `empresa_id` e voltar a enviar eventos globalmente é uma decisão separada; **só reverter com decisão do Diretor.**
 
 ### R-15 — publicação Nuvemshop: gate de leitura (BLOQUEADO; sem alteração de código)
 - **Estado:** a publicação continua **suspensa** por padrão (`PUBLICACAO_CANAIS_LIBERADOS`). Nenhuma publicação foi reativada.

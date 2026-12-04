@@ -1379,7 +1379,7 @@ CREATE TABLE IF NOT EXISTS webhooks (
 
 CREATE TABLE IF NOT EXISTS webhook_entregas (
   id SERIAL PRIMARY KEY,
-  webhook_id INTEGER NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE,
+  webhook_id INTEGER REFERENCES webhooks(id) ON DELETE SET NULL,
   evento TEXT NOT NULL,
   payload TEXT NOT NULL DEFAULT '',
   estado TEXT NOT NULL DEFAULT 'erro',
@@ -1388,7 +1388,9 @@ CREATE TABLE IF NOT EXISTS webhook_entregas (
   resposta_corpo TEXT,
   erro TEXT,
   criada_em TIMESTAMPTZ NOT NULL DEFAULT now(),
-  concluida_em TIMESTAMPTZ
+  concluida_em TIMESTAMPTZ,
+  webhook_origem_id INTEGER,
+  webhook_origem_nome TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_webhook_entregas_webhook ON webhook_entregas (webhook_id, id DESC);

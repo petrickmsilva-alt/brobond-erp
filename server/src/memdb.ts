@@ -302,6 +302,32 @@ export class MemStore implements Store {
     return undefined;
   }
 
+  async lockRow(r: Resource, id: number, _tx?: Tx): Promise<boolean> {
+    return Boolean(await this.get(r, id));
+  }
+
+  async webhookDeliveryOwnershipRows(
+    webhookId: number, _tx?: Tx
+  ): Promise<Array<{ id: number; empresa_id: number | null }>> {
+    return [...this.table('webhook_entregas').rows.values()]
+      .filter((row) => Number(row.webhook_id) === webhookId)
+      .sort((a, b) => Number(a.id) - Number(b.id))
+      .map((row) => ({
+        id: Number(row.id),
+        empresa_id: row.empresa_id === null || row.empresa_id === undefined ? null : Number(row.empresa_id),
+      }));
+  }
+
+  async webhookDeliveryRetentionBatch(
+    webhookId: number, empresaId: number | null, limit: number
+  ): Promise<{ ids: number[]; total: number }> {
+    const todos = [...this.table('webhook_entregas').rows.values()]
+      .filter((row) => Number(row.webhook_id) === webhookId)
+      .filter((row) => (row.empresa_id === null || row.empresa_id === undefined ? null : Number(row.empresa_id)) === empresaId)
+      .sort((a, b) => Number(a.id) - Number(b.id));
+    return { ids: todos.slice(0, limit).map((row) => Number(row.id)), total: todos.length };
+  }
+
   async options(r: Resource): Promise<Option[]> {
     const res = await this.list(r, { page: 1, pageSize: 2000 });
     return res.rows.map((row) => ({

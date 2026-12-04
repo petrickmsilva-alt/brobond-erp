@@ -155,6 +155,15 @@ export interface Store {
   /** Leitura interna mínima das mensagens de chat, sem expor dados genéricos da auditoria. */
   listChatMessages(empresaId: number, limit?: number): Promise<Row[]>;
   get(r: Resource, id: number, tx?: Tx): Promise<Row | null>;
+  /** Bloqueia a linha pai durante uma operação multi-etapa (PostgreSQL: SELECT FOR UPDATE). */
+  lockRow(r: Resource, id: number, tx?: Tx): Promise<boolean>;
+  /** IDs/tenant das entregas de um webhook, com lock de linha e sem carregar payloads. */
+  webhookDeliveryOwnershipRows(webhookId: number, tx?: Tx): Promise<Array<{ id: number; empresa_id: number | null }>>;
+  /** Lote limitado de IDs elegíveis à retenção; empresaId null é comparado com IS NULL. */
+  webhookDeliveryRetentionBatch(webhookId: number, empresaId: number | null, limit: number): Promise<{
+    ids: number[];
+    total: number;
+  }>;
   options(r: Resource, tx?: Tx): Promise<Option[]>;
   findOneWhere(r: Resource, where: Payload, tx?: Tx): Promise<Row | null>;
   /** Lê vários IDs em uma única operação, opcionalmente recortada por empresa. */

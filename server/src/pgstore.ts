@@ -471,6 +471,44 @@ export class PgStore implements Store {
     return res.rows[0] ?? null;
   }
 
+  async lockRow(r: Resource, id: number, tx?: Tx): Promise<boolean> {
+    if (!tx) throw new Error('lockRow exige uma transação PostgreSQL ativa.');
+    const res = await q(`SELECT id FROM ${r.table} WHERE id = $1 FOR UPDATE`, [id], tx);
+    return res.rows.length > 0;
+  }
+
+  async webhookDeliveryOwnershipRows(
+    webhookId: number, tx?: Tx
+  ): Promise<Array<{ id: number; empresa_id: number | null }>> {
+    if (!tx) throw new Error('webhookDeliveryOwnershipRows exige uma transação PostgreSQL ativa.');
+    const rows = await q(
+      `SELECT id, empresa_id FROM webhook_entregas
+        WHERE webhook_id = $1 ORDER BY id ASC FOR UPDATE`,
+      [webhookId],
+      tx
+    );
+    return rows.rows.map((row) => ({
+      id: Number(row.id),
+      empresa_id: row.empresa_id === null || row.empresa_id === undefined ? null : Number(row.empresa_id),
+    }));
+  }
+
+  async webhookDeliveryRetentionBatch(
+    webhookId: number, empresaId: number | null, limit: number
+  ): Promise<{ ids: number[]; total: number }> {
+    const res = await q(
+      `SELECT id, COUNT(*) OVER()::int AS total
+         FROM webhook_entregas
+        WHERE webhook_id = $1 AND empresa_id IS NOT DISTINCT FROM $2
+        ORDER BY id ASC LIMIT $3`,
+      [webhookId, empresaId, limit]
+    );
+    return {
+      ids: res.rows.map((row) => Number(row.id)),
+      total: Number(res.rows[0]?.total ?? 0),
+    };
+  }
+
   async options(r: Resource, tx?: Tx): Promise<Option[]> {
     const cols = ['id', ...r.labelFields.filter((f) => f !== 'id')];
     const hasAtivo = r.fields.some((f) => f.name === 'ativo');
