@@ -466,10 +466,12 @@ export async function postar(
 }
 
 /** Apaga entregas antigas além das 200 mais recentes do webhook. */
-async function apararEntregas(webhookId: number): Promise<void> {
+async function apararEntregas(webhook: Row): Promise<void> {
   try {
     const store = getStore();
-    const todas = await store.list(R_ENTREGAS, { page: 1, pageSize: 1000, sort: 'id', dir: 'asc', filter: { webhook_id: webhookId } });
+    const webhookId = Number(webhook.id);
+    const empresaId = empresaDoWebhook(webhook);
+    const todas = await store.list(R_ENTREGAS, { page: 1, pageSize: 1000, sort: 'id', dir: 'asc', filter: { webhook_id: webhookId, empresa_id: empresaId } });
     if (todas.total <= MANTEM_ENTREGAS + 20) return;
     const excedentes = todas.rows.slice(0, todas.total - MANTEM_ENTREGAS).slice(0, 500);
     for (const e of excedentes) await store.remove(R_ENTREGAS, Number(e.id)).catch(() => false);
@@ -506,7 +508,7 @@ export async function entregar(webhook: Row, evento: string, dados: Record<strin
       erro: resultado.erro,
       concluida_em: new Date().toISOString(),
     });
-    void apararEntregas(Number(webhook.id));
+    void apararEntregas(webhook);
     return { entrega_id: Number(reg.id), estado: resultado.estado, resposta_status: resultado.status, ms: resultado.ms };
   } catch {
     return null;
@@ -562,7 +564,7 @@ export async function listarWebhooks(req: Request, res: Response) {
   for (const w of todos.rows || []) {
     const contadores = { entregas_24h: 0, erros_24h: 0, ultima_entrega_em: null as string | null, ultimo_estado: null as string | null };
     try {
-      const ent = await store.list(R_ENTREGAS, { page: 1, pageSize: 500, sort: 'id', dir: 'desc', filter: { webhook_id: Number(w.id) } });
+      const ent = await store.list(R_ENTREGAS, { page: 1, pageSize: 500, sort: 'id', dir: 'desc', filter: { webhook_id: Number(w.id), empresa_id: empresaDoWebhook(w) } });
       const rows = ent.rows || [];
       if (rows[0]) {
         contadores.ultima_entrega_em = String(rows[0].concluida_em || rows[0].criada_em || '');
@@ -683,10 +685,28 @@ export async function excluirWebhook(req: Request, res: Response) {
   const id = Number(req.params.id);
   const atual = await store.findOneWhere(R_WEBHOOKS, { id });
   if (!atual || !webhookDoEscopo(atual, actor)) throw new HttpError(404, 'Webhook não encontrado.');
-  // Apaga o log junto (no Postgres o ON DELETE CASCADE já faria; no modo
-  // memória a limpeza é manual).
+  // Integridade pai/filho: não apaga um webhook se houver entrega associada
+  // a outra empresa (ou legado sem empresa). No PostgreSQL, ON DELETE CASCADE
+  // poderia apagar silenciosamente essa linha estrangeira.
+  const empresaWebhook = empresaDoWebhook(atual);
+  let paginaVerificacao = 1;
+  let entregasInconsistentes = false;
   for (;;) {
-    const ent = await store.list(R_ENTREGAS, { page: 1, pageSize: 200, filter: { webhook_id: id } });
+    const lote = await store.list(R_ENTREGAS, { page: paginaVerificacao, pageSize: 500, filter: { webhook_id: id } });
+    if ((lote.rows || []).some((e) => empresaDoWebhook(e) !== empresaWebhook)) {
+      entregasInconsistentes = true;
+      break;
+    }
+    if (paginaVerificacao * 500 >= lote.total) break;
+    paginaVerificacao += 1;
+  }
+  if (entregasInconsistentes) {
+    throw new HttpError(409, 'O webhook possui entregas com empresa divergente. Corrija a integridade dessas entregas antes de excluir.');
+  }
+  // Apaga somente entregas do mesmo tenant. O FK CASCADE continua sendo
+  // proteção adicional, não o mecanismo primário de segregação.
+  for (;;) {
+    const ent = await store.list(R_ENTREGAS, { page: 1, pageSize: 200, filter: { webhook_id: id, empresa_id: empresaWebhook } });
     if (!ent.rows?.length) break;
     for (const e of ent.rows) await store.remove(R_ENTREGAS, Number(e.id)).catch(() => false);
     if (ent.rows.length < 200) break;
