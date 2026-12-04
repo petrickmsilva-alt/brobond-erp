@@ -1700,8 +1700,10 @@ async function idsOperacionaisJaRepresentados(): Promise<Set<number>> {
 }
 
 /** Projeção no modo demonstração: espelha `vendas`/`itens_venda` do store. */
-async function projetarVendasErpMemoria(escopo: number[] | null): Promise<ProjecaoErpResultado> {
-  const vendas = (await listarRecursoCompleto(RESOURCES.vendas)).filter((v) => !escopo || escopo.includes(Number(v.id)));
+async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: number): Promise<ProjecaoErpResultado> {
+  const vendas = (await listarRecursoCompleto(RESOURCES.vendas)).filter((v) =>
+    (!escopo || escopo.includes(Number(v.id))) && (empresaId === undefined || Number(v.empresa_id ?? 1) === empresaId)
+  );
   const itens = await listarRecursoCompleto(RESOURCES.itens_venda);
   const itensPorVenda = new Map<number, Row[]>();
   for (const item of itens) {
@@ -1816,7 +1818,7 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
   const escopo = ids && ids.length ? [...new Set(ids.filter((n) => Number.isInteger(n) && n > 0))] : null;
   const tenantId = empresaId === undefined ? null : Number(empresaId);
   if (tenantId !== null && (!Number.isSafeInteger(tenantId) || tenantId <= 0)) throw new HttpError(400, 'Empresa inválida para projeção.');
-  if (!hasDatabaseUrl()) return projetarVendasErpMemoria(escopo);
+  if (!hasDatabaseUrl()) return projetarVendasErpMemoria(escopo, tenantId ?? undefined);
 
   const idsTexto = escopo ? escopo.map((id) => `${ERP_ID_PREFIXO_VENDA}${id}`) : null;
   const placeholderEmpresaVendas = escopo ? '$2' : '$1';
