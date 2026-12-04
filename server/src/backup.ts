@@ -14,8 +14,6 @@ import { HttpError } from './errors';
 import { getStore } from './services';
 import { currentUser } from './auth';
 import { RESOURCES } from './resources';
-import { PAYMENT_RESOURCES } from '../../modules/payments/infrastructure/resources';
-import { LOGISTICS_RESOURCES } from '../../modules/logistics/infrastructure/resources';
 
 /**
  * Tabelas que não devem ser restauradas como estado de execução/credencial.
