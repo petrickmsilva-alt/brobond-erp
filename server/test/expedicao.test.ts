@@ -603,7 +603,7 @@ test('expedição e devolução: EMPRESA A não alcança os registros da EMPRESA
   await s.insert(RESOURCES.itens_venda, { empresa_id: 2, venda_id: Number(vendaB2.id), produto_id: Number(produtoB2.id), tamanho_id: null, quantidade: 1, preco_unitario: 100, subtotal: 100 });
   await chamar(exp.separarPedido, reqDe({}, { user: b, params: { id: vendaB2.id } }));
   const erroConferencia = await esperarErro(
-    () => exp.conferirPedido(reqDe({ codigos: [] }, { user: b, params: { id: vendaB2.id } }), resFake().res),
+    () => exp.conferirPedido(reqDe({ codigos: [ean13Unico()] }, { user: b, params: { id: vendaB2.id } }), resFake().res),
     422,
   );
   const divB = await s.get(RESOURCES.divergencias_conferencia, Number(erroConferencia.fields.divergencia_id));
