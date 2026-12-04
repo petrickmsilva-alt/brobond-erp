@@ -36,7 +36,7 @@
 import { createHash } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
-import { assertRegistroDaEmpresa, empresaDoRegistroAudit, escopoDoAtor, type EscopoEmpresa } from './empresa';
+import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, empresaDoRegistroAudit, escopoDoAtor, type EscopoEmpresa } from './empresa';
 import { getResource, type Resource } from './resources';
 import { checkAccess, getStore, toHttpError } from './services';
 import { currentUser } from './auth';
@@ -68,10 +68,19 @@ type Criterio = (typeof CRITERIOS)[number];
 // ---------------------------------------------------------------------------
 // Carga com escopo — obrigatório, não opcional (ver cabeçalho, regra 3).
 // ---------------------------------------------------------------------------
-async function getCotacao(id: number, escopo: EscopoEmpresa, tx?: Tx): Promise<Row> {
+async function carregarCotacao(id: number, escopo: EscopoEmpresa, tx?: Tx): Promise<Row | null> {
   if (tx) await tx.query('SELECT id FROM cotacoes_compra WHERE empresa_id=$1 AND id=$2 FOR UPDATE', [escopo.empresaId, id]);
-  const row = await getStore().findOneWhere(R(), { id }, tx);
-  return assertRegistroDaEmpresa(R(), row, escopo);
+  return getStore().findOneWhere(R(), { id }, tx);
+}
+
+/** Leitura: o comparativo pode respeitar o modo consolidado autorizado. */
+async function getCotacao(id: number, escopo: EscopoEmpresa, tx?: Tx): Promise<Row> {
+  return assertRegistroDaEmpresa(R(), await carregarCotacao(id, escopo, tx), escopo);
+}
+
+/** Comando: cotação sempre pertence à empresa ativa, mesmo em sessão consolidada. */
+async function getCotacaoParaEscrita(id: number, escopo: EscopoEmpresa, tx?: Tx): Promise<Row> {
+  return assertRegistroDaEmpresaParaEscrita(R(), await carregarCotacao(id, escopo, tx), escopo);
 }
 
 function exigirGerente(actor: { perfil?: string }, acao: string): void {
@@ -237,7 +246,7 @@ export async function criarItemCotacao(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const cotacao = await getCotacao(id, escopo, tx);
+      const cotacao = await getCotacaoParaEscrita(id, escopo, tx);
       assertEditavel(cotacao, 'adicionar item');
       const insumoId = req.body?.insumo_id ? Number(req.body.insumo_id) : null;
       const produtoId = req.body?.produto_id ? Number(req.body.produto_id) : null;
@@ -249,8 +258,8 @@ export async function criarItemCotacao(req: Request, res: Response) {
       // Referência validada na transação; cotação de insumo usa a unidade de
       // uso como origem e a unidade de compra declarada como destino.
       const alvo = insumoId
-        ? assertRegistroDaEmpresa(getResource('insumos')!, await s.findOneWhere(getResource('insumos')!, { id: insumoId }, tx), escopo)
-        : assertRegistroDaEmpresa(getResource('produtos')!, await s.findOneWhere(getResource('produtos')!, { id: produtoId }, tx), escopo);
+        ? assertRegistroDaEmpresaParaEscrita(getResource('insumos')!, await s.findOneWhere(getResource('insumos')!, { id: insumoId }, tx), escopo)
+        : assertRegistroDaEmpresaParaEscrita(getResource('produtos')!, await s.findOneWhere(getResource('produtos')!, { id: produtoId }, tx), escopo);
       const unidadeOriginal = String(alvo.unidade ?? '').trim();
       const unidadeCompra = insumoId ? String(alvo.unidade_compra || unidadeOriginal).trim() : unidadeOriginal;
       if (!unidadeOriginal || !unidadeCompra) throw new HttpError(409, 'O item precisa ter unidade de uso e unidade de compra cadastradas antes de cotar.');
@@ -306,7 +315,7 @@ export async function atualizarItemCotacao(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const cotacao = await getCotacao(id, escopo, tx);
+      const cotacao = await getCotacaoParaEscrita(id, escopo, tx);
       assertEditavel(cotacao, 'editar item');
       const item = await s.findOneWhere(R_ITENS(), { id: itemId, empresa_id: escopo.empresaId }, tx);
       if (!item || Number(item.cotacao_id) !== id) throw new HttpError(404, 'Item não encontrado nesta cotação.');
@@ -341,7 +350,7 @@ export async function removerItemCotacao(req: Request, res: Response) {
   const s = getStore();
   try {
     await s.transaction(async (tx) => {
-      const cotacao = await getCotacao(id, escopo, tx);
+      const cotacao = await getCotacaoParaEscrita(id, escopo, tx);
       assertEditavel(cotacao, 'remover item');
       const item = await s.findOneWhere(R_ITENS(), { id: itemId }, tx);
       if (!item || Number(item.cotacao_id) !== id) throw new HttpError(404, 'Item não encontrado nesta cotação.');
@@ -365,7 +374,7 @@ export async function convidarFornecedores(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const cotacao = await getCotacao(id, escopo, tx);
+      const cotacao = await getCotacaoParaEscrita(id, escopo, tx);
       if (cotacao.requisicao_estado === 'solicitada') throw new HttpError(409, 'Aprovação da requisição pendente.');
       assertEditavel({ ...cotacao, requisicao_estado: null }, 'convidar fornecedores');
       const ids = Array.isArray(req.body?.fornecedor_ids) ? req.body.fornecedor_ids.map((x: unknown) => Number(x)).filter((n: number) => n > 0) : [];
@@ -378,7 +387,7 @@ export async function convidarFornecedores(req: Request, res: Response) {
       const jaConvidados: number[] = [];
       for (const fid of ids) {
         // Fornecedor de outra empresa não entra na cotação.
-        assertRegistroDaEmpresa(getResource('fornecedores')!, await s.findOneWhere(getResource('fornecedores')!, { id: fid }, tx), escopo);
+        assertRegistroDaEmpresaParaEscrita(getResource('fornecedores')!, await s.findOneWhere(getResource('fornecedores')!, { id: fid }, tx), escopo);
         const existente = await s.findOneWhere(R_FORN(), { cotacao_id: id, fornecedor_id: fid }, tx);
         if (existente) {
           jaConvidados.push(fid);
@@ -424,7 +433,7 @@ export async function abrirCotacao(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const cotacao = await getCotacao(id, escopo, tx);
+      const cotacao = await getCotacaoParaEscrita(id, escopo, tx);
       if (cotacao.requisicao_estado === 'solicitada') throw new HttpError(409, 'Aprovação da requisição pendente.');
       if (String(cotacao.status) !== 'rascunho') throw new HttpError(409, `Só se abre uma cotação em rascunho (status atual: ${ROTULO[String(cotacao.status)] || cotacao.status}).`);
       const itens = await itensDaCotacao(id, escopo.empresaId, tx);
@@ -455,7 +464,7 @@ export async function cotarFornecedor(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const cotacao = await getCotacao(id, escopo, tx);
+      const cotacao = await getCotacaoParaEscrita(id, escopo, tx);
       if (cotacao.requisicao_estado === 'solicitada') throw new HttpError(409, 'Aprovação da requisição pendente.');
       if (String(cotacao.status) !== 'cotando') {
         throw new HttpError(409, `Só se registra cotação com a cotação aberta (status atual: ${ROTULO[String(cotacao.status)] || cotacao.status}).`);
@@ -463,7 +472,7 @@ export async function cotarFornecedor(req: Request, res: Response) {
       const conviteId = Number(req.body?.convite_id || 0);
       const convite = await s.findOneWhere(R_FORN(), { id: conviteId }, tx);
       if (!convite || Number(convite.cotacao_id) !== id) throw new HttpError(404, 'Convite não encontrado nesta cotação.');
-      assertRegistroDaEmpresa(R_FORN(), convite, escopo);
+      assertRegistroDaEmpresaParaEscrita(R_FORN(), convite, escopo);
 
       const itens = await itensDaCotacao(id, escopo.empresaId, tx);
       const porId = new Map(itens.map((i) => [Number(i.id), i]));
@@ -550,12 +559,12 @@ export async function recusarCotacao(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const cotacao = await getCotacao(id, escopo, tx);
+      const cotacao = await getCotacaoParaEscrita(id, escopo, tx);
       if (String(cotacao.status) !== 'cotando') throw new HttpError(409, 'Só se registra recusa com a cotação aberta.');
       const conviteId = Number(req.body?.convite_id || 0);
       const convite = await s.findOneWhere(R_FORN(), { id: conviteId }, tx);
       if (!convite || Number(convite.cotacao_id) !== id) throw new HttpError(404, 'Convite não encontrado nesta cotação.');
-      assertRegistroDaEmpresa(R_FORN(), convite, escopo);
+      assertRegistroDaEmpresaParaEscrita(R_FORN(), convite, escopo);
       const atualizado = await s.update(R_FORN(), conviteId, { status: 'recusado', respondeu_em: new Date().toISOString() }, tx);
       return atualizado;
     });
@@ -585,7 +594,7 @@ export async function decidirCotacaoCompra(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const cotacao = await getCotacao(id, escopo, tx);
+      const cotacao = await getCotacaoParaEscrita(id, escopo, tx);
 
       const criterio = (req.body?.criterio || cotacao.criterio || 'menor_preco') as Criterio;
       if (!CRITERIOS.includes(criterio)) {
@@ -802,7 +811,7 @@ export async function cancelarCotacao(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const cotacao = await getCotacao(id, escopo, tx);
+      const cotacao = await getCotacaoParaEscrita(id, escopo, tx);
       if (String(cotacao.status) === 'cancelada') throw new HttpError(409, 'A cotação já está cancelada.');
       if (cotacao.compra_id) throw new HttpError(409, `Esta cotação já gerou o pedido #${cotacao.compra_id}. Cancele o pedido, não a cotação — o histórico da escolha precisa ficar.`);
       const atualizada = await s.update(R(), id, { status: 'cancelada' }, tx);
@@ -828,7 +837,7 @@ export async function requisitarCotacao(req: Request, res: Response) {
   const actor = currentUser(req); checkAccess(R(), actor, 'update');
   const escopo = escopoDoAtor(actor); const id = parseId(req.params.id); const s = getStore();
   const result = await s.transaction(async (tx) => {
-    const quote = await getCotacao(id, escopo, tx);
+    const quote = await getCotacaoParaEscrita(id, escopo, tx);
     if (quote.requisicao_estado) return { cotacao: quote, idempotente: true };
     if (quote.status !== 'rascunho') throw new HttpError(409, 'Requisite o carrinho antes de convidar fornecedores.');
     if (!(await itensDaCotacao(id, escopo.empresaId, tx)).length) throw new HttpError(409, 'A requisição precisa de itens.');
@@ -842,7 +851,7 @@ export async function aprovarRequisicao(req: Request, res: Response) {
   const actor = currentUser(req); checkAccess(R(), actor, 'update'); exigirGerente(actor, 'aprovar requisições');
   const escopo = escopoDoAtor(actor); const id = parseId(req.params.id); const s = getStore();
   const result = await s.transaction(async (tx) => {
-    const quote = await getCotacao(id, escopo, tx);
+    const quote = await getCotacaoParaEscrita(id, escopo, tx);
     if (quote.requisicao_estado === 'aprovada') return { cotacao: quote, idempotente: true };
     if (quote.requisicao_estado !== 'solicitada') throw new HttpError(409, 'Envie a requisição antes de aprovar.');
     // Monetary approval happens on the priced PO using exigirAlcadaCompra.
