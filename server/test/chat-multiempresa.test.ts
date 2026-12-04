@@ -94,7 +94,7 @@ test('sendMessage bloqueia destinatário que não tem concessão à empresa ativ
   const mensagens = await store.list(RESOURCES.auditoria, {
     page: 1,
     pageSize: 100,
-    filter: { recurso: 'chat', empresa_id: empresaA },
+    filter: { recurso: 'chat' },
   });
   assert.equal(mensagens.rows.some((m: any) => Number(m.registro_id) === usuarioB.id), false);
 });
