@@ -61,7 +61,7 @@ import {
   validarReferenciasDaEmpresa,
   type EscopoEmpresa,
 } from './empresa';
-import { exigirUsuarioNoEscopo, filtrarUsuariosNoEscopo } from './usuarioTenant';
+import { exigirUsuarioNoEscopo, filtrarUsuariosNoEscopo, exigirPreservarUltimoAdminConsolidado } from './usuarioTenant';
 
 const PERFIL_RANK: Record<string, number> = { operador: 1, gerente: 2, admin: 3 };
 
@@ -1655,7 +1655,7 @@ export async function updateRecord(r: Resource, id: number, body: unknown, actor
       if (r.key === 'cotacoes_compra' && before.requisicao_estado) throw new HttpError(409, 'Requisição enviada é imutável; use o fluxo de aprovação.');
       await validarRegrasComerciais(r, data, before, s, escopo, tx);
 
-      if (r.key === 'usuarios') await prepareUserPayload(data, before, actor, escopo);
+      if (r.key === 'usuarios') await prepareUserPayload(data, before, actor, escopo, tx);
       if (r.key === 'catalogos') await prepareCatalogosPayload(data, before, actor);
       if (r.key === 'politicas_comerciais') prepararPoliticaComercial(data, before);
       if (r.key === 'crm_atividades') normalizarAtividadeCrm(data, before);
@@ -2217,7 +2217,7 @@ export function validarPoliticaSenha(senha: string, email?: string): string | nu
   return null;
 }
 
-async function prepareUserPayload(data: Payload, before: Row | null, actor: Actor, escopo?: EscopoEmpresa) {
+async function prepareUserPayload(data: Payload, before: Row | null, actor: Actor, escopo: EscopoEmpresa, tx: Tx) {
   const { invalidateUserCache } = await import('./auth');
   // A senha NUNCA é digitada pelo admin no cadastro/edição: novos usuários
   // recebem um convite por e-mail e o admin pode gerar senha temporária de
@@ -2237,7 +2237,7 @@ async function prepareUserPayload(data: Payload, before: Row | null, actor: Acto
     if (data.ativo === false) throw new HttpError(400, 'Você não pode desativar o seu próprio usuário.');
     if (data.perfil && data.perfil !== 'admin') throw new HttpError(400, 'Você não pode remover o seu próprio perfil de administrador.');
   }
-  await ensureNotLastAdmin(before, data, null, escopo);
+  await ensureNotLastAdmin(before, data, tx, escopo);
   invalidateUserCache(Number(before.id));
 }
 
@@ -2354,10 +2354,11 @@ async function prepareCatalogosPayload(data: Payload, before: Row | null, _actor
   }
 }
 
-async function ensureNotLastAdmin(before: Row, data: Payload, tx: Tx, escopo?: EscopoEmpresa) {
+async function ensureNotLastAdmin(before: Row, data: Payload, tx: Tx | null, escopo?: EscopoEmpresa) {
+  const s = getStore();
+  await exigirPreservarUltimoAdminConsolidado(s, before, data, tx ?? undefined);
   const losingAdmin = before.perfil === 'admin' && before.ativo !== false && ((data.perfil !== undefined && data.perfil !== 'admin') || data.ativo === false);
   if (!losingAdmin) return;
-  const s = getStore();
   const usuarios = getResource('usuarios')!;
   const admins = await s.list(usuarios, { page: 1, pageSize: 50_000 }, tx ?? undefined);
   const visiveis = await filtrarUsuariosNoEscopo(s, admins.rows, escopo, tx ?? undefined);
