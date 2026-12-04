@@ -348,7 +348,9 @@ test('GOLIVE-03: locks do guard impedem corrida entre item e troca de empresa da
   const a = await novoTenant();
   const b = await novoTenant();
   const produtoA = await produtoComSaldo(a.empresaId, 25, 5, 'M');
-  const produtoReassign = await produtoComSaldo(a.empresaId, 15, 4, 'G');
+  const skuReassign = unico('RACE-PROD');
+  const produtoReassign = await novoProduto({ empresa_id: a.empresaId, sku: skuReassign, nome: unico('Produto corrida'), preco_venda: 15, custo: 4, ativo: true });
+  const produtoReassignId = Number(produtoReassign.id);
   const { Client } = await import('pg');
   const itemClient = new Client({ connectionString: process.env.DATABASE_URL });
   const saleClient = new Client({ connectionString: process.env.DATABASE_URL });
@@ -429,36 +431,36 @@ test('GOLIVE-03: locks do guard impedem corrida entre item e troca de empresa da
     await saleClient.query('BEGIN');
     await saleClient.query(
       'UPDATE produtos SET empresa_id = $2 WHERE id = $1',
-      [produtoReassign.produtoId, b.empresaId]
+      [produtoReassignId, b.empresaId]
     );
     await itemClient.query('BEGIN');
-    const itemAposReassign = inserirItem(saleProdutoFirst, 'RACE-PRODUCT-ITEM', produtoReassign.produtoId)
+    const itemAposReassign = inserirItem(saleProdutoFirst, 'RACE-PRODUCT-ITEM', produtoReassignId)
       .then(() => null, (error: any) => error);
     await esperarLock(itemPid, 'INSERT sale_items aguardando reatribuição do produto');
     await saleClient.query('COMMIT');
     const erroItemAposReassign = await itemAposReassign;
     assert.equal(erroItemAposReassign?.code, '23514', 'item não pode ser associado depois que o produto muda de empresa');
     await itemClient.query('ROLLBACK');
-    const empresaProdutoAposReassign = await query('SELECT empresa_id FROM produtos WHERE id = $1', [produtoReassign.produtoId]);
+    const empresaProdutoAposReassign = await query('SELECT empresa_id FROM produtos WHERE id = $1', [produtoReassignId]);
     assert.equal(Number(empresaProdutoAposReassign.rows[0].empresa_id), b.empresaId);
 
     // Caso 4: o item começa primeiro. A troca do produto espera pelo FOR SHARE
     // e, após o COMMIT do item, é rejeitada pelo trigger de produtos.
-    await query('UPDATE produtos SET empresa_id = $2 WHERE id = $1', [produtoReassign.produtoId, a.empresaId]);
+    await query('UPDATE produtos SET empresa_id = $2 WHERE id = $1', [produtoReassignId, a.empresaId]);
     const saleItemProductFirst = await criarVendaVazia('RACE-ITEM-PRODUCT-FIRST');
     await itemClient.query('BEGIN');
-    await inserirItem(saleItemProductFirst, 'RACE-ITEM-PRODUCT', produtoReassign.produtoId);
+    await inserirItem(saleItemProductFirst, 'RACE-ITEM-PRODUCT', produtoReassignId);
     await saleClient.query('BEGIN');
     const reassignPendente = saleClient.query(
       'UPDATE produtos SET empresa_id = $2 WHERE id = $1',
-      [produtoReassign.produtoId, b.empresaId]
+      [produtoReassignId, b.empresaId]
     ).then(() => null, (error: any) => error);
     await esperarLock(salePid, 'UPDATE produtos aguardando item');
     await itemClient.query('COMMIT');
     const erroReassign = await reassignPendente;
     assert.equal(erroReassign?.code, '23514', 'produto não pode mudar de empresa depois que um item o referencia');
     await saleClient.query('ROLLBACK');
-    const produtoMantidoA = await query('SELECT empresa_id FROM produtos WHERE id = $1', [produtoReassign.produtoId]);
+    const produtoMantidoA = await query('SELECT empresa_id FROM produtos WHERE id = $1', [produtoReassignId]);
     assert.equal(Number(produtoMantidoA.rows[0].empresa_id), a.empresaId);
   } finally {
     await itemClient.query('ROLLBACK').catch(() => undefined);
