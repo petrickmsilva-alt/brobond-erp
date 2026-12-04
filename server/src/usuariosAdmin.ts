@@ -14,11 +14,11 @@
 import type { Request, Response } from 'express';
 import { randomInt } from 'node:crypto';
 import { HttpError } from './errors';
-import { empresaDoAtorAudit, empresaExplicitaAudit } from './empresa';
+import { empresaDoAtorAudit, empresaExplicitaAudit, escopoDoAtor } from './empresa';
 import { limparToken } from './validate';
 import { currentUser, exigirReautenticacao, hashPassword, hashResetToken, gerarResetToken, validarSenhaNova, invalidateUserCache, clientIp, contaBloqueada, sidAtual } from './auth';
 import { getStore } from './services';
-import { RESOURCES } from './resources';
+import { RESOURCES, getResource } from './resources';
 import { blocoLinkEmail, corpoEmail, escaparHtml, enviarEmail } from './mail';
 import { avisarOrigemIndefinida, linkPublicoAsync, urlAbsoluta } from './urlPublica';
 import { revogarTodas, revogarUma } from './sessoes';
@@ -27,6 +27,8 @@ import { exigirRateLimit, registrarFalha } from './security';
 import { obterPolitica, validarSenhaUsuario, vencimentoSenha } from './politicaSenha';
 import { enviarArquivo, type ColunaExport } from './export';
 import { diaISO } from './utils';
+import { empresasDoUsuario } from './empresasAcesso';
+import { listarTodos } from './paginacaoCompleta';
 
 const CONVITE_TTL_HORAS = Number(process.env.INVITE_TTL_HOURS) || 48;
 
@@ -198,6 +200,7 @@ export async function reenviarConvite(req: Request, res: Response) {
   const store = getStore();
   const row = await store.findOneWhere(RESOURCES.usuarios, { id: Number(req.params.id) });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirUsuarioDaEmpresa(row, actor);
   if (row.senha_hash) throw new HttpError(409, 'Este usuário já definiu a senha. Use "Gerar senha temporária" para redefinir o acesso.');
   const convite = await gerarConvite(row, actor, undefined, req);
   if (convite.entregue) notificar('usuario.convite_enviado', dadosConta(row, actor), actor);
@@ -217,6 +220,7 @@ export async function senhaTemporaria(req: Request, res: Response) {
   const store = getStore();
   const row = await store.findOneWhere(RESOURCES.usuarios, { id: Number(req.params.id) });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirUsuarioDaEmpresa(row, actor);
   if (row.ativo === false) throw new HttpError(409, 'Usuário desativado: reative-o antes de gerar uma senha temporária.');
   if (Number(row.id) === Number(actor.id)) throw new HttpError(400, 'Use "Trocar senha" nas Configurações para a sua própria senha.');
 
@@ -289,6 +293,53 @@ function exigirAdmin(actor: { perfil: string }, acao: string): void {
   if (actor.perfil !== 'admin') throw new HttpError(403, `Apenas administradores ${acao}.`);
 }
 
+
+function exigirAdminConsolidado(actor: any, acao: string): void {
+  exigirAdmin(actor, acao);
+  if (Number(actor.id) <= 0 || !escopoDoAtor(actor).consolidado) {
+    throw new HttpError(403, 'Esta configuração é global e exige administrador com consolidação explicitamente ativada.');
+  }
+}
+
+/**
+ * Usuários são identidades globais. Um administrador local só pode consultar
+ * ou alterar contas exclusivas da empresa ativa: senha, MFA, bloqueio e sessões
+ * afetam a identidade inteira e poderiam derrubar o acesso em outros tenants.
+ */
+async function exigirUsuarioDaEmpresa(row: Record<string, any>, actor: any): Promise<void> {
+  const escopo = escopoDoAtor(actor);
+  if (escopo.consolidado) return;
+  const empresas = await empresasDoUsuario(Number(row.id), Number(row.empresa_id) || 1);
+  if (!empresas.includes(escopo.empresaId)) {
+    throw new HttpError(404, 'Usuário não encontrado nesta empresa.');
+  }
+  if (empresas.length !== 1) {
+    throw new HttpError(403, 'Conta compartilhada entre empresas: a gestão global exige administrador com consolidação explícita.');
+  }
+}
+
+/** Lista contas exclusivas do tenant; a visão consolidada pode listar o grupo. */
+async function listarUsuariosVisiveis(actor: any): Promise<Record<string, any>[]> {
+  const usuarios = await listarTodos(RESOURCES.usuarios, {});
+  const escopo = escopoDoAtor(actor);
+  if (escopo.consolidado) return usuarios;
+  const grants = await listarTodos(getResource('usuario_empresas')!, {});
+  const porUsuario = new Map<number, Set<number>>();
+  for (const grant of grants) {
+    const usuarioId = Number(grant.usuario_id);
+    const empresaId = Number(grant.empresa_id);
+    if (!Number.isSafeInteger(usuarioId) || !Number.isSafeInteger(empresaId)) continue;
+    const ids = porUsuario.get(usuarioId) ?? new Set<number>();
+    ids.add(empresaId);
+    porUsuario.set(usuarioId, ids);
+  }
+  return usuarios.filter((usuario) => {
+    const ids = new Set<number>([Number(usuario.empresa_id) || 1]);
+    for (const id of porUsuario.get(Number(usuario.id)) ?? []) ids.add(id);
+    return ids.size === 1 && ids.has(escopo.empresaId);
+  });
+}
+
 function parseIdParam(req: Request): number {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, 'ID de usuário inválido.');
@@ -310,8 +361,9 @@ export async function resumoUsuarios(req: Request, res: Response) {
   const ha30d = agora - 30 * 24 * 3600_000;
   const em7d = agora + 7 * 24 * 3600_000;
 
-  const todos = await store.list(RESOURCES.usuarios, { page: 1, pageSize: 5000, sort: 'nome', dir: 'asc' });
-  const rows = todos.rows;
+  const rows = await listarUsuariosVisiveis(actor);
+  const escopo = escopoDoAtor(actor);
+  const filtroEmpresa = escopo.consolidado ? {} : { empresa_id: escopo.empresaId };
   const politica = await obterPolitica();
 
   const t = {
@@ -405,8 +457,8 @@ export async function resumoUsuarios(req: Request, res: Response) {
   const porDia = new Map(serie_logins_7d.map((d) => [d.dia, d]));
   try {
     const [ok, falhas] = await Promise.all([
-      store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login' } }),
-      store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login_falha' } }),
+      store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login', ...filtroEmpresa } }),
+      store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login_falha', ...filtroEmpresa } }),
     ]);
     for (const e of ok.rows) {
       const b = porDia.get(diaISO(e.data));
@@ -439,20 +491,28 @@ export async function atividadeUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirUsuarioDaEmpresa(row, actor);
   const vencSenha = vencimentoSenha(row, await obterPolitica());
+  const escopo = escopoDoAtor(actor);
+  const filtroEmpresa = escopo.consolidado ? {} : { empresa_id: escopo.empresaId };
 
   const [sessoes, historico, acessos, acessosAmplos] = await Promise.all([
     store.listSessoesAtivas(id).catch((): never[] => []),
-    store.list(RESOURCES.auditoria, { page: 1, pageSize: 50, sort: 'data', dir: 'desc', filter: { recurso: 'usuarios', registro_id: id } }).catch(() => ({ rows: [], total: 0 })),
-    store.list(RESOURCES.auditoria, { page: 1, pageSize: 20, sort: 'data', dir: 'desc', filter: { usuario_id: id, acao: 'login' } }).catch(() => ({ rows: [], total: 0 })),
-    store.list(RESOURCES.auditoria, { page: 1, pageSize: 500, sort: 'data', dir: 'desc', filter: { usuario_id: id } }).catch(() => ({ rows: [], total: 0 })),
+    store.list(RESOURCES.auditoria, { page: 1, pageSize: 50, sort: 'data', dir: 'desc', filter: { recurso: 'usuarios', registro_id: id, ...filtroEmpresa } }).catch(() => ({ rows: [], total: 0 })),
+    store.list(RESOURCES.auditoria, { page: 1, pageSize: 20, sort: 'data', dir: 'desc', filter: { usuario_id: id, acao: 'login', ...filtroEmpresa } }).catch(() => ({ rows: [], total: 0 })),
+    store.list(RESOURCES.auditoria, { page: 1, pageSize: 500, sort: 'data', dir: 'desc', filter: { usuario_id: id, ...filtroEmpresa } }).catch(() => ({ rows: [], total: 0 })),
   ]);
 
   let criador: { id: number; nome: string; email: string } | null = null;
   if (row.criado_por) {
     try {
       const c = await store.findOneWhere(RESOURCES.usuarios, { id: Number(row.criado_por) });
-      if (c) criador = { id: Number(c.id), nome: String(c.nome || ''), email: String(c.email || '') };
+      if (c) {
+        try {
+          await exigirUsuarioDaEmpresa(c, actor);
+          criador = { id: Number(c.id), nome: String(c.nome || ''), email: String(c.email || '') };
+        } catch { /* não expõe criador de outra empresa ou conta compartilhada */ }
+      }
     } catch { /* indiferente */ }
   }
 
@@ -499,6 +559,7 @@ export async function sessoesUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirUsuarioDaEmpresa(row, actor);
   const sessoes = await store.listSessoesAtivas(id);
   res.json({
     usuario: { id: Number(row.id), nome: String(row.nome || ''), email: String(row.email || '') },
@@ -520,14 +581,15 @@ export async function desativarUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirUsuarioDaEmpresa(row, actor);
   if (Number(row.id) === Number(actor.id)) throw new HttpError(400, 'Você não pode desativar o seu próprio usuário.');
   if (row.ativo === false) throw new HttpError(400, 'Este usuário já está desativado.');
   const motivo = String(req.body?.motivo ?? '').trim().slice(0, 300);
   if (!motivo) throw new HttpError(400, 'Informe o motivo da desativação.', { motivo: 'Campo obrigatório' });
 
   if (row.perfil === 'admin') {
-    const lista = await store.list(RESOURCES.usuarios, { page: 1, pageSize: 1000, filter: { perfil: 'admin', ativo: true } });
-    const outros = lista.rows.filter((u: Record<string, any>) => Number(u.id) !== Number(row.id));
+    const lista = await listarUsuariosVisiveis(actor);
+    const outros = lista.filter((u: Record<string, any>) => u.perfil === 'admin' && u.ativo !== false && Number(u.id) !== Number(row.id));
     if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo. Cadastre outro administrador antes.');
   }
 
@@ -568,6 +630,7 @@ export async function ativarUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirUsuarioDaEmpresa(row, actor);
   if (row.ativo !== false) throw new HttpError(400, 'Este usuário já está ativo.');
 
   await store.update(RESOURCES.usuarios, id, {
@@ -611,6 +674,7 @@ export async function desbloquearUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirUsuarioDaEmpresa(row, actor);
   if (!contaBloqueada(row) && !Number(row.tentativas_falhas || 0)) throw new HttpError(400, 'Este usuário não está bloqueado.');
 
   const eraManual = row.bloqueio_manual === true;
@@ -649,6 +713,7 @@ export async function bloquearUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirUsuarioDaEmpresa(row, actor);
   if (Number(row.id) === Number(actor.id)) throw new HttpError(400, 'Você não pode bloquear o seu próprio acesso.');
   if (row.ativo === false) throw new HttpError(400, 'Este usuário já está desativado.');
   if (contaBloqueada(row)) throw new HttpError(400, 'Este usuário já está bloqueado.');
@@ -693,6 +758,7 @@ export async function encerrarSessoesUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirUsuarioDaEmpresa(row, actor);
   if (Number(row.id) === Number(actor.id)) throw new HttpError(400, 'Para a sua própria conta, use Configurações → Sessões e dispositivos.');
 
   const sessoes = await revogarTodas(id);
@@ -723,6 +789,7 @@ export async function forcarTrocaSenha(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirUsuarioDaEmpresa(row, actor);
   if (row.ativo === false) throw new HttpError(409, 'Usuário desativado: reative-o antes de forçar a troca de senha.');
   if (!row.senha_definida_em) throw new HttpError(409, 'Convite pendente: reenvie o convite em vez de forçar a troca.');
   if (row.trocar_senha === true) throw new HttpError(400, 'A troca de senha já está marcada para este usuário.');
@@ -754,6 +821,7 @@ export async function revogarSessaoUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirUsuarioDaEmpresa(row, actor);
   const sid = String(req.params.sid || '');
   const sessao = await store.getSessao(sid);
   if (!sessao || Number(sessao.usuario_id) !== id) throw new HttpError(404, 'Sessão não encontrada.');
@@ -782,6 +850,7 @@ export async function resetarMfaUsuario(req: Request, res: Response) {
   const store = getStore();
   const row = await store.findOneWhere(RESOURCES.usuarios, { id: Number(req.params.id) });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirUsuarioDaEmpresa(row, actor);
   if (!row.mfa_ativado_em && !row.mfa_secret) throw new HttpError(400, 'Este usuário não possui MFA configurado.');
   await store.update(RESOURCES.usuarios, Number(row.id), { mfa_secret: null, mfa_ativado_em: null, mfa_backup_hashes: null });
   const sessoes = await revogarTodas(Number(row.id));
@@ -811,7 +880,7 @@ export async function politicaSenhaPublica(_req: Request, res: Response) {
 
 /** GET /api/usuarios/politica-senha — política completa (admin). */
 export async function obterPoliticaSenha(req: Request, res: Response) {
-  exigirAdmin(currentUser(req), 'veem a política de senha.');
+  exigirAdminConsolidado(currentUser(req), 'veem a política de senha.');
   const { LIMITES_POLITICA } = await import('./politicaSenha');
   res.json({ politica: await obterPolitica(), limites: LIMITES_POLITICA });
 }
@@ -819,7 +888,7 @@ export async function obterPoliticaSenha(req: Request, res: Response) {
 /** PUT /api/usuarios/politica-senha — grava a política (admin + reautenticação). */
 export async function salvarPoliticaSenha(req: Request, res: Response) {
   const actor = currentUser(req);
-  exigirAdmin(actor, 'alteram a política de senha.');
+  exigirAdminConsolidado(actor, 'alteram a política de senha.');
   exigirReautenticacao(req);
   const { salvarPolitica, validarPoliticaPatch } = await import('./politicaSenha');
   const v = validarPoliticaPatch(req.body);
@@ -862,11 +931,10 @@ type LinhaCertificacao = {
   precisa_recertificar: boolean;
 };
 
-async function linhasCertificacao(): Promise<{ linhas: LinhaCertificacao[]; resumo: { total: number; ativos: number; certificados: number; pendentes: number } }> {
-  const store = getStore();
+async function linhasCertificacao(actor: any): Promise<{ linhas: LinhaCertificacao[]; resumo: { total: number; ativos: number; certificados: number; pendentes: number } }> {
   const agora = Date.now();
-  const todos = await store.list(RESOURCES.usuarios, { page: 1, pageSize: 5000, sort: 'nome', dir: 'asc' });
-  const linhas: LinhaCertificacao[] = (todos.rows || []).map((u: Record<string, any>) => {
+  const todos = await listarUsuariosVisiveis(actor);
+  const linhas: LinhaCertificacao[] = todos.map((u: Record<string, any>) => {
     const certMs = u.acesso_certificado_em ? new Date(String(u.acesso_certificado_em)).getTime() : NaN;
     const haDias = Number.isFinite(certMs) ? Math.floor((agora - certMs) / 86400000) : null;
     return {
@@ -892,15 +960,17 @@ async function linhasCertificacao(): Promise<{ linhas: LinhaCertificacao[]; resu
 
 /** GET /api/usuarios/certificacao — matriz quem-tem-o-quê (admin). */
 export async function certificacaoUsuarios(req: Request, res: Response) {
-  exigirAdmin(currentUser(req), 'veem a certificação de acessos.');
-  const { linhas, resumo } = await linhasCertificacao();
+  const actor = currentUser(req);
+  exigirAdmin(actor, 'veem a certificação de acessos.');
+  const { linhas, resumo } = await linhasCertificacao(actor);
   res.json({ ...resumo, validade_dias: CERTIFICACAO_VALIDADE_DIAS, linhas });
 }
 
 /** GET /api/usuarios/certificacao/export?format=csv|xlsx — matriz em arquivo (admin). */
 export async function exportarCertificacao(req: Request, res: Response) {
-  exigirAdmin(currentUser(req), 'exportam a certificação de acessos.');
-  const { linhas } = await linhasCertificacao();
+  const actor = currentUser(req);
+  exigirAdmin(actor, 'exportam a certificação de acessos.');
+  const { linhas } = await linhasCertificacao(actor);
   const PERFIL: Record<string, string> = { admin: 'Administrador', gerente: 'Gerente', operador: 'Operador' };
   const STATUS: Record<string, string> = { ativo: 'Ativo', convite_pendente: 'Convite pendente', convite_expirado: 'Convite expirado', provisoria: 'Senha provisória', bloqueado: 'Bloqueado', expirado: 'Acesso expirado', inativo: 'Desativado' };
   const colunas: ColunaExport[] = [
@@ -938,6 +1008,7 @@ export async function certificarUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirUsuarioDaEmpresa(row, actor);
   if (Number(row.id) === Number(actor.id)) throw new HttpError(400, 'Você não pode certificar o próprio acesso — peça a outro administrador.');
   if (row.ativo === false) throw new HttpError(409, 'Certifique apenas contas ativas. Reative a conta primeiro.');
   if (!row.senha_definida_em) throw new HttpError(409, 'Conta sem acesso (convite pendente) — não há o que certificar.');
