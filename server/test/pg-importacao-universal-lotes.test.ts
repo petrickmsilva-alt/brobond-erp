@@ -22,6 +22,7 @@ test('lotes universais: planejamento é determinístico e respeita o tamanho', (
 let db: typeof import('../src/db') | undefined;
 let lotes: typeof import('../src/importacaoUniversalLotes') | undefined;
 let sessaoId = randomUUID();
+let sessaoParalelaId: string | null = null;
 let empresaId = 0;
 let usuarioId = 0;
 
@@ -71,17 +72,63 @@ test('lotes universais: enqueue idempotente, checkpoint por lote e retry são du
   let concluido = false;
   for (let tentativa = 0; tentativa < 10 && !concluido; tentativa++) {
     await lotes!.processarProximoLoteImportacaoUniversal(async (lote) => ({ linhas: lote.total_linhas }), { workerId: `import-test-b-${tentativa}`, leaseMs: 10_000 });
-    concluido = (await lotes!.resumoLotesImportacaoUniversal(sessaoId, empresaId)).concluidos === 1;
+    concluido = (await lotes!.resumoLotesImportacaoUniversal(sessaoId, empresaId)).concluidos === 2;
   }
   assert.equal(concluido, true);
   resumo = await lotes!.resumoLotesImportacaoUniversal(sessaoId, empresaId);
-  assert.equal(resumo.concluidos, 1);
-  assert.equal(resumo.pendentes, 1);
+  assert.equal(resumo.concluidos, 2);
+  assert.equal(resumo.pendentes, 0);
+  assert.equal(resumo.falhos, 0);
+
+  // Dois lotes disponíveis não podem iniciar simultaneamente no mesmo processo.
+  sessaoParalelaId = randomUUID();
+  await db.query(
+    `INSERT INTO importacao_universal_sessoes
+      (id, empresa_id, usuario_id, nome_arquivo, mime_type, tamanho_bytes, sha256, arquivo_original)
+     VALUES ($1, $2, $3, 'concorrencia.csv', 'text/csv', 1, repeat('b', 64), $4)`,
+    [sessaoParalelaId, empresaId, usuarioId, Buffer.from('y')],
+  );
+  const paralelos = await lotes!.criarLotesImportacaoUniversal({
+    sessaoId: sessaoParalelaId, empresaId, usuarioId,
+    abas: [{ nome: 'Produtos', linhas: [{ linhaOrigem: 2 }, { linhaOrigem: 3 }] }],
+    tamanhoLote: 1,
+  });
+  assert.equal(paralelos.length, 2);
+
+  let sinalizarInicio!: () => void;
+  const iniciou = new Promise<void>((resolve) => { sinalizarInicio = resolve; });
+  let liberarLote!: () => void;
+  const bloqueio = new Promise<void>((resolve) => { liberarLote = resolve; });
+  const primeiroWorker = lotes!.processarProximoLoteImportacaoUniversal(async (lote) => {
+    assert.equal(lote.sessao_id, sessaoParalelaId);
+    sinalizarInicio();
+    await bloqueio;
+    return { lote: lote.numero_lote };
+  }, { workerId: 'import-single-flight-a', leaseMs: 10_000 });
+
+  await iniciou;
+  let segundoHandlerExecutado = false;
+  const segundoWorker = await lotes!.processarProximoLoteImportacaoUniversal(async () => {
+    segundoHandlerExecutado = true;
+    return { indevido: true };
+  }, { workerId: 'import-single-flight-b', leaseMs: 10_000 });
+  assert.equal(segundoWorker, false);
+  assert.equal(segundoHandlerExecutado, false);
+
+  liberarLote();
+  assert.equal(await primeiroWorker, true);
+  const resumoParalelo = await lotes!.resumoLotesImportacaoUniversal(sessaoParalelaId, empresaId);
+  assert.equal(resumoParalelo.concluidos, 1);
+  assert.equal(resumoParalelo.pendentes, 1);
 });
 
 after(async () => {
   if (!db || !empresaId) return;
   await db.query('DELETE FROM importacao_universal_sessoes WHERE id = $1 AND empresa_id = $2', [sessaoId, empresaId]);
+  if (sessaoParalelaId) {
+    await db.query('DELETE FROM importacao_universal_sessoes WHERE id = $1 AND empresa_id = $2', [sessaoParalelaId, empresaId]);
+    await db.query("DELETE FROM async_jobs WHERE tipo = 'importacao.universal.lote' AND payload->>'sessaoId' = $1", [sessaoParalelaId]);
+  }
   await db.query("DELETE FROM async_jobs WHERE tipo = 'importacao.universal.lote' AND payload->>'sessaoId' = $1", [sessaoId]);
   await db.pool?.end();
 });
