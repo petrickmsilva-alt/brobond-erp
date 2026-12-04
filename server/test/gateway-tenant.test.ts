@@ -14,6 +14,8 @@ const gateway = await import('../src/gateway');
 const store = getStore();
 
 test('estorno de cobrança recusa título, conta ou venda pertencentes a outro tenant', async () => {
+  const padrao = await store.get(RESOURCES.empresas, 1);
+  if (!padrao) await store.insert(RESOURCES.empresas, { id: 1, nome: 'BROBOND PADRÃO' });
   const empresaB = await store.insert(RESOURCES.empresas, { nome: `GATEWAY-B-${Date.now()}` });
   const empresaBId = Number(empresaB.id);
   const contaA = await store.insert(RESOURCES.contas_financeiras, {
