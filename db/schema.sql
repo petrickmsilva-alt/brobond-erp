@@ -985,7 +985,8 @@ CREATE TABLE IF NOT EXISTS sessoes (
   expira_em TIMESTAMPTZ NOT NULL,
   revogada_em TIMESTAMPTZ,
   ip TEXT,
-  user_agent TEXT
+  user_agent TEXT,
+  reauth_valid_until TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_sessoes_usuario ON sessoes (usuario_id);
 
