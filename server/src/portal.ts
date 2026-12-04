@@ -176,6 +176,15 @@ export async function decidirCotacao(req: Request, res: Response) {
       pageSize: 500,
       filter: { venda_id: id, empresa_id: empresaId },
     }, tx);
+    const produtos = await s.list(RESOURCES.produtos, {
+      page: 1,
+      pageSize: 5000,
+      filter: { empresa_id: empresaId },
+    }, tx);
+    const produtosPermitidos = new Set(produtos.rows.map((produto) => Number(produto.id)));
+    if (itens.rows.some((item) => !produtosPermitidos.has(Number(item.produto_id)))) {
+      throw new HttpError(409, 'Esta cotação contém produto fora da empresa vinculada ao seu acesso. Solicite a revisão do pedido.');
+    }
     const proposta_hash = createHash('sha256').update(JSON.stringify({ venda: { id, total: venda.total, frete: venda.frete, desconto: venda.desconto }, itens: itens.rows.map((i) => ({ produto_id: i.produto_id, tamanho_id: i.tamanho_id, quantidade: i.quantidade, preco_unitario: i.preco_unitario, subtotal: i.subtotal })) })).digest('hex');
     await s.insert(RESOURCES.cotacao_decisoes, { venda_id: id, cliente_id: Number(cliente.id), decisao, responsavel, mensagem: mensagem || null, proposta_hash, ip: ipDoRequisitante(req), user_agent: String(req.headers['user-agent'] || '').slice(0, 500) }, tx);
     const status = decisao === 'aceitar' ? 'aberta' : decisao === 'recusar' ? 'cancelada' : 'cotacao';
