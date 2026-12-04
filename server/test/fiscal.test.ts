@@ -35,7 +35,7 @@ const { cifrarSegredo, decifrarSegredo, mascararSegredo, pareceCifrado } = await
 const { provedorNulo, obterFiscalProvider, registrarFiscalProvider, centsParaDecimal, semSegredos } = await import(
   '../src/fiscalProvider'
 );
-const { montarDocumentoDaVenda, emitirDocumento, consultarDocumento, cancelarDocumento } = await import('../src/fiscal');
+const { montarDocumentoDaVenda, consultarDocumento, cancelarDocumento } = await import('../src/fiscal');
 const { criarAtor, esperarErro, garantirAdmin, reqDe, resFake } = await import('./_p1util');
 
 await garantirAdmin();
