@@ -937,7 +937,7 @@ export async function eventosEnvio(req: Request, res: Response) {
   const escopo = escopoDoAtor(actor as unknown as AuthUser);
   const id = parseId(req.params.id);
   const s = getStore();
-  const envio = assertRegistroDaEmpresaParaEscrita(R_ENVIO(), await s.get(R_ENVIO(), id), escopo);
+  const envio = assertRegistroDaEmpresa(R_ENVIO(), await s.get(R_ENVIO(), id), escopo);
   const empresaId = empresaDaLinha(envio, escopo);
   const out = await s.list(R_EVENTO(), { page: 1, pageSize: 500, filter: { empresa_id: empresaId, envio_id: id }, sort: 'id', dir: 'asc' });
   res.json(out.rows);
