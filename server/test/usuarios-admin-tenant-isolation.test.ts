@@ -67,12 +67,16 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
       ativo: true, empresa_id: empresaB, senha_definida_em: new Date().toISOString(),
       bloqueio_manual: true, motivo_bloqueio: 'teste tenant',
     });
+    const foreignAdmin = await store.insert(RESOURCES.usuarios, {
+      nome: 'Admin Tenant B', email: `foreign-admin-b-${suffix}@teste.local`, perfil: 'admin',
+      ativo: true, empresa_id: empresaB,
+    });
     const shared = await store.insert(RESOURCES.usuarios, {
       nome: 'Conta compartilhada', email: `shared-${suffix}@teste.local`, perfil: 'operador',
       ativo: true, empresa_id: empresaA, senha_definida_em: new Date().toISOString(),
       bloqueio_manual: true, motivo_bloqueio: 'teste shared',
     });
-    idsUsuarios.push(Number(admin.id), Number(local.id), Number(foreign.id), Number(shared.id));
+    idsUsuarios.push(Number(admin.id), Number(local.id), Number(foreign.id), Number(foreignAdmin.id), Number(shared.id));
 
     const link = await store.insert(grants, { usuario_id: Number(shared.id), empresa_id: empresaB });
     idsVinculos.push(Number(link.id));
@@ -171,6 +175,8 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
 
     const grantB = await call(concederEmpresa, req(atorA, { id: String(local.id) }, { empresa_id: empresaB }));
     assert.equal(grantB.status, 403, 'admin A não concede acesso à Empresa B');
+    const grantAdminB = await call(concederEmpresa, req(atorA, { id: String(foreignAdmin.id) }, { empresa_id: empresaA }));
+    assert.equal(grantAdminB.status, 403, 'admin A não pode importar perfil administrador global de B para A');
     const revokeB = await call(revogarEmpresa, req(atorA, { id: String(shared.id), empresaId: String(empresaB) }));
     assert.equal(revokeB.status, 403, 'admin A não revoga acesso da Empresa B');
     const limitB = await call(configurarAlcadaCompra, req(atorA, { id: String(shared.id), empresaId: String(empresaB) }, { limite_aprovacao_compra: 1000 }));
