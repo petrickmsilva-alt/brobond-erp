@@ -1902,6 +1902,7 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
         usuario_id = EXCLUDED.usuario_id,
         empresa_id = EXCLUDED.empresa_id,
         updated_at = now()
+      WHERE sales.empresa_id = EXCLUDED.empresa_id
       RETURNING id, empresa_id`,
       params
     );
@@ -1947,7 +1948,7 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
          -- venda sem responsável ativo; sem repetir a condição AQUI, o item
          -- entrava órfão e violava a FK "sale_items_sale_id_fkey" (23503), abortando
          -- a projeção inteira (400 "Referência inválida" na via sob demanda).
-         AND EXISTS (SELECT 1 FROM sales s WHERE s.id = '${ERP_ID_PREFIXO_VENDA}' || iv.venda_id)
+         AND EXISTS (SELECT 1 FROM sales s WHERE s.id = '${ERP_ID_PREFIXO_VENDA}' || iv.venda_id AND s.empresa_id = v.empresa_id)
          AND (iv.produto_id IS NULL OR p.empresa_id = v.empresa_id)
       ON CONFLICT (id) DO UPDATE SET
         product_id = EXCLUDED.product_id,
@@ -1971,6 +1972,7 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
            SELECT 1 FROM vendas v
             WHERE '${ERP_ID_PREFIXO_VENDA}' || v.id = s.id
               AND v.status = 'cancelada'
+              AND v.empresa_id = s.empresa_id
          )`,
       paramsProjecao
     );
@@ -1985,6 +1987,12 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
            SELECT 1 FROM vendas v
             WHERE '${ERP_ID_PREFIXO_VENDA}' || v.id = s.id
               AND v.status IN ('faturada', 'entregue', 'cancelada')
+              AND v.empresa_id = s.empresa_id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM vendas v
+            WHERE '${ERP_ID_PREFIXO_VENDA}' || v.id = s.id
+              AND v.empresa_id <> s.empresa_id
          )`,
       paramsProjecao
     );
