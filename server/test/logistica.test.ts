@@ -252,7 +252,30 @@ test('logística: a cotação usa os volumes da venda (mm→cm) e ordena pelo va
     subtotal: 200,
   });
 
-  const cot = await chamar(log.cotarFrete, reqDe({}, { query: { venda_id: venda.id } }));
+  const listOriginal = s.list.bind(s);
+  const findManyOriginal = s.findManyByIds.bind(s);
+  let listouTodosProdutos = false;
+  let idsConsultados: number[] = [];
+  s.list = async (recurso, params, tx) => {
+    if (recurso.key === 'produtos') listouTodosProdutos = true;
+    return listOriginal(recurso, params, tx);
+  };
+  s.findManyByIds = async (recurso, ids, empresaId, tx) => {
+    if (recurso.key === 'produtos') {
+      idsConsultados = [...ids];
+      assert.equal(empresaId, 1, 'a busca dos produtos precisa permanecer no tenant da venda');
+    }
+    return findManyOriginal(recurso, ids, empresaId, tx);
+  };
+  let cot: any;
+  try {
+    cot = await chamar(log.cotarFrete, reqDe({}, { query: { venda_id: venda.id } }));
+  } finally {
+    s.list = listOriginal;
+    s.findManyByIds = findManyOriginal;
+  }
+  assert.equal(listouTodosProdutos, false, 'a cotação não deve varrer o catálogo inteiro');
+  assert.deepEqual(idsConsultados, [Number(p.id)], 'somente os produtos usados na venda são carregados');
   assert.equal(cot.origem.cep, CEP_ORIGEM);
   assert.equal(cot.destino.cep, CEP_DESTINO);
   assert.equal(cot.peso_g, 1500, '2 × 750 g');
