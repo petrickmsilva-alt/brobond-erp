@@ -5,6 +5,8 @@ import type { ConnectorDatabase, SqlQueryResult } from '../../modules/connectors
 import { createConnectorRepository } from '../../modules/connectors/core/connector.repository';
 import { matchCatalogItem } from '../../modules/connectors/ingestion/catalog-matcher';
 import { createSalesService } from '../../modules/connectors/ingestion/sales.service';
+import { auditConnector } from '../../modules/connectors/core/audit';
+import { initConnectors } from '../src/connectors';
 import type { SaleChannelName } from '../../modules/connectors/core/providers';
 
 const temBanco = Boolean(process.env.DATABASE_URL);
@@ -120,6 +122,24 @@ test('P0-02 PostgreSQL: conexão/evento/venda têm chave tenant e matcher não c
     assert.equal((await repository.findByProvider(empresaA, usuarioId, 'NUVEMSHOP'))?.empresaId, empresaA);
     assert.equal((await repository.findByProvider(empresaB, usuarioId, 'NUVEMSHOP'))?.empresaId, empresaB);
     assert.equal(await repository.findByShopId('NUVEMSHOP', shopId), null, 'identidade externa ambígua não escolhe tenant');
+
+    // A auditoria deve seguir a conexão B, não a empresa padrão A do mesmo usuário.
+    initConnectors();
+    await auditConnector({
+      action: `P0_CONNECTOR_AUDIT_B_${sufixo}`,
+      usuarioId,
+      provider: 'NUVEMSHOP',
+      connectorId: conectorB.id,
+    });
+    const auditoriaConectorB = await query<{ empresa_id: number; descricao: string }>(
+      `SELECT empresa_id, descricao FROM auditoria
+        WHERE usuario_id = $1 AND recurso = 'connectors' AND descricao LIKE $2
+        ORDER BY id DESC LIMIT 1`,
+      [usuarioId, `%P0_CONNECTOR_AUDIT_B_${sufixo}%`]
+    );
+    assert.equal(auditoriaConectorB.rows.length, 1, 'ação de conexão gera trilha');
+    assert.equal(Number(auditoriaConectorB.rows[0].empresa_id), empresaB,
+      'auditoria do conector B não pode ser atribuída à empresa padrão A do usuário');
 
     eventoExterno = `P0-EVENT-${sufixo}`;
     await Promise.all([
