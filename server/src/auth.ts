@@ -625,7 +625,8 @@ export function limparReautenticacao(id: number): void {
 /**
  * Abre (ou renova) a janela de reautenticação para UMA sessão. Devolve o
  * instante em que ela expira. Uma sessão diferente do mesmo usuário não herda
- * esta autorização.
+ * esta autorização. O estado é local ao processo: se a próxima requisição cair
+ * em outra instância, o step-up falha fechado e o usuário precisa confirmar de novo.
  */
 export function registrarReautenticacao(id: number, sid: string, ttlMs: number = REAUTH_TTL_MS): number {
   if (!sid) throw new Error('Reautenticação exige uma sessão válida.');
