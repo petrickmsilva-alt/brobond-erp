@@ -10110,6 +10110,24 @@ $wms_foreign_keys$;
 COMMENT ON INDEX uq_wms_transferencias_empresa_id IS
   'WMS 0136: chave composta de destino para referências de transferência limitadas à empresa.';
 
+DO $$
+DECLARE
+  incompatibilidades BIGINT;
+BEGIN
+  SELECT COUNT(*) INTO incompatibilidades
+    FROM sale_items si
+    JOIN sales s ON s.id = si.sale_id
+    JOIN produtos p ON p.id = si.product_id
+   WHERE s.empresa_id IS DISTINCT FROM p.empresa_id;
+
+  IF incompatibilidades > 0 THEN
+    RAISE EXCEPTION
+      'Migration 0137 bloqueada: % itens de venda apontam para produtos de outra empresa. Corrija os vínculos com evidência antes de reaplicar.',
+      incompatibilidades;
+  END IF;
+END;
+$$;
+
 -- `sale_items` não tem empresa_id próprio: seu tenant é herdado de `sales`.
 -- A FK simples product_id -> produtos(id) não impede misturar o produto de
 -- uma empresa com a venda de outra. A migration 0137 instala os gatilhos
