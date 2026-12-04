@@ -6,7 +6,7 @@
 //   • exigência de JWT_SECRET em produção
 import type { NextFunction, Request, Response } from 'express';
 import { HttpError } from './errors';
-import { clientIp } from './auth';
+import { clientIp, emergencyLoginPermitido } from './auth';
 import { getStore } from './services';
 
 const isProd = process.env.NODE_ENV === 'production';
@@ -286,6 +286,9 @@ export async function registrarSucesso(
 const emergencyLoginAttempts = new Map<string, { startedAt: number; count: number }>();
 
 function limitarLoginEmergencia(req: Request, res: Response): 'allowed' | 'blocked' | null {
+  // Exige opt-in explícito e allowlist de IPs; sem ambos, falha fechada.
+  if (!emergencyLoginPermitido(req)) return null;
+
   // O fallback de emergência só existe no endpoint de login. Nunca deve
   // contornar a proteção de /forgot, convites ou qualquer outra rota.
   const rotaBruta = String(req.path || '');

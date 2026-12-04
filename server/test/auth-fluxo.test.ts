@@ -552,7 +552,18 @@ describe('Rate limit persistente', () => {
     const resLogin = resposta();
     let loginNext = false;
     let loginError: unknown;
-    await criarLoginRateLimit(indisponivel)(reqLogin, resLogin, (erro?: unknown) => { loginNext = true; loginError = erro; });
+    const enabledAnterior = process.env.EMERGENCY_ADMIN_LOGIN_ENABLED;
+    const ipsAnteriores = process.env.EMERGENCY_ADMIN_ALLOWED_IPS;
+    process.env.EMERGENCY_ADMIN_LOGIN_ENABLED = 'true';
+    process.env.EMERGENCY_ADMIN_ALLOWED_IPS = '203.0.113.211';
+    try {
+      await criarLoginRateLimit(indisponivel)(reqLogin, resLogin, (erro?: unknown) => { loginNext = true; loginError = erro; });
+    } finally {
+      if (enabledAnterior === undefined) delete process.env.EMERGENCY_ADMIN_LOGIN_ENABLED;
+      else process.env.EMERGENCY_ADMIN_LOGIN_ENABLED = enabledAnterior;
+      if (ipsAnteriores === undefined) delete process.env.EMERGENCY_ADMIN_ALLOWED_IPS;
+      else process.env.EMERGENCY_ADMIN_ALLOWED_IPS = ipsAnteriores;
+    }
     assert.equal(loginNext, true, 'login administrativo permitido pelo fallback deve chegar ao handler');
     assert.equal(loginError, undefined, 'fallback permitido não deve encaminhar erro');
 
@@ -562,6 +573,28 @@ describe('Rate limit persistente', () => {
     await criarLoginRateLimit(indisponivel)(reqForgot, resForgot, (erro?: unknown) => { forgotError = erro; });
     assert.ok(forgotError instanceof HttpError, '/forgot deve falhar fechado quando o banco de rate limit cai');
     assert.equal((forgotError as HttpError).status, 503);
+  });
+});
+
+describe('Allowlist do login emergencial', () => {
+  test('compara IPv6 pela forma canônica, sem depender da compressão textual', async () => {
+    const { emergencyLoginPermitido } = await import('../src/auth');
+    const enabledAnterior = process.env.EMERGENCY_ADMIN_LOGIN_ENABLED;
+    const ipsAnteriores = process.env.EMERGENCY_ADMIN_ALLOWED_IPS;
+    process.env.EMERGENCY_ADMIN_LOGIN_ENABLED = 'true';
+    process.env.EMERGENCY_ADMIN_ALLOWED_IPS = '2001:0db8:0000:0000:0000:0000:0000:0001';
+    try {
+      const req: any = {
+        ip: '2001:db8::1',
+        socket: { remoteAddress: '2001:db8::1' },
+      };
+      assert.equal(emergencyLoginPermitido(req), true);
+    } finally {
+      if (enabledAnterior === undefined) delete process.env.EMERGENCY_ADMIN_LOGIN_ENABLED;
+      else process.env.EMERGENCY_ADMIN_LOGIN_ENABLED = enabledAnterior;
+      if (ipsAnteriores === undefined) delete process.env.EMERGENCY_ADMIN_ALLOWED_IPS;
+      else process.env.EMERGENCY_ADMIN_ALLOWED_IPS = ipsAnteriores;
+    }
   });
 });
 
