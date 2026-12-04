@@ -360,8 +360,9 @@ test('GOLIVE-03: locks do guard impedem corrida entre item e troca de empresa da
      VALUES ($1, $2, $3, 1, 2500, 2500)`,
     [unico(suffix), saleId, produtoA.produtoId]
   );
-  const esperarLock = async (client: any, descricao: string) => {
-    const pid = Number((await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+  const itemPid = Number((await itemClient.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+  const salePid = Number((await saleClient.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+  const esperarLock = async (pid: number, descricao: string) => {
     const limite = Date.now() + 5000;
     while (Date.now() < limite) {
       const estado = await query(
@@ -385,7 +386,7 @@ test('GOLIVE-03: locks do guard impedem corrida entre item e troca de empresa da
       'UPDATE sales SET empresa_id = $2 WHERE id = $1',
       [saleItemFirst, b.empresaId]
     ).then(() => null, (error: any) => error);
-    await esperarLock(saleClient, 'UPDATE sales aguardando item');
+    await esperarLock(salePid, 'UPDATE sales aguardando item');
     await itemClient.query('COMMIT');
     erroTroca = await trocaPendente;
     assert.equal(erroTroca?.code, '23514', 'a troca não pode passar após um item da Empresa A ser confirmado');
@@ -404,7 +405,7 @@ test('GOLIVE-03: locks do guard impedem corrida entre item e troca de empresa da
     let erroItem: any = null;
     const itemPendente = inserirItem(saleUpdateFirst, 'RACE-SALE-ITEM')
       .then(() => null, (error: any) => error);
-    await esperarLock(itemClient, 'INSERT sale_items aguardando troca de empresa');
+    await esperarLock(itemPid, 'INSERT sale_items aguardando troca de empresa');
     await saleClient.query('COMMIT');
     erroItem = await itemPendente;
     assert.equal(erroItem?.code, '23514', 'o item da Empresa A não pode entrar após a venda mudar para B');
