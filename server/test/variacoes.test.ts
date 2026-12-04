@@ -213,3 +213,36 @@ test('produto de outra empresa responde 404, não 403', async () => {
   const resp = await request(app(outraEmpresa)).get(`/api/produtos/${pai.id}/variacoes`);
   assert.equal(resp.status, 404);
 });
+
+test('variações: visão consolidada permite prévia, mas não gera filhos de produto de outra empresa', async () => {
+  const { pai, cor } = await cenario('CONSOLIDADO');
+  const gerenteBConsolidado = {
+    id: 9,
+    name: 'Gerente B consolidado',
+    perfil: 'gerente' as const,
+    empresa_id: 999,
+    empresa_sessao: 999,
+    empresas: [1, 999],
+    consolidar: true,
+    pode_consolidar: true,
+  };
+
+  const previa = await request(app(gerenteBConsolidado))
+    .get(`/api/produtos/${pai.id}/variacoes/previa`)
+    .query({ cor_ids: String(cor.id) });
+  assert.equal(previa.status, 200, JSON.stringify(previa.body));
+
+  const resposta = await request(app(gerenteBConsolidado))
+    .post(`/api/produtos/${pai.id}/variacoes`)
+    .send({ cor_ids: [Number(cor.id)] });
+  assert.equal(resposta.status, 404, JSON.stringify(resposta.body));
+
+  const filhos = await getStore().list(RESOURCES.produtos, {
+    page: 1,
+    pageSize: 100,
+    filter: { empresa_id: 1, produto_pai_id: Number(pai.id) },
+  });
+  const paiIntacto = await getStore().get(RESOURCES.produtos, Number(pai.id));
+  assert.equal(filhos.total, 0);
+  assert.notEqual(String(paiIntacto?.formato || 'simples'), 'variacao');
+});
