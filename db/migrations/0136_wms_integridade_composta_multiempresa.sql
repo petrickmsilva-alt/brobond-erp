@@ -8,8 +8,9 @@
 -- local de outra empresa. A API agora valida antes de gravar; estas FKs tornam
 -- a mesma regra obrigatória no PostgreSQL.
 --
--- Sem backfill automático: dados legados inconsistentes bloqueiam a migration
--- com diagnóstico, preservando as linhas para saneamento explícito.
+-- Sem backfill automático: dados legados inconsistentes geram NOTICE.
+-- FKs NOT VALID protegem novas gravações sem bloquear a inicialização por
+-- referências históricas; VALIDATE fica condicionado ao saneamento auditado.
 -- ============================================================================
 
 DO $wms_preflight$
