@@ -51,7 +51,13 @@ function exigirAdminNaEmpresa(actor: ReturnType<typeof currentUser>, empresaId: 
 
 function exigirAdminSobreUsuario(actor: ReturnType<typeof currentUser>, usuario: Row): number {
   const empresaId = Number(usuario.empresa_id) > 0 ? Number(usuario.empresa_id) : 1;
-  exigirAdminNaEmpresa(actor, empresaId);
+  try {
+    exigirAdminNaEmpresa(actor, empresaId);
+  } catch (error) {
+    // Não confirma a existência de usuários pertencentes a outro tenant.
+    if (error instanceof HttpError && error.status === 403) throw new HttpError(404, 'Usuário não encontrado.');
+    throw error;
+  }
   return empresaId;
 }
 
