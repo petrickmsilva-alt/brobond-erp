@@ -9,15 +9,17 @@
 // ============================================================
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 
 process.env.NODE_ENV = 'test';
 delete process.env.DATABASE_URL;
 
 const { RESOURCES } = await import('../src/resources');
 const { getStore } = await import('../src/services');
+const sessoesTeste = new Map<number, string>();
 
 function mockReq(user: any, body: any = {}, params: any = {}, ip = '198.51.100.20', headers: any = {}): any {
-  return { user, body, params, headers, socket: { remoteAddress: ip } };
+  return { user, sid: sessoesTeste.get(Number(user?.id)), body, params, headers, socket: { remoteAddress: ip } };
 }
 function mockRes() {
   let payload: any;
@@ -64,6 +66,15 @@ async function criarComSenha(perfil = 'operador', senha = 'SenhaForte#1') {
 async function reauthComo(adminRow: any, senha: string) {
   const { reautenticar } = await import('../src/auth');
   const ator = { id: Number(adminRow.id), name: String(adminRow.nome), email: String(adminRow.email), perfil: 'admin' as const };
+  const sid = randomUUID().replace(/-/g, '');
+  await getStore().criarSessao({
+    id: sid,
+    usuario_id: Number(adminRow.id),
+    expira_em: new Date(Date.now() + 60 * 60_000).toISOString(),
+    ip: '198.51.100.20',
+    user_agent: 'usuarios.test',
+  });
+  sessoesTeste.set(Number(adminRow.id), sid);
   const r = mockRes();
   await reautenticar(mockReq(ator, { senha }), r.res);
   assert.equal(r.code(), 200);

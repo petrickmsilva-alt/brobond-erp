@@ -8,16 +8,17 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 const EMP = 1; // EMPRESA_PADRAO (server/src/empresa.ts)
 
 process.env.NODE_ENV = 'test';
 delete process.env.DATABASE_URL;
 
 const { getStore } = await import('../src/services');
+const sessoesTeste = new Map<number, string>();
 
 function mockReq(user: any, body: any = {}, params: any = {}, query: any = {}): any {
-  return { user, body, params, query, headers: {}, socket: { remoteAddress: '198.51.100.20' } };
+  return { user, sid: sessoesTeste.get(Number(user?.id)), body, params, query, headers: {}, socket: { remoteAddress: '198.51.100.20' } };
 }
 function mockRes() {
   let payload: any;
@@ -53,6 +54,15 @@ async function criarAdmin(senha = 'HookAdm#1000x') {
   const { reautenticar } = await import('../src/auth');
   // R-14: o administrador tem vínculo com uma empresa; webhooks e eventos de empresa seguem esse contexto.
   const ator = { id: Number(row.id), name: String(row.nome), email: String(row.email), perfil: 'admin' as const, empresa_id: EMP };
+  const sid = randomUUID().replace(/-/g, '');
+  await getStore().criarSessao({
+    id: sid,
+    usuario_id: Number(row.id),
+    expira_em: new Date(Date.now() + 60 * 60_000).toISOString(),
+    ip: '198.51.100.20',
+    user_agent: 'webhooks.test',
+  });
+  sessoesTeste.set(Number(row.id), sid);
   const r = mockRes();
   await reautenticar(mockReq(ator, { senha }), r.res);
   assert.equal(r.code(), 200);

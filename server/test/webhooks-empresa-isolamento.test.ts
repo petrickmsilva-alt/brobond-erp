@@ -23,6 +23,7 @@ function resDe() {
   return r;
 }
 async function chamar(fn: (req: any, res: any) => unknown, req: any) {
+  req.sid ||= 'test-session-' + req.user?.id;
   const res = resDe();
   try { await fn(req, res); return { res, erro: null as any, status: res.statusCode }; }
   catch (e: any) { return { res, erro: e, status: e?.status ?? res.statusCode }; }
@@ -83,7 +84,7 @@ test('listar: admin de A vê só webhooks de A (nem globais, nem de B)', async (
 
 test('gerenciar: admin de A não altera, exclui, testa nem reenvia webhook de B (404)', async () => {
   await cenario();
-  registrarReautenticacao(adminA.id);
+  registrarReautenticacao(adminA.id, 'test-session-' + adminA.id);
   const up = await chamar(W.atualizarWebhook, { user: adminA, params: { id: String(wB.id) }, body: { nome: 'X' }, query: {}, headers: {} });
   assert.equal(up.status, 404, 'atualizar: 404');
   const del = await chamar(W.excluirWebhook, { user: adminA, params: { id: String(wB.id) }, body: {}, query: {}, headers: {} });
@@ -112,7 +113,7 @@ test('entregas: admin de A vê só entregas de A; entrega legada sem empresa fic
 
 test('criação: o webhook recebe a empresa do administrador, nunca a que vier no corpo', async () => {
   await cenario();
-  registrarReautenticacao(adminA.id);
+  registrarReautenticacao(adminA.id, 'test-session-' + adminA.id);
   const r = await chamar(W.criarWebhook, { user: adminA, params: {}, query: {}, headers: {}, body: { nome: `NOVO-${sufixo}`, url: 'https://n.exemplo.test/h', eventos: [EVT], empresa_id: empB } });
   assert.equal(r.status, 201, `criado (status ${r.status}: ${r.erro?.message ?? ''})`);
   const row = await s.findOneWhere(W.R_WEBHOOKS, { nome: `NOVO-${sufixo}` });

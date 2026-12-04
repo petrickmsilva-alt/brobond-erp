@@ -98,12 +98,13 @@ TOTP (RFC 6238: HMAC-SHA1, 30 s, 6 dígitos, janela ±1) implementado em `server
 - **Desativação** exige reautenticação recente + código válido e encerra as sessões dos outros dispositivos.
 - **Reset por administrador**: `POST /api/usuarios/:id/resetar-mfa` (admin + reautenticação) limpa o MFA de um usuário que perdeu o app autenticador; ele refaz o cadastro guiado no próximo login.
 - Códigos errados contam em bucket de rate limit próprio (5 erros → 429) e viram eventos de auditoria.
+- **Consumo atômico dos códigos de recuperação**: o login bloqueia a linha do usuário com `SELECT ... FOR UPDATE`, verifica o hash ainda não utilizado e grava o carimbo de uso na mesma transação. Requisições concorrentes não conseguem autenticar com o mesmo código.
 
 ## 7. Reautenticação (step-up)
 
 Ações sensíveis exigem **senha recente**, não apenas a sessão válida:
 
-- `POST /api/auth/reautenticar { senha }` — confirma a senha e abre uma janela de **5 minutos** (`REAUTH_TTL_MS`) para o usuário logado.
+- `POST /api/auth/reautenticar { senha }` — confirma a senha e grava uma janela de **5 minutos** (`REAUTH_TTL_MS`) em `sessoes.reauth_valid_until`, vinculada ao par `usuario_id + sid`. O middleware consulta o PostgreSQL em cada requisição protegida; outras instâncias enxergam o mesmo estado. Revogar/expirar a sessão invalida o step-up.
 - Endpoints protegidos por `exigirReautenticacao()` devolvem **403 com `code: "reauth_necessaria"`** — o front abre o `ReauthModal` e refaz a chamada.
 - Protegidos hoje: gerar senha temporária, resetar MFA de terceiros, desativar o próprio MFA.
 - Falhas de reautenticação (senha errada) são limitadas por rate limit e auditadas; trocar a senha encerra a janela de reautenticação.
@@ -135,7 +136,7 @@ Cada login cria um registro em `sessoes` com um **JTI** (24 bytes aleatórios); 
 - Agora: tabela **`login_tentativas`** (chave, contagem, primeira tentativa, bloqueado até) no Postgres; no modo demonstração, `Map` com a mesma semântica.
 - Buckets: `login|ip|email` (login e esqueci-minha-senha), `reset|ip` (redefinição), `mfa|usuario|ip` (códigos TOTP), `convite|ip` (aceite de convite), `reauth|ip|usuario`.
 - Janela de 15 min e máximo de 5 tentativas (`LOGIN_WINDOW_MS`, `LOGIN_MAX_ATTEMPTS`); bloqueio devolve 429 com `Retry-After`.
-- **Fail-open documentado**: se o banco de rate limit estiver indisponível o login segue (as credenciais continuam obrigatórias) e o problema vai para o log — prioriza disponibilidade do acesso de emergência.
+- **Fail-closed**: se o armazenamento persistente do rate limit estiver indisponível, a operação protegida é bloqueada com HTTP 503 (`rate_limit_indisponivel`). O HTTP 429 continua reservado ao limite de tentativas efetivamente atingido. Isso impede que falhas no banco liberem tentativas ilimitadas; a recuperação do banco permite novas tentativas sem alterar o contador anterior.
 - Limpeza diária de buckets encerrados há mais de 24 h.
 
 ## 10. Auditoria segura (cadeia de hashes)

@@ -90,6 +90,7 @@ export class MemStore implements Store {
   private tables = new Map<string, Table>();
   // Chaves textuais (sessões por JTI e buckets de rate limit) fora das tabelas numéricas.
   private sessoes = new Map<string, Record<string, any>>();
+  private mfaBackupLocks = new Map<number, Promise<void>>();
   private rateLimits = new Map<string, Record<string, any>>();
 
   constructor() {
@@ -1028,15 +1029,60 @@ export class MemStore implements Store {
     const row = this.sessoes.get(id);
     if (!row || row.revogada_em) return false;
     row.revogada_em = new Date().toISOString();
+    row.reauth_valid_until = null;
     return true;
+  }
+
+  async setSessionReauth(usuarioId: number, sid: string, validUntil: string): Promise<boolean> {
+    const row = this.sessoes.get(sid);
+    if (!row || Number(row.usuario_id) !== Number(usuarioId) || row.revogada_em || new Date(row.expira_em).getTime() <= Date.now()) return false;
+    row.reauth_valid_until = validUntil;
+    return true;
+  }
+
+  async hasSessionReauth(usuarioId: number, sid: string): Promise<boolean> {
+    const row = this.sessoes.get(sid);
+    return !!row && Number(row.usuario_id) === Number(usuarioId) && !row.revogada_em &&
+      new Date(row.expira_em).getTime() > Date.now() &&
+      !!row.reauth_valid_until && new Date(row.reauth_valid_until).getTime() > Date.now();
+  }
+
+  async consumeMfaBackupCode(usuarioId: number, hash: string): Promise<number | null> {
+    // Serializa o modo demonstração/teste por usuário. Em produção, o PgStore
+    // usa SELECT FOR UPDATE na linha do usuário.
+    const anterior = this.mfaBackupLocks.get(usuarioId) || Promise.resolve();
+    let liberar!: () => void;
+    const atual = new Promise<void>((resolve) => { liberar = resolve; });
+    const fila = anterior.then(() => atual);
+    this.mfaBackupLocks.set(usuarioId, fila);
+    await anterior;
+    try {
+      const { RESOURCES } = await import('./resources');
+      const { lerRegistro, serializarRegistro } = await import('./mfaBackup');
+      const row = await this.findOneWhere(RESOURCES.usuarios, { id: usuarioId });
+      if (!row) return null;
+      const registros = lerRegistro(row.mfa_backup_hashes);
+      const alvo = registros.find((item) => item.hash === hash && !item.usado_em);
+      if (!alvo) return null;
+      alvo.usado_em = new Date().toISOString();
+      await this.update(RESOURCES.usuarios, usuarioId, { mfa_backup_hashes: serializarRegistro(registros) });
+      return registros.filter((item) => !item.usado_em).length;
+    } finally {
+      liberar();
+      if (this.mfaBackupLocks.get(usuarioId) === fila) this.mfaBackupLocks.delete(usuarioId);
+    }
   }
 
   async revogarSessoes(usuarioId: number, exceto?: string): Promise<number> {
     let n = 0;
     for (const s of this.sessoes.values()) {
-      if (Number(s.usuario_id) === Number(usuarioId) && !s.revogada_em && s.id !== exceto) {
-        s.revogada_em = new Date().toISOString();
-        n++;
+      if (Number(s.usuario_id) === Number(usuarioId) && !s.revogada_em) {
+        // A sessão preservada pode continuar autenticada, mas perde o step-up.
+        s.reauth_valid_until = null;
+        if (s.id !== exceto) {
+          s.revogada_em = new Date().toISOString();
+          n++;
+        }
       }
     }
     return n;

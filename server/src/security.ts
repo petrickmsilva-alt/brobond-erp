@@ -273,26 +273,109 @@ export async function registrarSucesso(
 // Compatibilidade com o fluxo de login (IP + e-mail)
 // ----------------------------------------------------------------------------
 
+/**
+ * Fallback VOLÁTIL e restrito ao endereço administrativo de emergência.
+ *
+ * O PostgreSQL pode estar indisponível justamente quando o administrador
+ * precisa entrar para diagnóstico. Nesse cenário, o rate limit persistente
+ * não existe; ainda assim, não liberamos tentativas ilimitadas: aplicamos
+ * limite por IP + e-mail neste processo. O handler de login continua sendo
+ * responsável por validar ADMIN_PASSWORD e emitir somente o token restrito
+ * de emergência. Usuários comuns continuam recebendo 503.
+ */
+const emergencyLoginAttempts = new Map<string, { startedAt: number; count: number }>();
+
+function limitarLoginEmergencia(req: Request, res: Response): 'allowed' | 'blocked' | null {
+  // O fallback de emergência só existe no endpoint de login. Nunca deve
+  // contornar a proteção de /forgot, convites ou qualquer outra rota.
+  const rotaBruta = String(req.path || '');
+  const rota = rotaBruta.endsWith('/') ? rotaBruta.slice(0, -1) : rotaBruta;
+  if (rota !== '/api/auth/login') return null;
+
+  const adminEmail = String(process.env.ADMIN_EMAIL || 'admin@brobond.com.br').trim().toLowerCase();
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!adminEmail || email !== adminEmail) return null;
+
+  const now = Date.now();
+  const key = loginBucketKey(req);
+  // Remove entradas expiradas para manter o mapa limitado em processos longos.
+  for (const [k, v] of emergencyLoginAttempts) {
+    if (now - v.startedAt >= WINDOW_MS) emergencyLoginAttempts.delete(k);
+  }
+  let bucket = emergencyLoginAttempts.get(key);
+  if (!bucket || now - bucket.startedAt >= WINDOW_MS) {
+    bucket = { startedAt: now, count: 0 };
+    emergencyLoginAttempts.set(key, bucket);
+  }
+  if (bucket.count >= MAX_ATTEMPTS) {
+    const retrySeconds = Math.max(1, Math.ceil((WINDOW_MS - (now - bucket.startedAt)) / 1000));
+    res.setHeader('Retry-After', String(retrySeconds));
+    res.status(429).json({ error: 'Muitas tentativas de login de emergência. Tente novamente após o período informado.' });
+    return 'blocked';
+  }
+  bucket.count += 1;
+  // Uma autenticação bem-sucedida libera uma nova janela para o operador.
+  res.once('finish', () => {
+    if (res.statusCode >= 200 && res.statusCode < 300) emergencyLoginAttempts.delete(key);
+  });
+  return 'allowed';
+}
+
 /** Middleware de login: bloqueia após MAX_ATTEMPTS falhas dentro da janela. */
-export async function loginRateLimit(
+async function aplicarLoginRateLimit(
   req: Request,
   res: Response,
   next: NextFunction,
-  backend: RateLimitBackend = getStore()
+  backend?: RateLimitBackend
 ): Promise<void> {
   try {
-    const estado = await backend.rateLimitEstado(loginBucketKey(req), WINDOW_MS);
-    if (estado?.bloqueado_ate && new Date(estado.bloqueado_ate).getTime() > Date.now()) {
-      const min = Math.ceil((new Date(estado.bloqueado_ate).getTime() - Date.now()) / 60_000);
-      res.setHeader('Retry-After', String(Math.ceil((new Date(estado.bloqueado_ate).getTime() - Date.now()) / 1000)));
+    // Importante: getStore() precisa ficar DENTRO do try. Como default de
+    // parâmetro, uma exceção ocorria antes do try e deixava a requisição sem
+    // resposta em Express 4 (Promise rejeitada não encaminhada ao next).
+    const rateBackend = backend ?? getStore();
+    const estado = await rateBackend.rateLimitEstado(loginBucketKey(req), WINDOW_MS);
+    const agora = Date.now();
+    const bloqueadoAte = estado?.bloqueado_ate ? new Date(estado.bloqueado_ate).getTime() : 0;
+    const fimDaJanela = estado?.primeira_em ? new Date(estado.primeira_em).getTime() + WINDOW_MS : 0;
+    // A contagem persistida também é autoritativa. Não dependemos exclusivamente
+    // de bloqueado_ate, pois um estado legado/incompleto não pode reabrir o
+    // bucket depois que MAX_ATTEMPTS já foi atingido.
+    const limiteAtingido = Number(estado?.count || 0) >= MAX_ATTEMPTS && fimDaJanela > agora;
+    if (bloqueadoAte > agora || limiteAtingido) {
+      const liberarEm = bloqueadoAte > agora ? bloqueadoAte : fimDaJanela;
+      const restanteMs = Math.max(1, liberarEm - agora);
+      const min = Math.ceil(restanteMs / 60_000);
+      res.setHeader('Retry-After', String(Math.ceil(restanteMs / 1000)));
       return void res.status(429).json({ error: `Muitas tentativas de login. Tente novamente em ${min} minuto${min === 1 ? '' : 's'}.` });
     }
     next();
   } catch (e) {
+    // Banco degradado: somente o candidato ao acesso emergencial segue para
+    // o handler, protegido por rate limit volátil. O handler valida a senha.
+    const emergencia = limitarLoginEmergencia(req, res);
+    if (emergencia === 'blocked') return;
+    if (emergencia === 'allowed') {
+      next();
+      return;
+    }
     console.error('⚠️  Rate limit de login indisponível; login bloqueado:', e instanceof Error ? e.name : 'erro desconhecido');
     next(erroRateLimitIndisponivel());
   }
 }
+
+/**
+ * Cria um middleware Express com aridade de três argumentos.
+ * Express 4 reserva callbacks de quatro argumentos para error-handlers e
+ * os ignora na cadeia normal de middlewares da rota.
+ */
+export function criarLoginRateLimit(backend?: RateLimitBackend) {
+  return function loginRateLimitHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+    return aplicarLoginRateLimit(req, res, next, backend);
+  };
+}
+
+/** Middleware de login padrão: Express executa a proteção antes do handler. */
+export const loginRateLimit = criarLoginRateLimit();
 
 /** Registra uma falha de login. Retorna quantas tentativas restam (0 = bloqueado agora). */
 export async function registerLoginFailure(req: Request): Promise<number> {

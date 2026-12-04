@@ -197,7 +197,7 @@ const { obterEnderecoPublico, salvarEnderecoPublico, removerEnderecoPublico } = 
 
 describe('Endpoint de administração — quem pode mudar o endereço', () => {
   function reqDe(perfil: string): any {
-    return { ...reqPublico(), user: { id: 1, name: 'Admin Teste', perfil }, params: {}, body: {}, query: {} };
+    return { ...reqPublico(), user: { id: 1, name: 'Admin Teste', perfil }, sid: 'test-session-1', params: {}, body: {}, query: {} };
   }
   /** Resposta falsa: `saida.json` guarda o payload que o handler devolveu. */
   function resFake(): { res: any; saida: { json?: any; status?: number } } {
@@ -234,7 +234,7 @@ describe('Endpoint de administração — quem pode mudar o endereço', () => {
     await comAppUrl(undefined, async () => {
       await limparEndereco();
       const { registrarReautenticacao } = await import('../src/auth');
-      registrarReautenticacao(1); // mesma janela de 5 min que o POST /auth/reautenticar abre
+      registrarReautenticacao(1, 'test-session-1'); // mesma janela de 5 min que o POST /auth/reautenticar abre
       try {
         const { res, saida } = resFake();
         await salvarEnderecoPublico({ ...reqDe('admin'), body: { valor: 'erp.brobond.com.br/' } }, res);
@@ -260,7 +260,7 @@ describe('Endpoint de administração — quem pode mudar o endereço', () => {
     await emProducao(async () => {
       await limparEndereco();
       const { registrarReautenticacao, limparReautenticacao } = await import('../src/auth');
-      registrarReautenticacao(1);
+      registrarReautenticacao(1, 'test-session-1');
       try {
         const { res } = resFake();
         await assert.rejects(

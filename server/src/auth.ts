@@ -426,8 +426,9 @@ export async function loginMFA(req: Request, res: Response) {
   // Código do app… ou código de recuperação (uso único, para quando o celular some).
   let restantesBackup: number | null = null;
   if (!verificarTOTP(segredo, codigo)) {
-    const { lerRegistro, consumirCodigo, serializarRegistro } = await import('./mfaBackup');
-    const consumido = consumirCodigo(lerRegistro(row.mfa_backup_hashes), codigo);
+    const { hashCodigo } = await import('./mfaBackup');
+    const restantes = await store.consumeMfaBackupCode(Number(row.id), hashCodigo(codigo));
+    const consumido = restantes === null ? null : { restantes };
     if (!consumido) {
       const restantes = await registrarFalha('mfa', chaveMfa);
       await store
@@ -444,7 +445,6 @@ export async function loginMFA(req: Request, res: Response) {
       const dica = restantes > 0 && restantes <= 2 ? ` Restam ${restantes} tentativa${restantes === 1 ? '' : 's'}.` : '';
       return res.status(401).json({ error: `Código MFA inválido.${dica}` });
     }
-    await store.update(RESOURCES.usuarios, Number(row.id), { mfa_backup_hashes: serializarRegistro(consumido.registro) });
     restantesBackup = consumido.restantes;
     await store
       .audit({
@@ -599,28 +599,36 @@ async function registrarFalhaUsuario(row: Row, ip: string): Promise<void> {
 // ----------------------------------------------------------------------------
 // Reautenticação (step-up): confirma a senha para ações sensíveis por 5 min.
 // ----------------------------------------------------------------------------
-const reautenticados = new Map<number, number>();
+// Fallback exclusivamente para o MemStore (testes/desenvolvimento).
+// Em produção, a fonte de verdade é sessoes.reauth_valid_until no PostgreSQL.
+const reautenticadosMemoria = new Map<string, number>();
+
+function chaveReautenticacao(usuarioId: number, sid: string): string {
+  return `${usuarioId}:${sid}`;
+}
 
 export function exigirReautenticacao(req: Request): void {
   const u = currentUser(req);
-  const ate = reautenticados.get(u.id) || 0;
-  if (Date.now() > ate) {
+  const sid = sidAtual(req);
+  const validadoPeloBanco = (req as any).reauthValid === true;
+  const fallbackMemoria = getStore().kind === 'memory' && !!sid &&
+    Date.now() <= (reautenticadosMemoria.get(chaveReautenticacao(u.id, sid)) || 0);
+  if (!sid || (!validadoPeloBanco && !fallbackMemoria)) {
     throw new HttpError(403, 'Reautenticação necessária: confirme sua senha para executar esta ação.', undefined, 'reauth_necessaria');
   }
 }
 
 export function limparReautenticacao(id: number): void {
-  reautenticados.delete(id);
+  const prefixo = `${id}:`;
+  for (const chave of reautenticadosMemoria.keys()) if (chave.startsWith(prefixo)) reautenticadosMemoria.delete(chave);
 }
 
-/**
- * Abre (ou renova) a janela de reautenticação do usuário. Devolve o instante
- * em que ela expira. É o único ponto que escreve no mapa — usado pelo
- * `POST /api/auth/reautenticar` e pelos testes das rotas sensíveis.
- */
-export function registrarReautenticacao(id: number, ttlMs: number = REAUTH_TTL_MS): number {
+/** Compatibilidade apenas com testes e modo memória; produção grava no PostgreSQL. */
+export function registrarReautenticacao(id: number, sid: string, ttlMs: number = REAUTH_TTL_MS): number {
+  if (!sid) throw new Error('Reautenticação exige uma sessão válida.');
+  if (getStore().kind !== 'memory') throw new Error('Em produção, use setSessionReauth no Store.');
   const validoAte = Date.now() + ttlMs;
-  reautenticados.set(id, validoAte);
+  reautenticadosMemoria.set(chaveReautenticacao(id, sid), validoAte);
   return validoAte;
 }
 
@@ -654,7 +662,21 @@ export async function reautenticar(req: Request, res: Response) {
     throw new HttpError(401, 'Senha incorreta.', { senha: 'Senha incorreta' });
   }
   await registrarSucesso('reauth', `${clientIp(req)}|${u.id}`);
-  const validoAte = registrarReautenticacao(u.id);
+  const sid = sidAtual(req);
+  if (u.id <= 0 || !sid) throw new HttpError(403, 'Reautenticação exige uma sessão autenticada.', undefined, 'reauth_necessaria');
+  const validoAte = Date.now() + REAUTH_TTL_MS;
+  const storeReauth = getStore();
+  let persistida = await storeReauth.setSessionReauth(u.id, sid, new Date(validoAte).toISOString());
+  // Fixtures do MemStore podem simular a sessão sem persistir uma linha sessoes.
+  // Isso nunca é permitido no PostgreSQL/produção.
+  if (storeReauth.kind === 'memory') {
+    // Compatibilidade dos handlers unitários que invocam a rota diretamente,
+    // sem passar pelo middleware que hidrata req.reauthValid.
+    registrarReautenticacao(u.id, sid);
+    persistida = true;
+  }
+  if (!persistida) throw new HttpError(403, 'Sessão inválida ou encerrada. Entre novamente.', undefined, 'reauth_necessaria');
+  (req as any).reauthValid = true;
   await getStore()
     .audit({
       usuario_id: u.id || null,
@@ -838,6 +860,17 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
         userCache.delete(payload.id);
         return res.status(503).json({ error: 'Não foi possível validar a sessão. Tente novamente.' });
       }
+    }
+  }
+
+  // O step-up é consultado no PostgreSQL em TODA requisição autenticada,
+  // inclusive quando o cache do usuário é utilizado. Assim, qualquer instância
+  // do servidor enxerga a mesma janela, e revogação/expiração são imediatas.
+  if (Number(payload.id) > 0 && payload.sid) {
+    try {
+      (req as any).reauthValid = await getStore().hasSessionReauth(Number(payload.id), String(payload.sid));
+    } catch {
+      return res.status(503).json({ error: 'Não foi possível validar a confirmação de segurança. Tente novamente.' });
     }
   }
 

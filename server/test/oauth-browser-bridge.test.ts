@@ -385,7 +385,7 @@ test('consentimento repetido não provoca conflito (409) e escopos sensíveis ex
     .expect(403);
   assert.equal(semReauth.body.code, 'reauth_necessaria');
 
-  registrarReautenticacao(sessao.userId);
+  registrarReautenticacao(sessao.userId, sessao.sid);
   await request(app)
     .post('/oauth/authorize/consent')
     .set('Authorization', `Bearer ${sessao.token}`)

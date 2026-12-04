@@ -25,7 +25,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // ---------- helpers req/res ----------
 function mockReq(user: any, body: any = {}, params: any = {}, ip = '203.0.113.10', headers: any = {}): any {
-  return { user, body, params, headers, socket: { remoteAddress: ip } };
+  return { user, body, params, headers, sid: user?.id > 0 ? 'test-session-' + user.id : undefined, socket: { remoteAddress: ip } };
 }
 function mockRes() {
   let payload: any;
@@ -467,7 +467,11 @@ describe('Reautenticação para ações sensíveis', () => {
     await reautenticar(mockReq(user, { senha: 'ReauthSenha1' }), r.res);
     assert.equal(r.code(), 200);
     assert.ok(r.payload().valido_ate);
-    exigirReautenticacao(mockReq(user)); // não lança
+    exigirReautenticacao(mockReq(user)); // a sessão que confirmou a senha está liberada
+    assert.throws(
+      () => exigirReautenticacao({ ...mockReq(user), sid: 'outra-sessao-do-mesmo-usuario' }),
+      (e: any) => e.code === 'reauth_necessaria' && e.status === 403
+    ); // outro dispositivo não herda o step-up
     limparReautenticacao(user.id);
     assert.throws(() => exigirReautenticacao(mockReq(user)), /Reautenticação necessária/);
   });
@@ -495,7 +499,7 @@ describe('Rate limit persistente', () => {
 
   test('falha fechada com HTTP 503 quando o armazenamento persistente fica indisponível', async () => {
     const security = await import('../src/security');
-    const { exigirRateLimit, registrarFalha, loginRateLimit } = security;
+    const { exigirRateLimit, registrarFalha, criarLoginRateLimit } = security;
     const { HttpError } = await import('../src/errors');
     const indisponivel = {
       rateLimitEstado: async () => { throw new Error('database unavailable'); },
@@ -513,15 +517,51 @@ describe('Rate limit persistente', () => {
     );
 
     let erroMiddleware: unknown;
-    await loginRateLimit(
+    await criarLoginRateLimit(indisponivel)(
       mockReq(null, { email: 'usuario@teste.com' }),
       mockRes().res,
-      (e?: unknown) => { erroMiddleware = e; },
-      indisponivel
+      (e?: unknown) => { erroMiddleware = e; }
     );
     assert.ok(erroMiddleware instanceof HttpError);
     assert.equal((erroMiddleware as HttpError).status, 503);
     assert.equal((erroMiddleware as HttpError).code, 'rate_limit_unavailable');
+  });
+
+  test('fallback de emergência só encaminha o login e não libera /forgot', async () => {
+    const { loginRateLimit, criarLoginRateLimit } = await import('../src/security');
+    assert.equal(loginRateLimit.length, 3, 'Express deve registrar loginRateLimit como middleware normal, não error-handler');
+    const { HttpError } = await import('../src/errors');
+    const indisponivel = {
+      rateLimitEstado: async () => { throw new Error('database unavailable'); },
+      rateLimitHit: async () => { throw new Error('database unavailable'); },
+      rateLimitReset: async () => {},
+    } as unknown as import('../src/security').RateLimitBackend;
+    const email = String(process.env.ADMIN_EMAIL || 'admin@brobond.com.br').trim().toLowerCase();
+    const resposta = () => {
+      const r: any = {
+        statusCode: 200,
+        setHeader: () => r,
+        status: (n: number) => { r.statusCode = n; return r; },
+        json: (body: unknown) => { r.body = body; return r; },
+        once: (_event: string, listener: () => void) => { r.finishListener = listener; return r; },
+      };
+      return r;
+    };
+
+    const reqLogin: any = { path: '/api/auth/login', body: { email }, ip: '203.0.113.211', socket: { remoteAddress: '203.0.113.211' } };
+    const resLogin = resposta();
+    let loginNext = false;
+    let loginError: unknown;
+    await criarLoginRateLimit(indisponivel)(reqLogin, resLogin, (erro?: unknown) => { loginNext = true; loginError = erro; });
+    assert.equal(loginNext, true, 'login administrativo permitido pelo fallback deve chegar ao handler');
+    assert.equal(loginError, undefined, 'fallback permitido não deve encaminhar erro');
+
+    const reqForgot: any = { path: '/api/auth/forgot', body: { email }, ip: '203.0.113.212', socket: { remoteAddress: '203.0.113.212' } };
+    const resForgot = resposta();
+    let forgotError: unknown;
+    await criarLoginRateLimit(indisponivel)(reqForgot, resForgot, (erro?: unknown) => { forgotError = erro; });
+    assert.ok(forgotError instanceof HttpError, '/forgot deve falhar fechado quando o banco de rate limit cai');
+    assert.equal((forgotError as HttpError).status, 503);
   });
 });
 

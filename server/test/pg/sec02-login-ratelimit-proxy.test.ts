@@ -94,6 +94,13 @@ async function startRealServer(port: number, databaseUrl: string, extraEnv: Reco
     JWT_SECRET: randomUUID(),
     ADMIN_EMAIL: `sec02-bootstrap-${randomUUID().slice(0, 8)}@example.test`,
     ADMIN_PASSWORD: `SEC02-${randomUUID()}-OnlyForTest`,
+    // Este teste isola o rate limit por IP; o bloqueio por conta é outra
+    // defesa e não deve mascarar a resposta 429 que este cenário verifica.
+    USER_LOCK_MAX_ATTEMPTS: '1000',
+    // Expectativas do teste são determinísticas, mesmo se o runner possuir
+    // LOGIN_MAX_ATTEMPTS/LOGIN_WINDOW_MS configurados no ambiente do CI.
+    LOGIN_MAX_ATTEMPTS: '5',
+    LOGIN_WINDOW_MS: String(15 * 60_000),
     ...extraEnv,
   };
   // Não herda um TRUST_PROXY da máquina de CI a menos que o caso peça.
@@ -202,8 +209,28 @@ test('SEC-02/P1-04: sem proxy confiável, X-Forwarded-For NÃO permite trocar de
     const r = await login(semProxy.baseUrl, emailA, 'senha-errada', '1.1.1.1');
     assert.equal(r.status, 401, `A: tentativa ${i + 1} deve ser 401, veio ${r.status}`);
   }
+  // Verifica o estado persistido antes do sexto request: separa falha na
+  // gravação do contador de falha na leitura/chave do middleware.
+  const estadoA = await cliente.query(
+    `SELECT chave, count, bloqueado_ate FROM login_tentativas WHERE chave LIKE $1`,
+    [`login|%|${emailA.toLowerCase()}`],
+  );
+  assert.equal(estadoA.rows.length, 1, `A: deveria existir um bucket após cinco falhas; encontrados=${JSON.stringify(estadoA.rows)}`);
+  assert.equal(Number(estadoA.rows[0].count), 5, `A: contador persistido deveria ser 5; estado=${JSON.stringify(estadoA.rows[0])}`);
+  assert.ok(estadoA.rows[0].bloqueado_ate, `A: quinto hit deveria persistir bloqueio; estado=${JSON.stringify(estadoA.rows[0])}`);
+  assert.ok(
+    new Date(estadoA.rows[0].bloqueado_ate).getTime() > Date.now(),
+    `A: bloqueio persistido precisa estar no futuro; estado=${JSON.stringify(estadoA.rows[0])}; now=${new Date().toISOString()}`,
+  );
   const r6 = await login(semProxy.baseUrl, emailA, 'senha-errada', '2.2.2.2');
-  assert.ok(bloqueado(r6.status), `A: 6ª tentativa com XFF DIFERENTE deve seguir bloqueada (429/403), veio ${r6.status}: ${r6.texto}`);
+  const estadoApos6 = await cliente.query(
+    `SELECT chave, count, bloqueado_ate FROM login_tentativas WHERE chave LIKE $1`,
+    [`login|%|${emailA.toLowerCase()}`],
+  );
+  assert.ok(
+    bloqueado(r6.status),
+    `A: 6ª tentativa com XFF DIFERENTE deve seguir bloqueada (429/403), veio ${r6.status}: ${r6.texto}; chaveAntes=${JSON.stringify(estadoA.rows[0])}; chaveDepois=${JSON.stringify(estadoApos6.rows)}`,
+  );
   const bucketsA = await bucketsLogin(cliente, emailA);
   assert.equal(bucketsA.length, 1, `A: os dois XFF devem cair no MESMO bucket; vieram ${bucketsA.length}: ${bucketsA.join(', ')}`);
   assert.match(bucketsA[0]!, /^login\|127\.0\.0\.1\|/, `A: a chave deve usar o IP real (127.0.0.1), veio ${bucketsA[0]}`);
