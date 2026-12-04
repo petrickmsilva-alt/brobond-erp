@@ -152,7 +152,10 @@ export function hasInstagramCredentials(env: AppUrlEnv = process.env): boolean {
  * demais canais.
  */
 export function resolveInstagramRedirectUri(env: AppUrlEnv = process.env, override?: string | null): string {
-  if (override && /^https?:\/\/[^/]+/i.test(override)) return override;
+  if (override) {
+    const validado = resolveDynamicCallbackUri(override, 'instagram', env);
+    if (validado) return validado;
+  }
   return resolveStaticRedirectUri(['INSTAGRAM_REDIRECT_URI'], 'instagram', env);
 }
 
