@@ -230,7 +230,9 @@ export function validarUrlWebhook(url: unknown): string | null {
     return 'Informe uma URL válida (https://...).';
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'A URL deve começar com http:// ou https://.';
+  if (u.username || u.password) return 'A URL do webhook não pode conter credenciais.';
   if (process.env.NODE_ENV === 'production') {
+    if (u.protocol !== 'https:') return 'Em produção, webhooks exigem HTTPS.';
     if (hostnameInterno(u.hostname)) return 'Em produção, webhooks não podem apontar para a rede interna.';
   }
   return null;
