@@ -1454,7 +1454,7 @@ CREATE INDEX IF NOT EXISTS sales_empresa_status_occurred_idx
 -- A FK simples product_id -> produtos(id) não impede misturar o produto de
 -- uma empresa com a venda de outra. Este trigger fecha o caminho SQL direto,
 -- inclusive conectores e rotinas internas que não passam pela API.
-CREATE OR REPLACE FUNCTION brobond_validar_sale_item_tenant() RETURNS trigger AS $
+CREATE OR REPLACE FUNCTION brobond_validar_sale_item_tenant() RETURNS trigger AS $$
 DECLARE
   empresa_venda INTEGER;
   empresa_produto INTEGER;
@@ -1471,7 +1471,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS trg_sale_items_tenant_guard ON sale_items;
 CREATE TRIGGER trg_sale_items_tenant_guard
@@ -1480,7 +1480,7 @@ CREATE TRIGGER trg_sale_items_tenant_guard
 
 -- Impede reatribuir o cabeçalho de uma venda para outro tenant quando já
 -- existem itens cujo produto pertence à empresa original.
-CREATE OR REPLACE FUNCTION brobond_validar_sales_tenant_update() RETURNS trigger AS $
+CREATE OR REPLACE FUNCTION brobond_validar_sales_tenant_update() RETURNS trigger AS $$
 BEGIN
   IF NEW.empresa_id IS DISTINCT FROM OLD.empresa_id
      AND EXISTS (
@@ -1495,7 +1495,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS trg_sales_tenant_update_guard ON sales;
 CREATE TRIGGER trg_sales_tenant_update_guard
