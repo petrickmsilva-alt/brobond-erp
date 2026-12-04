@@ -1977,7 +1977,7 @@ let timerProjecaoErp: ReturnType<typeof setTimeout> | null = null;
 const vendasErpPendentes = new Map<number, Set<number>>();
 
 /** Agenda a projeção de uma venda (chamado pelo gancho de faturamento/estorno). */
-export function agendarProjecaoVendasErp(vendaId: number, empresaId = 1): void {
+export function agendarProjecaoVendasErp(vendaId: number, empresaId: number): void {
   if (hasDatabaseUrl() && !isDbConnected()) return;
   if (!Number.isInteger(vendaId) || vendaId <= 0 || !Number.isSafeInteger(empresaId) || empresaId <= 0) return;
   const doTenant = vendasErpPendentes.get(empresaId) ?? new Set<number>();
