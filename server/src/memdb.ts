@@ -90,6 +90,7 @@ export class MemStore implements Store {
   private tables = new Map<string, Table>();
   // Chaves textuais (sessões por JTI e buckets de rate limit) fora das tabelas numéricas.
   private sessoes = new Map<string, Record<string, any>>();
+  private mfaBackupLocks = new Map<number, Promise<void>>();
   private rateLimits = new Map<string, Record<string, any>>();
 
   constructor() {
@@ -1047,16 +1048,29 @@ export class MemStore implements Store {
   }
 
   async consumeMfaBackupCode(usuarioId: number, hash: string): Promise<number | null> {
-    const { RESOURCES } = await import('./resources');
-    const { lerRegistro, serializarRegistro } = await import('./mfaBackup');
-    const row = await this.findOneWhere(RESOURCES.usuarios, { id: usuarioId });
-    if (!row) return null;
-    const registros = lerRegistro(row.mfa_backup_hashes);
-    const alvo = registros.find((item) => item.hash === hash && !item.usado_em);
-    if (!alvo) return null;
-    alvo.usado_em = new Date().toISOString();
-    await this.update(RESOURCES.usuarios, usuarioId, { mfa_backup_hashes: serializarRegistro(registros) });
-    return registros.filter((item) => !item.usado_em).length;
+    // Serializa o modo demonstração/teste por usuário. Em produção, o PgStore
+    // usa SELECT FOR UPDATE na linha do usuário.
+    const anterior = this.mfaBackupLocks.get(usuarioId) || Promise.resolve();
+    let liberar!: () => void;
+    const atual = new Promise<void>((resolve) => { liberar = resolve; });
+    const fila = anterior.then(() => atual);
+    this.mfaBackupLocks.set(usuarioId, fila);
+    await anterior;
+    try {
+      const { RESOURCES } = await import('./resources');
+      const { lerRegistro, serializarRegistro } = await import('./mfaBackup');
+      const row = await this.findOneWhere(RESOURCES.usuarios, { id: usuarioId });
+      if (!row) return null;
+      const registros = lerRegistro(row.mfa_backup_hashes);
+      const alvo = registros.find((item) => item.hash === hash && !item.usado_em);
+      if (!alvo) return null;
+      alvo.usado_em = new Date().toISOString();
+      await this.update(RESOURCES.usuarios, usuarioId, { mfa_backup_hashes: serializarRegistro(registros) });
+      return registros.filter((item) => !item.usado_em).length;
+    } finally {
+      liberar();
+      if (this.mfaBackupLocks.get(usuarioId) === fila) this.mfaBackupLocks.delete(usuarioId);
+    }
   }
 
   async revogarSessoes(usuarioId: number, exceto?: string): Promise<number> {
