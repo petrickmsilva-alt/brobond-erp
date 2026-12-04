@@ -136,7 +136,7 @@ test('WMS PostgreSQL: FKs compostas impedem referências entre empresas em trans
     );
     assert.ok(Number(reserva.rows[0].id) > 0);
   } finally {
-    if (empresas.length === 2) {
+    if (empresas.length > 0) {
       await query(`DELETE FROM estoque_reservas WHERE empresa_id = ANY($1::int[])`, [empresas]);
       await query(`DELETE FROM estoque_transferencia_eventos WHERE empresa_id = ANY($1::int[])`, [empresas]);
       await query(`DELETE FROM estoque_transferencia_itens WHERE empresa_id = ANY($1::int[])`, [empresas]);
