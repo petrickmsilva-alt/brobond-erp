@@ -131,6 +131,35 @@ test('PgStore: entregas filtradas por empresa excluem legado NULL e a outra empr
   assert.equal(Number(list.rows[0].empresa_id), EMP_A);
 });
 
+test('PgStore: aparagem global mantém NULL e nunca remove entrega carimbada em empresa', { skip }, async () => {
+  const store = getStore();
+  const webhook = await store.insert(W.R_WEBHOOKS, {
+    nome: `PG-GLOBAL-TRIM-${sufixo}`, url: 'https://global.exemplo.test/h',
+    eventos: '[]', ativo: true, segredo_cifrado: 'x',
+  });
+  await db.pool.query(
+    `INSERT INTO webhook_entregas (webhook_id, evento, payload, estado, tentativas, empresa_id, concluida_em)
+     SELECT $1, 'global-' || n::text, '{}', 'ok', 1, NULL, now() + (n * interval '1 millisecond')
+     FROM generate_series(1, 221) AS n`,
+    [Number(webhook.id)],
+  );
+  const estrangeira = await store.insert(W.R_ENTREGAS, {
+    webhook_id: Number(webhook.id), evento: `empresa-A-${sufixo}`, payload: '{}',
+    estado: 'ok', tentativas: 1, empresa_id: EMP_A,
+  });
+  await W.apararEntregas(webhook);
+  const globais = await sql(
+    'SELECT count(*)::int AS n FROM webhook_entregas WHERE webhook_id = $1 AND empresa_id IS NULL',
+    [Number(webhook.id)],
+  );
+  assert.equal(globais[0].n, 200, 'mantém somente as 200 entregas globais mais recentes');
+  const preservada = await sql(
+    'SELECT id FROM webhook_entregas WHERE id = $1',
+    [Number(estrangeira.id)],
+  );
+  assert.equal(preservada.length, 1, 'entrega de empresa A não é aparada pelo webhook global');
+});
+
 test('PgStore: listagem de webhooks para admin de A não mostra B nem global', { skip }, async () => {
   const store = getStore();
   await store.insert(W.R_WEBHOOKS, { nome: `LST-A-${sufixo}`, url: 'https://la.exemplo.test/h', eventos: '[]', ativo: true, segredo_cifrado: 'x', empresa_id: EMP_A });
