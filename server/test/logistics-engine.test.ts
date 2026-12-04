@@ -29,6 +29,8 @@ process.env.LOGISTICS_DEFAULT_PROVIDER = 'double';
 
 const { RESOURCES } = await import('../src/resources');
 const { getStore } = await import('../src/services');
+const { gravarConfig, removerConfig } = await import('../src/configuracoes');
+const { montarContextoVenda } = await import('../../modules/logistics/application/contexto');
 const { ADMIN, chamar, criarAtor, esperarErro, reqDe, resFake } = await import('./_p1util');
 
 const contract = await import('../../modules/logistics/providers/contract');
@@ -145,6 +147,74 @@ function contexto(over: Record<string, unknown> = {}) {
 // ============================================================================
 // 1. DOMÍNIO — CEP, VOLUMES
 // ============================================================================
+test('contexto logístico: busca somente produtos da venda e valida cliente no tenant', async () => {
+  const s = getStore();
+  const { venda } = await novaVenda(1, { total: 100 });
+  const produto = await s.insert(RESOURCES.produtos, {
+    empresa_id: 1,
+    sku: `LOG-CTX-${Date.now()}`,
+    nome: 'Produto de contexto logístico',
+    preco_venda: 50,
+    custo: 20,
+    peso_bruto_g: 875,
+    altura_mm: 100,
+    largura_mm: 200,
+    profundidade_mm: 300,
+  });
+  const tamanhos = await s.list(RESOURCES.tamanhos, { page: 1, pageSize: 1 });
+  assert.ok(tamanhos.rows[0], 'o catálogo global de tamanhos precisa estar semeado');
+  await s.insert(RESOURCES.itens_venda, {
+    empresa_id: 1,
+    venda_id: Number(venda.id),
+    produto_id: Number(produto.id),
+    tamanho_id: Number(tamanhos.rows[0].id),
+    quantidade: 2,
+    preco_unitario: 50,
+    subtotal: 100,
+  });
+  await gravarConfig('logistica_config:1', JSON.stringify({ cep_origem: '01310100' }), 'teste');
+
+  const listOriginal = s.list.bind(s);
+  const findManyOriginal = s.findManyByIds.bind(s);
+  let listouTodosProdutos = false;
+  let idsConsultados: number[] = [];
+  s.list = async (recurso, params, tx) => {
+    if (recurso.key === 'produtos') listouTodosProdutos = true;
+    return listOriginal(recurso, params, tx);
+  };
+  s.findManyByIds = async (recurso, ids, empresaId, tx) => {
+    if (recurso.key === 'produtos') {
+      idsConsultados = [...ids];
+      assert.equal(empresaId, 1);
+    }
+    return findManyOriginal(recurso, ids, empresaId, tx);
+  };
+
+  const contexto = await (async () => {
+    try {
+      return await montarContextoVenda(1, venda);
+    } finally {
+      s.list = listOriginal;
+      s.findManyByIds = findManyOriginal;
+    }
+  })();
+
+  assert.equal(listouTodosProdutos, false, 'o motor não deve carregar o catálogo inteiro');
+  assert.deepEqual(idsConsultados, [Number(produto.id)]);
+  assert.equal(contexto.pesoTotalG, 1750);
+  assert.equal(contexto.volumes[0].altura_cm, 10);
+  assert.equal(contexto.volumes[0].largura_cm, 20);
+  assert.equal(contexto.volumes[0].comprimento_cm, 30);
+  assert.equal(contexto.valorDeclarado, 100);
+
+  await assert.rejects(
+    () => montarContextoVenda(2, venda),
+    (erro: any) => erro?.status === 404,
+    'cliente de outra empresa não pode compor o contexto logístico',
+  );
+  await removerConfig('logistica_config:1');
+});
+
 test('domínio: CEP válido exige 8 dígitos e rejeita 00000000', () => {
   assert.equal(cepValido('01310-100'), true);
   assert.equal(cepValido('01310100'), true);

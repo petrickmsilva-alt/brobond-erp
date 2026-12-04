@@ -40,8 +40,11 @@ async function origemPadrao(empresaId: number): Promise<{ cep: string; cidade: s
 /** Destino: endereço do cliente da venda. */
 async function destinoDaVenda(venda: Row, empresaId: number): Promise<{ cep: string; cidade: string | null; uf: string | null }> {
   if (!venda.cliente_id) throw new HttpError(400, 'A venda não tem cliente — não há endereço de entrega para cotar o frete.');
-  const cliente = await getStore().get(getResource('clientes')!, Number(venda.cliente_id));
-  if (!cliente || Number(cliente.empresa_id) !== empresaId) throw new HttpError(404, 'Cliente da venda não encontrado nesta empresa.');
+  const cliente = await getStore().findOneWhere(getResource('clientes')!, {
+    id: Number(venda.cliente_id),
+    empresa_id: empresaId,
+  });
+  if (!cliente) throw new HttpError(404, 'Cliente da venda não encontrado nesta empresa.');
   const end = await enderecoDe(cliente);
   if (!cepValido(end.cep)) throw new HttpError(400, 'O cliente não tem CEP cadastrado (ou está incompleto). Complete o endereço antes de cotar o frete.');
   return end;
@@ -51,8 +54,11 @@ async function destinoDaVenda(venda: Row, empresaId: number): Promise<{ cep: str
 async function volumesDaVenda(vendaId: number, empresaId: number): Promise<{ volumes: VolumeFrete[]; valor: number; pesoTotal: number }> {
   const s = getStore();
   const itens = await s.list(getResource('itens_venda')!, { page: 1, pageSize: 1000, filter: { venda_id: vendaId, empresa_id: empresaId } });
-  const produtos = await s.list(getResource('produtos')!, { page: 1, pageSize: 20000, filter: { empresa_id: empresaId } });
-  const porId = new Map(produtos.rows.map((p) => [Number(p.id), p]));
+  const produtoIds = [...new Set(itens.rows
+    .map((item) => Number(item.produto_id))
+    .filter((id) => Number.isSafeInteger(id) && id > 0))];
+  const produtos = await s.findManyByIds(getResource('produtos')!, produtoIds, empresaId);
+  const porId = new Map(produtos.map((p) => [Number(p.id), p]));
   let pesoTotal = 0;
   let valor = 0;
   const volumes: VolumeFrete[] = [];
