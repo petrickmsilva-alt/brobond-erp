@@ -21,7 +21,6 @@ import type { Request, Response } from 'express';
 import { randomBytes } from 'node:crypto';
 import { HttpError } from '../errors';
 import { getStore } from '../services';
-import { query } from '../db';
 import { listarTodos } from '../paginacaoCompleta';
 import { escopoDeSistema } from '../empresa';
 import { resolverPrecoComercial } from './motorPrecos';
@@ -35,7 +34,7 @@ import { chaveLinha, quantidadeValida, validarCorpoQuantidade } from './checkout
 import { attachImages } from '../uploads';
 import { marketplaceSaleReference } from '../../../modules/connectors/ingestion/sales.service';
 import { connectorCuid } from '../../../modules/connectors/core/id';
-import { configuracaoFreteValida, cotarFrete } from './frete';
+import { cotarFrete } from './frete';
 import { configDaLoja, contextoCheckout, freteDaConfig, responsavelCheckout } from './checkout-base';
 import { disponibilidadesPorTamanho } from './catalogo';
 import { montarVisaoDaSale, ORIGEM_CHECKOUT } from './pedidos';
