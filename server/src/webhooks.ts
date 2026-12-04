@@ -705,19 +705,15 @@ export async function excluirWebhook(req: Request, res: Response) {
     const proprias: number[] = [];
     const legadas: number[] = [];
     let divergentes = 0;
-    let pagina = 1;
-    let total = 0;
-    do {
-      const lote = await store.webhookDeliveryOwnershipPage(id, pagina, 500, tx);
-      for (const entrega of lote.rows) {
-        const empresaEntrega = entrega.empresa_id;
-        if (empresaEntrega === empresaWebhook) proprias.push(entrega.id);
-        else if (empresaEntrega === null && empresaWebhook !== null) legadas.push(entrega.id);
-        else divergentes += 1;
-      }
-      total = lote.total;
-      pagina += 1;
-    } while ((pagina - 1) * 500 < total);
+    // A consulta bloqueia somente id/empresa_id das entregas; não carrega
+    // payloads e impede retenção concorrente de deslocar a classificação.
+    const associadas = await store.webhookDeliveryOwnershipRows(id, tx);
+    for (const entrega of associadas) {
+      const empresaEntrega = entrega.empresa_id;
+      if (empresaEntrega === empresaWebhook) proprias.push(entrega.id);
+      else if (empresaEntrega === null && empresaWebhook !== null) legadas.push(entrega.id);
+      else divergentes += 1;
+    }
 
     if (divergentes) {
       throw new HttpError(409, 'O webhook possui entregas vinculadas a outra empresa. Corrija a integridade antes de excluir.');
