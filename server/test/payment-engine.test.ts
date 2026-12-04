@@ -290,6 +290,7 @@ test('Payment Engine: checkout intent → adapter → inbox/state → order; con
   app.use(express.json());
   app.use((req, _res, next) => {
     (req as any).user = actor;
+    (req as any).sid = 'test-session-' + actor.id;
     next();
   });
   app.use('/payments', paymentsRouter);
@@ -512,7 +513,7 @@ test('Payment Engine: provider configuration preserves environment credentials o
   try {
     const body = { enabled: true, environment: 'teste' };
     await request(app).put('/payments/providers/MERCADO_PAGO').send(body).expect(403);
-    registrarReautenticacao(actor.id);
+    registrarReautenticacao(actor.id, 'test-session-' + actor.id);
     await request(app)
       .put('/payments/providers/MERCADO_PAGO')
       .send({ ...body, credentials: { pan: 'forbidden-card' } })
