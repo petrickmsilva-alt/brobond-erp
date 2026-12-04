@@ -36,7 +36,7 @@ const adminA = { id: 501, name: 'Adm A', perfil: 'admin', email: `adm-a.${sufixo
 const adminB = { id: 502, name: 'Adm B', perfil: 'admin', email: `adm-b.${sufixo}@teste.local`, empresa_id: empB };
 const EVT = 'usuario.criado';
 
-let wA: any, wB: any, wG: any, eA: any, eB: any, eLegado: any;
+let wA: any, wB: any, wG: any, eA: any, eB: any, eLegado: any, eCross: any;
 async function cenario() {
   if (wA) return;
   wA = await s.insert(W.R_WEBHOOKS, { nome: `WH-A-${sufixo}`, url: 'https://a.exemplo.test/h', eventos: JSON.stringify([EVT]), ativo: true, segredo_cifrado: 'x', empresa_id: empA } as any);
@@ -44,6 +44,8 @@ async function cenario() {
   wG = await s.insert(W.R_WEBHOOKS, { nome: `WH-G-${sufixo}`, url: 'https://g.exemplo.test/h', eventos: JSON.stringify([EVT, 'usuario.ativado']), ativo: true, segredo_cifrado: 'x' } as any);
   eA = await s.insert(W.R_ENTREGAS, { webhook_id: Number(wA.id), evento: `EV-A-${sufixo}`, payload: '{}', estado: 'ok', tentativas: 1, empresa_id: empA, concluida_em: new Date().toISOString() } as any);
   eB = await s.insert(W.R_ENTREGAS, { webhook_id: Number(wB.id), evento: `EV-B-${sufixo}`, payload: '{}', estado: 'ok', tentativas: 1, empresa_id: empB, concluida_em: new Date().toISOString() } as any);
+  // Vínculo deliberadamente inconsistente: webhook de A, entrega carimbada em B.
+  eCross = await s.insert(W.R_ENTREGAS, { webhook_id: Number(wA.id), evento: `EV-CROSS-${sufixo}`, payload: '{}', estado: 'ok', tentativas: 1, empresa_id: empB, concluida_em: new Date().toISOString() } as any);
   // Entrega legada: webhook global, sem empresa. Pode conter dados de qualquer empresa (recebia tudo antes).
   eLegado = await s.insert(W.R_ENTREGAS, { webhook_id: Number(wG.id), evento: `EV-LEGADO-${sufixo}`, payload: '{}', estado: 'ok', tentativas: 1, concluida_em: new Date().toISOString() } as any);
 }
