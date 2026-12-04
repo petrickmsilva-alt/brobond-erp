@@ -79,6 +79,32 @@ test('P2 multiempresa: baixa em título de outra empresa responde 404', async ()
   assert.equal(depois!.status, 'confirmado');
 });
 
+test('P2 multiempresa: visão consolidada não autoriza baixa manual de título de outra empresa', async () => {
+  const lancB = await novoLancamento({ descricao: 'Título B baixa consolidada bloqueada', valor: 125 }, atorE2);
+  const gerenteA = await criarAtor(1, 'gerente');
+  const gerenteAConsolidado = {
+    ...gerenteA,
+    empresas: [1, 2],
+    empresa_sessao: 1,
+    consolidar: true,
+    pode_consolidar: true,
+  };
+
+  await esperarErro(
+    () => fin.baixarLancamento(reqDe({}, { params: { id: Number(lancB.id) }, user: gerenteAConsolidado }), null as any),
+    404,
+  );
+  const intacto = await s.get(RESOURCES.lancamentos_financeiros, Number(lancB.id));
+  assert.equal(intacto?.status, 'pendente', 'a baixa consolidada não altera o título da Empresa B');
+  assert.equal(Number(intacto?.valor), 125, 'o saldo original permanece íntegro');
+  const filhos = await s.list(RESOURCES.lancamentos_financeiros, {
+    page: 1,
+    pageSize: 50,
+    filter: { referencia_tipo: 'baixa', referencia_id: Number(lancB.id) },
+  });
+  assert.equal(filhos.rows.length, 0, 'nenhum lançamento filho ou efeito financeiro é criado');
+});
+
 test('P2 multiempresa: conciliação só casa títulos do próprio escopo', async () => {
   const lancB = await novoLancamento({ descricao: 'Somente da B 555', valor: 555.55, vencimento: '2026-11-05' }, atorE2);
   const contaA = await createRecord(RESOURCES.contas_financeiras, { nome: 'Banco conciliação E1', tipo: 'banco', saldo_inicial: 0 }, ADMIN);
