@@ -290,7 +290,7 @@ test('C) troca de empresa ativa na sessão muda o recorte padrão — sem consol
   __reiniciarMemoriaNegocios();
   const { ana, multi } = await prepararAtores();
   await venderPela(ana, EMPRESA_A, 10_000);
-  await venderPela(multi, EMPRESA_B, 70_000);
+  await venderPela(multi, EMPRESA_B, 70_000, PRODUTO_B);
 
   const troca = await request(app).post('/api/empresas/ativa').set('Authorization', `Bearer ${multi.token}`).send({ empresa_id: EMPRESA_B });
   assert.equal(troca.status, 200);
