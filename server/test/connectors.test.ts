@@ -30,6 +30,8 @@ delete process.env.DATABASE_URL;
 // ida e volta AES-256-GCM seja determinística.
 process.env.CONNECTOR_ENCRYPTION_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
+const { resolverEmpresaAuditConector } = await import('../../modules/connectors/core/audit');
+
 const {
   CONNECTOR_PROVIDERS,
   parseConnectorProvider,
@@ -109,6 +111,43 @@ function fakeDb(responder: (sql: string, params: readonly unknown[]) => any[]) {
   };
   return db;
 }
+
+describe('Auditoria multiempresa de conectores', () => {
+  test('resolve pela conexão B mesmo quando o usuário tem empresa padrão A e repete leitura transitória', async () => {
+    let tentativas = 0;
+    const empresa = await resolverEmpresaAuditConector(
+      { connectorId: 'connector-B', usuarioId: 42 },
+      async (connectorId, usuarioId) => {
+        tentativas += 1;
+        assert.equal(connectorId, 'connector-B');
+        assert.equal(usuarioId, 42);
+        if (tentativas === 1) throw new Error('falha transitória de leitura');
+        return 22;
+      },
+    );
+    assert.equal(empresa, 22);
+    assert.equal(tentativas, 2, 'somente a leitura do tenant é repetida');
+  });
+
+  test('recusa inferir empresa sem connectorId ou quando a conexão não pertence ao usuário', async () => {
+    let consultas = 0;
+    await assert.rejects(
+      resolverEmpresaAuditConector({ connectorId: null, usuarioId: 42 }, async () => {
+        consultas += 1;
+        return 22;
+      }),
+      /connectorId/,
+    );
+    await assert.rejects(
+      resolverEmpresaAuditConector({ connectorId: 'connector-foreign', usuarioId: 42 }, async () => {
+        consultas += 1;
+        return null;
+      }),
+      /não encontrado/,
+    );
+    assert.equal(consultas, 1, 'falhas de escopo não são repetidas');
+  });
+});
 
 describe('Conectores — registro de provedores', () => {
   test('conhece exatamente os quatro canais de produção', () => {
