@@ -18,7 +18,7 @@ import { empresaDoAtorAudit, empresaExplicitaAudit, escopoDoAtor } from './empre
 import { limparToken } from './validate';
 import { currentUser, exigirReautenticacao, hashPassword, hashResetToken, gerarResetToken, validarSenhaNova, invalidateUserCache, clientIp, contaBloqueada, sidAtual } from './auth';
 import { getStore } from './services';
-import { RESOURCES, getResource } from './resources';
+import { RESOURCES } from './resources';
 import { blocoLinkEmail, corpoEmail, escaparHtml, enviarEmail } from './mail';
 import { avisarOrigemIndefinida, linkPublicoAsync, urlAbsoluta } from './urlPublica';
 import { revogarTodas, revogarUma } from './sessoes';
@@ -27,8 +27,8 @@ import { exigirRateLimit, registrarFalha } from './security';
 import { obterPolitica, validarSenhaUsuario, vencimentoSenha } from './politicaSenha';
 import { enviarArquivo, type ColunaExport } from './export';
 import { diaISO } from './utils';
-import { empresasDoUsuario } from './empresasAcesso';
 import { listarTodos } from './paginacaoCompleta';
+import { exigirUsuarioNoEscopo, filtrarUsuariosNoEscopo } from './usuarioTenant';
 
 const CONVITE_TTL_HORAS = Number(process.env.INVITE_TTL_HOURS) || 48;
 
@@ -307,37 +307,13 @@ function exigirAdminConsolidado(actor: any, acao: string): void {
  * afetam a identidade inteira e poderiam derrubar o acesso em outros tenants.
  */
 async function exigirUsuarioDaEmpresa(row: Record<string, any>, actor: any): Promise<void> {
-  const escopo = escopoDoAtor(actor);
-  if (escopo.consolidado) return;
-  const empresas = await empresasDoUsuario(Number(row.id), Number(row.empresa_id) || 1);
-  if (!empresas.includes(escopo.empresaId)) {
-    throw new HttpError(404, 'Usuário não encontrado nesta empresa.');
-  }
-  if (empresas.length !== 1) {
-    throw new HttpError(403, 'Conta compartilhada entre empresas: a gestão global exige administrador com consolidação explícita.');
-  }
+  await exigirUsuarioNoEscopo(getStore(), row, escopoDoAtor(actor));
 }
 
 /** Lista contas exclusivas do tenant; a visão consolidada pode listar o grupo. */
 async function listarUsuariosVisiveis(actor: any): Promise<Record<string, any>[]> {
   const usuarios = await listarTodos(RESOURCES.usuarios, {});
-  const escopo = escopoDoAtor(actor);
-  if (escopo.consolidado) return usuarios;
-  const grants = await listarTodos(getResource('usuario_empresas')!, {});
-  const porUsuario = new Map<number, Set<number>>();
-  for (const grant of grants) {
-    const usuarioId = Number(grant.usuario_id);
-    const empresaId = Number(grant.empresa_id);
-    if (!Number.isSafeInteger(usuarioId) || !Number.isSafeInteger(empresaId)) continue;
-    const ids = porUsuario.get(usuarioId) ?? new Set<number>();
-    ids.add(empresaId);
-    porUsuario.set(usuarioId, ids);
-  }
-  return usuarios.filter((usuario) => {
-    const ids = new Set<number>([Number(usuario.empresa_id) || 1]);
-    for (const id of porUsuario.get(Number(usuario.id)) ?? []) ids.add(id);
-    return ids.size === 1 && ids.has(escopo.empresaId);
-  });
+  return filtrarUsuariosNoEscopo(getStore(), usuarios, escopoDoAtor(actor));
 }
 
 function parseIdParam(req: Request): number {
