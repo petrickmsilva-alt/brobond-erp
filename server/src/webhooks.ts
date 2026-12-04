@@ -466,14 +466,27 @@ export async function postar(
 }
 
 /** Apaga entregas antigas além das 200 mais recentes do webhook. */
-async function apararEntregas(webhook: Row): Promise<void> {
+export async function apararEntregas(webhook: Row): Promise<void> {
   try {
     const store = getStore();
     const webhookId = Number(webhook.id);
     const empresaId = empresaDoWebhook(webhook);
-    const todas = await store.list(R_ENTREGAS, { page: 1, pageSize: 1000, sort: 'id', dir: 'asc', filter: { webhook_id: webhookId, empresa_id: empresaId } });
-    if (todas.total <= MANTEM_ENTREGAS + 20) return;
-    const excedentes = todas.rows.slice(0, todas.total - MANTEM_ENTREGAS).slice(0, 500);
+    // NULL não pode ser passado como filtro comum: PgStore/MemStore ignoram
+    // valores nulos. Carregamos pelo vínculo e comparamos o tenant explicitamente.
+    const associadas: Row[] = [];
+    let pagina = 1;
+    let total = 0;
+    do {
+      const lote = await store.list(R_ENTREGAS, {
+        page: pagina, pageSize: 1000, sort: 'id', dir: 'asc', filter: { webhook_id: webhookId },
+      });
+      associadas.push(...(lote.rows || []));
+      total = lote.total;
+      pagina += 1;
+    } while ((pagina - 1) * 1000 < total);
+    const proprias = associadas.filter((entrega) => empresaDoWebhook(entrega) === empresaId);
+    if (proprias.length <= MANTEM_ENTREGAS + 20) return;
+    const excedentes = proprias.slice(0, proprias.length - MANTEM_ENTREGAS).slice(0, 500);
     for (const e of excedentes) await store.remove(R_ENTREGAS, Number(e.id)).catch(() => false);
   } catch {
     /* indiferente */
@@ -683,47 +696,64 @@ export async function excluirWebhook(req: Request, res: Response) {
   exigirReautenticacao(req);
   const store = getStore();
   const id = Number(req.params.id);
-  const atual = await store.findOneWhere(R_WEBHOOKS, { id });
-  if (!atual || !webhookDoEscopo(atual, actor)) throw new HttpError(404, 'Webhook não encontrado.');
-  // Integridade pai/filho: não apaga um webhook se houver entrega associada
-  // a outra empresa (ou legado sem empresa). No PostgreSQL, ON DELETE CASCADE
-  // poderia apagar silenciosamente essa linha estrangeira.
-  const empresaWebhook = empresaDoWebhook(atual);
-  let paginaVerificacao = 1;
-  let entregasInconsistentes = false;
-  for (;;) {
-    const lote = await store.list(R_ENTREGAS, { page: paginaVerificacao, pageSize: 500, filter: { webhook_id: id } });
-    if ((lote.rows || []).some((e) => empresaDoWebhook(e) !== empresaWebhook)) {
-      entregasInconsistentes = true;
-      break;
+  const resultado = await store.transaction(async (tx) => {
+    const atual = await store.findOneWhere(R_WEBHOOKS, { id }, tx);
+    if (!atual || !webhookDoEscopo(atual, actor)) throw new HttpError(404, 'Webhook não encontrado.');
+    const empresaWebhook = empresaDoWebhook(atual);
+    const proprias: Row[] = [];
+    const legadas: Row[] = [];
+    const divergentes: Row[] = [];
+    let pagina = 1;
+    let total = 0;
+    do {
+      const lote = await store.list(R_ENTREGAS, {
+        page: pagina, pageSize: 500, sort: 'id', dir: 'asc', filter: { webhook_id: id },
+      }, tx);
+      for (const entrega of lote.rows || []) {
+        const empresaEntrega = empresaDoWebhook(entrega);
+        if (empresaEntrega === empresaWebhook) proprias.push(entrega);
+        else if (empresaEntrega === null && empresaWebhook !== null) legadas.push(entrega);
+        else divergentes.push(entrega);
+      }
+      total = lote.total;
+      pagina += 1;
+    } while ((pagina - 1) * 500 < total);
+
+    if (divergentes.length) {
+      throw new HttpError(409, 'O webhook possui entregas vinculadas a outra empresa. Corrija a integridade antes de excluir.');
     }
-    if (paginaVerificacao * 500 >= lote.total) break;
-    paginaVerificacao += 1;
-  }
-  if (entregasInconsistentes) {
-    throw new HttpError(409, 'O webhook possui entregas com empresa divergente. Corrija a integridade dessas entregas antes de excluir.');
-  }
-  // Apaga somente entregas do mesmo tenant. O FK CASCADE continua sendo
-  // proteção adicional, não o mecanismo primário de segregação.
-  for (;;) {
-    const ent = await store.list(R_ENTREGAS, { page: 1, pageSize: 200, filter: { webhook_id: id, empresa_id: empresaWebhook } });
-    if (!ent.rows?.length) break;
-    for (const e of ent.rows) await store.remove(R_ENTREGAS, Number(e.id)).catch(() => false);
-    if (ent.rows.length < 200) break;
-  }
-  await store.remove(R_WEBHOOKS, id);
-  await store
-    .audit({
+
+    // Histórico NULL é de titularidade desconhecida: nunca atribuir à empresa
+    // do webhook nem apagar. Desvincula o pai e grava a origem para auditoria.
+    for (const entrega of legadas) {
+      await store.update(R_ENTREGAS, Number(entrega.id), {
+        webhook_id: null,
+        webhook_origem_id: id,
+        webhook_origem_nome: String(atual.nome || ''),
+      }, tx);
+    }
+    for (const entrega of proprias) {
+      await store.remove(R_ENTREGAS, Number(entrega.id), tx);
+    }
+    const removido = await store.remove(R_WEBHOOKS, id, tx);
+    if (!removido) throw new HttpError(409, 'O webhook mudou durante a exclusão. Atualize e tente novamente.');
+    await store.audit({
       usuario_id: actor.id,
       usuario: actor.name,
       acao: 'seguranca',
       recurso: 'webhooks',
       registro_id: id,
-      descricao: `Webhook "${String(atual.nome)}" excluído por ${actor.name}`,
+      descricao: `Webhook "${String(atual.nome)}" excluído por ${actor.name}; ${legadas.length} entrega(s) legada(s) preservada(s) e desvinculada(s)`,
+      dados: { entregas_legadas_preservadas: legadas.length, entregas_da_empresa_removidas: proprias.length },
       empresa_id: empresaDoAtorAudit(actor),
-    })
-    .catch(() => undefined);
-  res.json({ ok: true });
+    }, tx).catch(() => undefined);
+    return { legadasPreservadas: legadas.length, entregasRemovidas: proprias.length };
+  }, { isolation: 'serializable' });
+  res.json({
+    ok: true,
+    historico_legado_preservado: resultado.legadasPreservadas,
+    entregas_da_empresa_removidas: resultado.entregasRemovidas,
+  });
 }
 
 /** POST /api/webhooks/:id/testar — dispara um evento de teste e devolve o resultado. */
