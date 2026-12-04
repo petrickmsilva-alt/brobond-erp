@@ -139,6 +139,13 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
       (erro: any) => erro?.status === 403,
     );
 
+    const criadoNaEmpresaAtiva = await createRecord(RESOURCES.usuarios, {
+      nome: 'Novo usuário A', email: `new-a-${suffix}@teste.local`, perfil: 'operador',
+    }, atorA as any);
+    idsUsuarios.push(Number(criadoNaEmpresaAtiva.id));
+    assert.equal(Number(criadoNaEmpresaAtiva.empresa_id), empresaA, 'criação genérica atribui a empresa ativa no servidor');
+    assert.equal(criadoNaEmpresaAtiva.pode_consolidar, false, 'criação local nunca concede privilégio consolidado');
+
     const certificacao = await call(certificacaoUsuarios, req(atorA));
     assert.equal(certificacao.status, 200);
     const idsCertificados = (certificacao.body.linhas || []).map((x: any) => Number(x.usuario_id));
