@@ -25,10 +25,9 @@
 // HTTP, injeção do banco/auditoria e as regras de montagem.
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import { currentUser } from './auth';
-import { empresaExplicitaAudit, escopoDoAtor } from './empresa';
+import { escopoDoAtor } from './empresa';
 import { hasDatabaseUrl, pool, withTransaction } from './db';
 import { HttpError } from './errors';
-import { getResource } from './resources';
 import { getStore } from './services';
 import { instagramWebhookRouter } from './modules/connectors/instagram/instagram.controller';
 import { criarRouterWebhookStatusWhatsApp } from './commerce/whatsappStatus';
@@ -47,6 +46,7 @@ import {
   instagramConnectorService,
   parseConnectorProvider,
   setConnectorAuditLogger,
+  resolverEmpresaAuditConector,
   setConnectorDatabase,
   WebhookSignatureError,
   type ConnectorProviderName,
@@ -84,14 +84,18 @@ export function initConnectors(): void {
   });
 
   setConnectorAuditLogger(async (entry) => {
-    // A tabela connectors é por usuário: a empresa do evento é a do dono.
-    let empresaId: number | null = null;
-    try {
-      const dono = entry.usuarioId ? await getStore().findOneWhere(getResource('usuarios')!, { id: entry.usuarioId }) : null;
-      if (dono && Number(dono.empresa_id) > 0) empresaId = Number(dono.empresa_id);
-    } catch {
-      /* best-effort: sem empresa resolvida cai na padrão */
-    }
+    // A conexão é tenant-owned por (empresa_id, usuario_id, provider).
+    // O usuário pode operar várias empresas: nunca atribuir a auditoria à
+    // empresa padrão do usuário quando a ação ocorreu em outro conector.
+    const empresaId = await resolverEmpresaAuditConector(entry, async (connectorId, usuarioId) => {
+      if (!pool) throw new Error('NO_DB');
+      const dono = await pool.query<{ empresa_id: number }>(
+        'SELECT empresa_id FROM connectors WHERE id = $1 AND usuario_id = $2 LIMIT 1',
+        [connectorId, usuarioId]
+      );
+      const valor = dono.rows[0]?.empresa_id;
+      return valor === null || valor === undefined ? null : Number(valor);
+    });
     await getStore().audit({
       usuario_id: entry.usuarioId || null,
       usuario: null,
@@ -99,8 +103,8 @@ export function initConnectors(): void {
       recurso: 'connectors',
       registro_id: null,
       descricao: `${CONNECTOR_PROVIDER_LABELS[entry.provider]}: ${entry.action}`,
-      dados: { connectorId: entry.connectorId ?? null, ...(entry.metadata ?? {}) },
-      empresa_id: empresaExplicitaAudit(empresaId, null),
+      dados: { connectorId: entry.connectorId, ...(entry.metadata ?? {}) },
+      empresa_id: empresaId,
     });
   });
 }
