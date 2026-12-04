@@ -286,9 +286,18 @@ export async function loginRateLimit(
     // handler e pode deixar POST /auth/login sem resposta.
     const rateBackend = backend ?? getStore();
     const estado = await rateBackend.rateLimitEstado(loginBucketKey(req), WINDOW_MS);
-    if (estado?.bloqueado_ate && new Date(estado.bloqueado_ate).getTime() > Date.now()) {
-      const min = Math.ceil((new Date(estado.bloqueado_ate).getTime() - Date.now()) / 60_000);
-      res.setHeader('Retry-After', String(Math.ceil((new Date(estado.bloqueado_ate).getTime() - Date.now()) / 1000)));
+    const agora = Date.now();
+    const bloqueadoAte = estado?.bloqueado_ate ? new Date(estado.bloqueado_ate).getTime() : 0;
+    const fimDaJanela = estado?.primeira_em ? new Date(estado.primeira_em).getTime() + WINDOW_MS : 0;
+    // A contagem persistida também é autoritativa. Não dependemos exclusivamente
+    // de bloqueado_ate, pois um estado legado/incompleto não pode reabrir o
+    // bucket depois que MAX_ATTEMPTS já foi atingido.
+    const limiteAtingido = Number(estado?.count || 0) >= MAX_ATTEMPTS && fimDaJanela > agora;
+    if (bloqueadoAte > agora || limiteAtingido) {
+      const liberarEm = bloqueadoAte > agora ? bloqueadoAte : fimDaJanela;
+      const restanteMs = Math.max(1, liberarEm - agora);
+      const min = Math.ceil(restanteMs / 60_000);
+      res.setHeader('Retry-After', String(Math.ceil(restanteMs / 1000)));
       return void res.status(429).json({ error: `Muitas tentativas de login. Tente novamente em ${min} minuto${min === 1 ? '' : 's'}.` });
     }
     next();
