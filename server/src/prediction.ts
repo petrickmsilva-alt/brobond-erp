@@ -8,9 +8,8 @@
 // GET /api/predicao/insumos    — insumos necessários para a produção prevista
 // ============================================================
 import type { Request, Response } from 'express';
-import { getStore } from './services';
 import { getResource } from './resources';
-import { checkAccess, getRecord } from './services';
+import { checkAccess, getStore } from './services';
 import { currentUser } from './auth';
 import type { AuthUser } from './auth';
 import { escopoDoAtor } from './empresa';
