@@ -119,7 +119,7 @@ Esta rodada não alterou `main`, não executou deploy, não acessou o banco de p
 - A consulta de execuções do GitHub Actions para o head `05a46319e3edea3d28fe73b532282f0c967c95e5` retornou listas vazias para `push` e `pull_request`. Portanto, nenhum gate está comprovadamente verde nesta rodada.
 - O conector GitHub não fornece execução de comandos no terminal do projeto. `npm ci`, testes, lint, typecheck, build, `test:pg`, migrations e Docker continuam sem execução observada nesta sessão.
 - O inventário de performance e segurança permanece em andamento. Este documento é um relatório de continuidade, não a declaração de auditoria integral concluída.
-### 8.5 Finding crítico de retenção de histórico comercial
+### 8.5 Gate operacional de saneamento do histórico comercial
 
 | ID | Severidade | Evidência | Estado |
 |---|---|---|---|
