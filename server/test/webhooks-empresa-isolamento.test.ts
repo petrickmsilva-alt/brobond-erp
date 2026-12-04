@@ -113,7 +113,7 @@ test('entregas: admin de A vê só entregas de A; entrega legada sem empresa fic
 
 test('criação: o webhook recebe a empresa do administrador, nunca a que vier no corpo', async () => {
   await cenario();
-  registrarReautenticacao(adminA.id);
+  registrarReautenticacao(adminA.id, 'test-session-' + adminA.id);
   const r = await chamar(W.criarWebhook, { user: adminA, params: {}, query: {}, headers: {}, body: { nome: `NOVO-${sufixo}`, url: 'https://n.exemplo.test/h', eventos: [EVT], empresa_id: empB } });
   assert.equal(r.status, 201, `criado (status ${r.status}: ${r.erro?.message ?? ''})`);
   const row = await s.findOneWhere(W.R_WEBHOOKS, { nome: `NOVO-${sufixo}` });
