@@ -35,7 +35,7 @@ renomear `0121_perf…` para `0122_…`?
    prefixos distintos contíguos a partir de 0001; duplicidade nova é P0;
    a colisão 0121 é registrada em `COLISOES_HISTORICAS` (P2 visível, com plano),
    exigindo igualdade exata com o disco — não é exceção silenciosa.
-4. **Reconciliação futura** (rename para 0136; 0122–0135 já estão alocados) só com consulta READ-ONLY
+4. **Reconciliação futura** (rename para 0137; 0122–0136 já estão alocados) só com consulta READ-ONLY
    autorizada do histórico de produção e migration aditiva de reconciliação
    publicada junto. Plano completo no módulo e no documento forense.
 
