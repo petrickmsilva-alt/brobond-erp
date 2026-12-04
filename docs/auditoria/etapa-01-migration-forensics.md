@@ -61,7 +61,7 @@ b. Se `0121_perf…` registrada: migration aditiva de reconciliação (`INSERT I
 c. Se NÃO registrada: rename simples é seguro.
 d. Em qualquer hipótese, validar com `prod-db-04` antes do merge.
 
-Atualização 2026-12-04: o prefixo 0122 foi alocado à migration `0122_creator_commands_entidades_match_outreach.sql` e 0123 à preservação do histórico de webhooks. Portanto, eventual reconciliação de `0121_perf…` deverá usar `0124_perf…`, sempre após evidência READ-ONLY do banco alvo.
+Atualização 2026-12-04: o prefixo 0122 foi alocado à migration `0122_creator_commands_entidades_match_outreach.sql` e 0135 à preservação do histórico de webhooks. Portanto, eventual reconciliação de `0121_perf…` deverá usar `0136_perf…`, sempre após evidência READ-ONLY do banco alvo.
 
 Enquanto (a) não ocorrer, a colisão permanece registrada e visível (P2) no gate.
 
