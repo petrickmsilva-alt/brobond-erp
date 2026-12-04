@@ -98,12 +98,13 @@ TOTP (RFC 6238: HMAC-SHA1, 30 s, 6 dígitos, janela ±1) implementado em `server
 - **Desativação** exige reautenticação recente + código válido e encerra as sessões dos outros dispositivos.
 - **Reset por administrador**: `POST /api/usuarios/:id/resetar-mfa` (admin + reautenticação) limpa o MFA de um usuário que perdeu o app autenticador; ele refaz o cadastro guiado no próximo login.
 - Códigos errados contam em bucket de rate limit próprio (5 erros → 429) e viram eventos de auditoria.
+- **Consumo atômico dos códigos de recuperação**: o login bloqueia a linha do usuário com `SELECT ... FOR UPDATE`, verifica o hash ainda não utilizado e grava o carimbo de uso na mesma transação. Requisições concorrentes não conseguem autenticar com o mesmo código.
 
 ## 7. Reautenticação (step-up)
 
 Ações sensíveis exigem **senha recente**, não apenas a sessão válida:
 
-- `POST /api/auth/reautenticar { senha }` — confirma a senha e abre uma janela de **5 minutos** (`REAUTH_TTL_MS`) vinculada ao `sid` da sessão atual; outro dispositivo do mesmo usuário não herda o step-up. O estado é local ao processo: se a próxima requisição cair em outra instância, a proteção falha fechada e pode exigir nova confirmação.
+- `POST /api/auth/reautenticar { senha }` — confirma a senha e grava uma janela de **5 minutos** (`REAUTH_TTL_MS`) em `sessoes.reauth_valid_until`, vinculada ao par `usuario_id + sid`. O middleware consulta o PostgreSQL em cada requisição protegida; outras instâncias enxergam o mesmo estado. Revogar/expirar a sessão invalida o step-up.
 - Endpoints protegidos por `exigirReautenticacao()` devolvem **403 com `code: "reauth_necessaria"`** — o front abre o `ReauthModal` e refaz a chamada.
 - Protegidos hoje: gerar senha temporária, resetar MFA de terceiros, desativar o próprio MFA.
 - Falhas de reautenticação (senha errada) são limitadas por rate limit e auditadas; trocar a senha encerra a janela de reautenticação.
