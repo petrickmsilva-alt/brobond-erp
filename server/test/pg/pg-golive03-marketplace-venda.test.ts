@@ -312,14 +312,23 @@ test('GOLIVE-03: item casado com produto de OUTRA empresa rejeita a conversao (v
   const b = await novoTenant();
   const produtoB = await produtoComSaldo(b.empresaId, 10, 10, 'M');
   const pedidoExterno = unico('CROSS-ORDER');
-  // Ordem da empresa A, mas o item aponta (indevidamente) para um produto de B.
-  const saleId = await ingerirOrdem({
-    empresaId: a.empresaId,
-    usuarioId: a.ator.id,
-    channel: 'MERCADOLIVRE',
-    externalOrderId: pedidoExterno,
-    itens: [{ sku: produtoB.sku, titulo: 'Camisa', quantidade: 1, precoCents: 1000, produtoId: produtoB.produtoId }],
-  });
+  // Simula um registro legado anterior à migration 0137. O trigger atual
+  // impede que novas linhas cruzadas sejam inseridas; desligamos somente esse
+  // trigger durante a fixture para provar também que a conversão operacional
+  // continua fail-closed diante de histórico inválido já existente.
+  let saleId: string;
+  await query(`ALTER TABLE sale_items DISABLE TRIGGER trg_sale_items_tenant_guard`);
+  try {
+    saleId = await ingerirOrdem({
+      empresaId: a.empresaId,
+      usuarioId: a.ator.id,
+      channel: 'MERCADOLIVRE',
+      externalOrderId: pedidoExterno,
+      itens: [{ sku: produtoB.sku, titulo: 'Camisa', quantidade: 1, precoCents: 1000, produtoId: produtoB.produtoId }],
+    });
+  } finally {
+    await query(`ALTER TABLE sale_items ENABLE TRIGGER trg_sale_items_tenant_guard`);
+  }
 
   await assert.rejects(() => converter(saleId, a.ator), (e: any) => (e?.status ?? e?.statusCode) === 409);
   assert.equal(await contar('vendas', 'pedido_externo_canal = $1 AND pedido_externo_id = $2', ['MERCADOLIVRE', pedidoExterno]), 0);
