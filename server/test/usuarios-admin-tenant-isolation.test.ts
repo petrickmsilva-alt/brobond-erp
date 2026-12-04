@@ -1,0 +1,151 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+
+process.env.NODE_ENV = 'test';
+delete process.env.DATABASE_URL;
+
+const { RESOURCES, getResource } = await import('../src/resources');
+const { getStore } = await import('../src/services');
+const { invalidarCacheEmpresas } = await import('../src/empresasAcesso');
+const {
+  resumoUsuarios,
+  atividadeUsuario,
+  desbloquearUsuario,
+  forcarTrocaSenha,
+} = await import('../src/usuariosAdmin');
+const {
+  listarEmpresasDoUsuario,
+  concederEmpresa,
+  revogarEmpresa,
+  configurarAlcadaCompra,
+} = await import('../src/empresasApi');
+
+function req(user: any, params: Record<string, string> = {}, body: any = {}) {
+  return { user, params, body, query: {} } as any;
+}
+function response() {
+  let body: any;
+  let status = 0;
+  const res: any = {
+    json(value: any) { body = value; if (!status) status = 200; return res; },
+    status(value: number) { status = value; return res; },
+    setHeader() { return res; },
+  };
+  return { res, body: () => body, status: () => status };
+}
+async function call(handler: (req: any, res: any) => Promise<unknown>, request: any) {
+  const r = response();
+  await handler(request, r.res);
+  return { status: r.status(), body: r.body() };
+}
+
+test('admin local só administra identidades exclusivas do tenant e não altera vínculos de outras empresas', async () => {
+  const store = getStore();
+  const grants = getResource('usuario_empresas')!;
+  const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
+  let empresaA = 0;
+  let empresaB = 0;
+  const idsUsuarios: number[] = [];
+  const idsVinculos: number[] = [];
+
+  try {
+    empresaA = Number((await store.insert(RESOURCES.empresas, { nome: `Tenant A ${suffix}` })).id);
+    empresaB = Number((await store.insert(RESOURCES.empresas, { nome: `Tenant B ${suffix}` })).id);
+
+    const admin = await store.insert(RESOURCES.usuarios, {
+      nome: 'Admin Tenant A', email: `admin-a-${suffix}@teste.local`, perfil: 'admin',
+      ativo: true, empresa_id: empresaA, pode_consolidar: false,
+    });
+    const local = await store.insert(RESOURCES.usuarios, {
+      nome: 'Operador Tenant A', email: `local-a-${suffix}@teste.local`, perfil: 'operador',
+      ativo: true, empresa_id: empresaA, senha_definida_em: new Date().toISOString(),
+    });
+    const foreign = await store.insert(RESOURCES.usuarios, {
+      nome: 'Operador Tenant B', email: `foreign-b-${suffix}@teste.local`, perfil: 'operador',
+      ativo: true, empresa_id: empresaB, senha_definida_em: new Date().toISOString(),
+      bloqueio_manual: true, motivo_bloqueio: 'teste tenant',
+    });
+    const shared = await store.insert(RESOURCES.usuarios, {
+      nome: 'Conta compartilhada', email: `shared-${suffix}@teste.local`, perfil: 'operador',
+      ativo: true, empresa_id: empresaA, senha_definida_em: new Date().toISOString(),
+      bloqueio_manual: true, motivo_bloqueio: 'teste shared',
+    });
+    idsUsuarios.push(Number(admin.id), Number(local.id), Number(foreign.id), Number(shared.id));
+
+    const link = await store.insert(grants, { usuario_id: Number(shared.id), empresa_id: empresaB });
+    idsVinculos.push(Number(link.id));
+    invalidarCacheEmpresas(Number(shared.id));
+
+    const atorA = {
+      id: Number(admin.id), name: 'Admin Tenant A', email: String(admin.email), perfil: 'admin',
+      empresa_id: empresaA, empresa_sessao: empresaA, empresas: [empresaA],
+      pode_consolidar: false, consolidar: false,
+    };
+
+    const resumo = await call(resumoUsuarios, req(atorA));
+    assert.equal(resumo.status, 200);
+    const idsAlerta = (resumo.body.alertas || []).map((x: any) => Number(x.usuario_id));
+    assert.ok(!idsAlerta.includes(Number(foreign.id)), 'resumo local não expõe alertas de usuário da Empresa B');
+    assert.ok(!idsAlerta.includes(Number(shared.id)), 'resumo local não expõe alertas de identidade compartilhada');
+
+    const fichaB = await call(atividadeUsuario, req(atorA, { id: String(foreign.id) }));
+    assert.equal(fichaB.status, 404, 'usuário exclusivo da Empresa B não pode ser consultado pelo admin A');
+    const fichaShared = await call(atividadeUsuario, req(atorA, { id: String(shared.id) }));
+    assert.equal(fichaShared.status, 403, 'ficha de identidade compartilhada exige administrador consolidado');
+
+    const desbloqueioB = await call(desbloquearUsuario, req(atorA, { id: String(foreign.id) }));
+    assert.equal(desbloqueioB.status, 404);
+    const desbloqueioShared = await call(desbloquearUsuario, req(atorA, { id: String(shared.id) }));
+    assert.equal(desbloqueioShared.status, 403);
+    const senhaB = await call(forcarTrocaSenha, req(atorA, { id: String(foreign.id) }));
+    assert.equal(senhaB.status, 404);
+    const senhaShared = await call(forcarTrocaSenha, req(atorA, { id: String(shared.id) }));
+    assert.equal(senhaShared.status, 403);
+
+    const foreignAfter = await store.findOneWhere(RESOURCES.usuarios, { id: Number(foreign.id) });
+    const sharedAfter = await store.findOneWhere(RESOURCES.usuarios, { id: Number(shared.id) });
+    assert.equal(foreignAfter?.bloqueio_manual, true, 'admin A não remove bloqueio de B');
+    assert.equal(foreignAfter?.trocar_senha, undefined, 'admin A não força troca de senha de B');
+    assert.equal(sharedAfter?.bloqueio_manual, true, 'admin A não altera conta compartilhada');
+    assert.equal(sharedAfter?.trocar_senha, undefined);
+
+    const listaB = await call(listarEmpresasDoUsuario, req(atorA, { id: String(foreign.id) }));
+    assert.equal(listaB.status, 404, 'não revela vínculos de usuário que não pertence à Empresa A');
+
+    const listaShared = await call(listarEmpresasDoUsuario, req(atorA, { id: String(shared.id) }));
+    assert.equal(listaShared.status, 200);
+    assert.equal(listaShared.body.empresas.length, 1, 'oculta a associação com a Empresa B');
+    assert.equal(Number(listaShared.body.empresas[0].id), empresaA);
+    assert.equal(listaShared.body.empresa_padrao, empresaA);
+    assert.equal(listaShared.body.pode_consolidar, false);
+
+    const grantB = await call(concederEmpresa, req(atorA, { id: String(local.id) }, { empresa_id: empresaB }));
+    assert.equal(grantB.status, 403, 'admin A não concede acesso à Empresa B');
+    const revokeB = await call(revogarEmpresa, req(atorA, { id: String(shared.id), empresaId: String(empresaB) }));
+    assert.equal(revokeB.status, 403, 'admin A não revoga acesso da Empresa B');
+    const limitB = await call(configurarAlcadaCompra, req(atorA, { id: String(shared.id), empresaId: String(empresaB) }, { limite_aprovacao_compra: 1000 }));
+    assert.equal(limitB.status, 403, 'admin A não altera alçada da Empresa B');
+
+    // A gestão de um vínculo da própria Empresa A é permitida, sem revelar B.
+    const grantA = await call(concederEmpresa, req(atorA, { id: String(foreign.id) }, { empresa_id: empresaA }));
+    assert.equal(grantA.status, 201);
+    const listAfterGrant = await call(listarEmpresasDoUsuario, req(atorA, { id: String(foreign.id) }));
+    assert.equal(listAfterGrant.status, 200);
+    assert.deepEqual(listAfterGrant.body.empresas.map((x: any) => Number(x.id)), [empresaA]);
+    const limitA = await call(configurarAlcadaCompra, req(atorA, { id: String(foreign.id), empresaId: String(empresaA) }, { limite_aprovacao_compra: 2500 }));
+    assert.equal(limitA.status, 200);
+    const revokeA = await call(revogarEmpresa, req(atorA, { id: String(foreign.id), empresaId: String(empresaA) }));
+    assert.equal(revokeA.status, 200);
+    const listAfterRevoke = await call(listarEmpresasDoUsuario, req(atorA, { id: String(foreign.id) }));
+    assert.equal(listAfterRevoke.status, 404);
+  } finally {
+    if (idsVinculos.length) await store.remove(grants, idsVinculos[0]).catch(() => undefined);
+    for (const id of idsUsuarios) {
+      await store.remove(RESOURCES.usuarios, id).catch(() => undefined);
+      invalidarCacheEmpresas(id);
+    }
+    if (empresaA) await store.remove(RESOURCES.empresas, empresaA).catch(() => undefined);
+    if (empresaB) await store.remove(RESOURCES.empresas, empresaB).catch(() => undefined);
+  }
+});
