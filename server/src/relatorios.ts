@@ -158,6 +158,7 @@ async function relEstoquePosicao(req: Request, res: Response, escopo: EscopoEmpr
     listarLocaisEmpresa(escopo),
   ]);
   garantirLeituraCompleta('posição de estoque', produtos, estoquesRaw);
+  const produtoPorId = new Map(produtos.rows.map((produto) => [Number(produto.id), produto]));
   await Promise.all([
     validarReferenciasRelatorio(RESOURCES.produtos, produtos.rows),
     validarReferenciasRelatorio(RESOURCES.estoques, estoquesRaw.rows),
@@ -177,7 +178,7 @@ async function relEstoquePosicao(req: Request, res: Response, escopo: EscopoEmpr
   const porProduto = new Map<number, { produto: string; pecas: number; valor: number; sku: string }>();
   for (const e of estoques.rows) {
     const pid = Number(e.produto_id);
-    const p = produtos.rows.find((x) => Number(x.id) === pid);
+    const p = produtoPorId.get(pid);
     const qtd = Number(e.quantidade || 0);
     const custo = Number(p?.custo || 0);
     const atual = porProduto.get(pid) || { produto: p ? labelOf(RESOURCES.produtos, p) : `#${pid}`, sku: p?.sku || '', pecas: 0, valor: 0 };
@@ -193,7 +194,7 @@ async function relEstoquePosicao(req: Request, res: Response, escopo: EscopoEmpr
       const localCanonico = localId === null ? null : locais.porId.get(localId);
       const nomeLocal = localCanonico ? String(localCanonico.nome) : `Sem vínculo canônico — ${String(e.local || 'local histórico')}`;
       const chaveLocal = localCanonico ? `id:${localId}` : `legado:${String(e.local || '')}`;
-      const p = produtos.rows.find((x) => Number(x.id) === Number(e.produto_id));
+      const p = produtoPorId.get(Number(e.produto_id));
       const atual = porLocal.get(chaveLocal) || { local: nomeLocal, pecas: 0, valor: 0 };
       atual.pecas += Number(e.quantidade || 0);
       atual.valor += Number(e.quantidade || 0) * Number(p?.custo || 0);
@@ -408,6 +409,7 @@ async function relVendas(req: Request, res: Response, escopo: EscopoEmpresa) {
     itensPorVenda.set(Number(iv.venda_id), lista);
   }
   const faturadas = vendas.rows.filter((v) => FATURADAS.includes(String(v.status)));
+  const produtoPorId = new Map(produtos.rows.map((produto) => [Number(produto.id), produto]));
   const agrupado = new Map<string, { chave: string; pedidos: number; valor: number; comissao: number }>();
   const soma = (chave: string, valor: number, comissao: number) => {
     const a = agrupado.get(chave) || { chave, pedidos: 0, valor: 0, comissao: 0 };
@@ -531,6 +533,7 @@ async function relInsumosMinimo(req: Request, res: Response, escopo: EscopoEmpre
     validarReferenciasRelatorio(RESOURCES.insumos, insumos.rows),
     validarReferenciasRelatorio(RESOURCES.estoque_insumos, estoques.rows),
   ]);
+  const insumoPorId = new Map(insumos.rows.map((insumo) => [Number(insumo.id), insumo]));
   const insumosVistos = new Set<number>();
   for (const saldo of estoques.rows) {
     const id = Number(saldo.insumo_id);
@@ -540,7 +543,7 @@ async function relInsumosMinimo(req: Request, res: Response, escopo: EscopoEmpre
   const linhas: Row[] = [];
   for (const e of estoques.rows) {
     if (Number(e.estoque_min || 0) <= 0 || Number(e.quantidade || 0) > Number(e.estoque_min)) continue;
-    const ins = insumos.rows.find((x) => Number(x.id) === Number(e.insumo_id));
+    const ins = insumoPorId.get(Number(e.insumo_id));
     linhas.push({
       insumo: ins ? labelOf(RESOURCES.insumos, ins) : `#${e.insumo_id}`,
       unidade: ins?.unidade || 'un',
