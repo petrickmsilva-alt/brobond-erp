@@ -4174,8 +4174,7 @@ BEGIN
     ) THEN
       EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I %s NOT VALID', fk.tabela, fk.nome, fk.ddl);
     END IF;
-    -- NOT VALID preserva referências legadas sem abrir novas gravações inválidas.
-    -- A validação integral só ocorre após saneamento auditado dos registros antigos.
+    EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', fk.tabela, fk.nome);
   END LOOP;
 END
 $e42_foreign_keys$;
@@ -10102,7 +10101,8 @@ BEGIN
     ) THEN
       EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I %s NOT VALID', fk.tabela, fk.nome, fk.ddl);
     END IF;
-    EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', fk.tabela, fk.nome);
+    -- NOT VALID preserva referências legadas sem abrir novas gravações inválidas.
+    -- A validação integral só ocorre após saneamento auditado dos registros antigos.
   END LOOP;
 END
 $wms_foreign_keys$;
