@@ -306,20 +306,16 @@ export class MemStore implements Store {
     return Boolean(await this.get(r, id));
   }
 
-  async webhookDeliveryOwnershipPage(
-    webhookId: number, page: number, pageSize: number, _tx?: Tx
-  ): Promise<{ rows: Array<{ id: number; empresa_id: number | null }>; total: number }> {
-    const todos = [...this.table('webhook_entregas').rows.values()]
+  async webhookDeliveryOwnershipRows(
+    webhookId: number, _tx?: Tx
+  ): Promise<Array<{ id: number; empresa_id: number | null }>> {
+    return [...this.table('webhook_entregas').rows.values()]
       .filter((row) => Number(row.webhook_id) === webhookId)
-      .sort((a, b) => Number(a.id) - Number(b.id));
-    const inicio = Math.max(0, page - 1) * pageSize;
-    return {
-      rows: todos.slice(inicio, inicio + pageSize).map((row) => ({
+      .sort((a, b) => Number(a.id) - Number(b.id))
+      .map((row) => ({
         id: Number(row.id),
         empresa_id: row.empresa_id === null || row.empresa_id === undefined ? null : Number(row.empresa_id),
-      })),
-      total: todos.length,
-    };
+      }));
   }
 
   async webhookDeliveryRetentionBatch(
