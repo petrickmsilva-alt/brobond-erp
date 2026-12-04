@@ -527,6 +527,42 @@ describe('Rate limit persistente', () => {
     assert.equal((erroMiddleware as HttpError).status, 503);
     assert.equal((erroMiddleware as HttpError).code, 'rate_limit_unavailable');
   });
+
+  test('fallback de emergência só encaminha o login e não libera /forgot', async () => {
+    const { loginRateLimit } = await import('../src/security');
+    const { HttpError } = await import('../src/errors');
+    const indisponivel = {
+      rateLimitEstado: async () => { throw new Error('database unavailable'); },
+      rateLimitHit: async () => { throw new Error('database unavailable'); },
+      rateLimitReset: async () => {},
+    } as unknown as import('../src/security').RateLimitBackend;
+    const email = String(process.env.ADMIN_EMAIL || 'admin@brobond.com.br').trim().toLowerCase();
+    const resposta = () => {
+      const r: any = {
+        statusCode: 200,
+        setHeader: () => r,
+        status: (n: number) => { r.statusCode = n; return r; },
+        json: (body: unknown) => { r.body = body; return r; },
+        once: (_event: string, listener: () => void) => { r.finishListener = listener; return r; },
+      };
+      return r;
+    };
+
+    const reqLogin: any = { path: '/api/auth/login', body: { email }, ip: '203.0.113.211', socket: { remoteAddress: '203.0.113.211' } };
+    const resLogin = resposta();
+    let loginNext = false;
+    let loginError: unknown;
+    await loginRateLimit(reqLogin, resLogin, (erro?: unknown) => { loginNext = true; loginError = erro; }, indisponivel);
+    assert.equal(loginNext, true, 'login administrativo permitido pelo fallback deve chegar ao handler');
+    assert.equal(loginError, undefined, 'fallback permitido não deve encaminhar erro');
+
+    const reqForgot: any = { path: '/api/auth/forgot', body: { email }, ip: '203.0.113.212', socket: { remoteAddress: '203.0.113.212' } };
+    const resForgot = resposta();
+    let forgotError: unknown;
+    await loginRateLimit(reqForgot, resForgot, (erro?: unknown) => { forgotError = erro; }, indisponivel);
+    assert.ok(forgotError instanceof HttpError, '/forgot deve falhar fechado quando o banco de rate limit cai');
+    assert.equal((forgotError as HttpError).status, 503);
+  });
 });
 
 // ---------- 10) Auditoria segura (cadeia de hashes) ----------
