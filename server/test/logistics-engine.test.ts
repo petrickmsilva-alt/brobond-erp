@@ -754,3 +754,53 @@ test('carrier: operador com contrato (Jadlog) nasce DESABILITADO e diz o que fal
   assert.equal(r.ok, false);
   assert.equal((r as { motivo: string }).motivo, 'nao_configurado');
 });
+
+test('api: visão consolidada permite leitura, mas nunca escrita logística fora da empresa ativa', async () => {
+  const { venda } = await novaVenda(1);
+  const criado = await criarRemessa(entradaRemessa(Number(venda.id), {
+    idempotencyKey: `consolidado:envio:${venda.id}`,
+  }));
+  const gerente = await criarAtor(2, 'gerente');
+  const gerenteConsolidado: any = {
+    ...gerente,
+    empresas: [1, 2],
+    empresa_sessao: 2,
+    consolidar: true,
+    pode_consolidar: true,
+  };
+  const envioId = Number(criado.envio.id);
+  const params = { id: String(envioId) };
+
+  await esperarErro(
+    () => routes.cotarVenda(reqDe({ venda_id: Number(venda.id) }, { user: gerenteConsolidado }), resFake().res),
+    404,
+  );
+  await esperarErro(
+    () => routes.criarRemessaRota(reqDe({ venda_id: Number(venda.id) }, { user: gerenteConsolidado }), resFake().res),
+    404,
+  );
+  await esperarErro(
+    () => routes.avancarStatusRota(reqDe({ status: 'em_transito' }, { params, user: gerenteConsolidado }), resFake().res),
+    404,
+  );
+  await esperarErro(
+    () => routes.gerarEtiquetaRota(reqDe({}, { params, user: gerenteConsolidado }), resFake().res),
+    404,
+  );
+  await esperarErro(
+    () => routes.rastrearRemessa(reqDe({}, { params, user: gerenteConsolidado }), resFake().res),
+    404,
+  );
+  await esperarErro(
+    () => routes.publicarRastreioRota(reqDe({}, { params, user: gerenteConsolidado }), resFake().res),
+    404,
+  );
+
+  // A visão consolidada continua podendo consultar o detalhe, sem ganhar escrita.
+  const detalhe = await chamar(routes.detalharRemessa, reqDe({}, { params, user: gerenteConsolidado }));
+  assert.equal(Number(detalhe.envio.id), envioId);
+
+  const intacto = await getStore().get(RESOURCES.envios, envioId);
+  assert.equal(Number(intacto?.empresa_id), 1);
+  assert.equal(String(intacto?.status), String(criado.envio.status));
+});
