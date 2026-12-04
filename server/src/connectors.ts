@@ -86,18 +86,15 @@ export function initConnectors(): void {
     // A conexão é tenant-owned por (empresa_id, usuario_id, provider).
     // O usuário pode operar várias empresas: nunca atribuir a auditoria à
     // empresa padrão do usuário quando a ação ocorreu em outro conector.
-    if (!entry.connectorId) {
-      throw new Error('Auditoria de conector sem connectorId; empresa não pode ser inferida com segurança.');
-    }
-    if (!pool) throw new Error('NO_DB');
-    const dono = await pool.query<{ empresa_id: number }>(
-      'SELECT empresa_id FROM connectors WHERE id = $1 AND usuario_id = $2 LIMIT 1',
-      [entry.connectorId, entry.usuarioId]
-    );
-    const empresaId = Number(dono.rows[0]?.empresa_id);
-    if (!Number.isSafeInteger(empresaId) || empresaId <= 0) {
-      throw new Error('Conector não encontrado para o responsável informado; auditoria recusada.');
-    }
+    const empresaId = await resolverEmpresaAuditConector(entry, async (connectorId, usuarioId) => {
+      if (!pool) throw new Error('NO_DB');
+      const dono = await pool.query<{ empresa_id: number }>(
+        'SELECT empresa_id FROM connectors WHERE id = $1 AND usuario_id = $2 LIMIT 1',
+        [connectorId, usuarioId]
+      );
+      const valor = dono.rows[0]?.empresa_id;
+      return valor === null || valor === undefined ? null : Number(valor);
+    });
     await getStore().audit({
       usuario_id: entry.usuarioId || null,
       usuario: null,
