@@ -207,3 +207,10 @@ Foi adicionado ao workflow um passo não bloqueante que executa `npm audit --jso
 | ID | Severidade | Evidência | Correção/estado |
 |---|---|---|---|
 | AUD-PERF-003 | P1 — latência/CPU | `predicaoDemanda` varria vendas e todos os itens para cada produto e cada um dos 6 meses (O(P×6×V×I)). `predicaoInsumos` filtrava todos os itens por produto e disparava duas consultas sequenciais por produto com necessidade; além disso, carregava vendas sem filtrar status e deixava a variável sem uso, contando itens de vendas canceladas | Agregação única de quantidades por produto/mês, com datas normalizadas por `diaISO`; insumos contam apenas vendas faturadas/entregues nos últimos seis meses; fichas e itens de ficha são carregados em páginas e indexados em mapas, removendo N+1; lookup de insumo também indexado. Teste multiempresa ampliado para provar que venda cancelada não entra no consumo. Ainda sem CI no head atual |
+
+
+### 9.9 Nova finding — relatórios com N+1 de referências e buscas repetidas
+
+| ID | Severidade | Evidência | Correção/estado |
+|---|---|---|---|
+| AUD-PERF-004 | P1 — latência/carga do PostgreSQL | `validarReferenciasRelatorio` executava `findOneWhere` sequencialmente para cada FK de cada linha, podendo gerar milhares/dezenas de milhares de round-trips. Relatórios de posição/ABC/estoque mínimo também repetiam `Array.find` sobre catálogos dentro dos loops | Validação agora agrupa IDs por tabela e empresa e usa `findManyByIds` em lote, mantendo isolamento de tenant; mapas de produtos/insumos eliminam buscas lineares repetidas nos relatórios. Testes funcionais existentes permanecem como cobertura; CI do head atual pendente |
