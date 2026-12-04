@@ -24,11 +24,18 @@
 // ============================================================
 import { createRequire } from 'node:module';
 import { hostInterno } from './urlPublica';
+import { resolveProviderBaseUrl } from '../../modules/connectors/core/provider-url';
 
 const require = createRequire(import.meta.url);
 
+/**
+ * SMTP_PORT é opcional: Nodemailer usa 587 por padrão (ou 465 quando
+ * explicitamente configurado). A detecção precisa refletir o mesmo contrato
+ * do transporte, caso contrário uma instalação válida sem SMTP_PORT é tratada
+ * como se não tivesse e-mail configurado.
+ */
 export function smtpConfigurado(): boolean {
-  return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS && process.env.SMTP_PORT);
+  return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
 }
 /** Provedor HTTP configurado (API compatível com a Resend: {from,to,subject,html,text}). */
 export function mailHttpConfigurado(): boolean {
@@ -45,9 +52,23 @@ function remetenteEmail(): string | undefined {
  * Envia pela API HTTP. Erros do provedor não são registrados crus: a resposta
  * pode conter a chave ou o destinatário.
  */
+export function resolveMailHttpUrl(env: Record<string, string | undefined> = process.env): string {
+  const hostsExtras = (env.MAIL_HTTP_ALLOWED_HOSTS ?? '')
+    .split(',')
+    .map((host) => host.trim().toLowerCase())
+    .filter(Boolean);
+  return resolveProviderBaseUrl(
+    'MAIL_HTTP_URL',
+    'https://api.resend.com/emails',
+    'HTTP mail provider',
+    ['api.resend.com', ...hostsExtras],
+    env,
+  );
+}
+
 async function enviarPorHttp(msg: EmailMsg, texto: string): Promise<'enviado' | 'nao_enviado'> {
-  const url = process.env.MAIL_HTTP_URL || 'https://api.resend.com/emails';
   try {
+    const url = resolveMailHttpUrl();
     const resposta = await fetch(url, {
       method: 'POST',
       headers: {

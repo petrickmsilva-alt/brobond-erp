@@ -180,12 +180,14 @@ describe('Conectores — callback OAuth no host unificado da Render', () => {
     assert.equal(connectorCallbackPath('mercadolivre'), '/api/connectors/mercadolivre/callback');
     assert.equal(connectorCallbackPath('mercadopago'), '/api/connectors/mercadopago/callback');
     assert.equal(connectorCallbackPath('nuvemshop'), '/api/connectors/nuvemshop/callback');
+    assert.equal(connectorCallbackPath('instagram'), '/api/connectors/instagram/callback');
   });
 
   test('com APP_URL da Render, o redirect de cada provedor aponta estritamente para o host unificado', () => {
     return comEnv({ APP_URL: HOST_UNIFICADO, MERCADOLIVRE_REDIRECT_URI: undefined }, () => {
       assert.equal(resolveMercadoLivreRedirectUri(), REDIRECT_ML);
       assert.equal(resolveNuvemshopRedirectUri(), `${HOST_UNIFICADO}/api/connectors/nuvemshop/callback`);
+      assert.equal(resolveInstagramRedirectUri(), `${HOST_UNIFICADO}/api/connectors/instagram/callback`);
     });
   });
 
@@ -204,6 +206,30 @@ describe('Conectores — callback OAuth no host unificado da Render', () => {
   test('o redirect_uri explícito do provedor segue valendo quando não há base dinâmica', () => {
     return comEnv({ APP_URL: HOST_UNIFICADO, MERCADOLIVRE_REDIRECT_URI: `${HOST_UNIFICADO}/api/connectors/mercadolivre/callback` }, () => {
       assert.equal(resolveMercadoLivreRedirectUri(), REDIRECT_ML);
+    });
+  });
+  test('em produção, redirect estático inválido não substitui o callback canônico de APP_URL', () => {
+    return comEnv({
+      NODE_ENV: 'production',
+      APP_URL: HOST_UNIFICADO,
+      MERCADOLIVRE_REDIRECT_URI: 'http://attacker.example.com/api/connectors/mercadolivre/callback',
+      NUVEMSHOP_REDIRECT_URI: 'https://attacker.example.com/outra-rota',
+    }, () => {
+      assert.equal(resolveMercadoLivreRedirectUri(), REDIRECT_ML);
+      assert.equal(resolveNuvemshopRedirectUri(), `${HOST_UNIFICADO}/api/connectors/nuvemshop/callback`);
+    });
+  });
+
+  test('redirect estático em produção recusa IP privado, query e fragmento', () => {
+    return comEnv({
+      NODE_ENV: 'production',
+      APP_URL: HOST_UNIFICADO,
+      MERCADOLIVRE_REDIRECT_URI: 'https://169.254.169.254/api/connectors/mercadolivre/callback',
+    }, () => {
+      assert.equal(resolveMercadoLivreRedirectUri(), REDIRECT_ML);
+      return comEnv({
+        MERCADOLIVRE_REDIRECT_URI: `${REDIRECT_ML}?next=https://attacker.example.com`,
+      }, () => assert.equal(resolveMercadoLivreRedirectUri(), REDIRECT_ML));
     });
   });
 
@@ -229,6 +255,7 @@ describe('Conectores — redirect_uri dinâmico lido da Render', () => {
       // barra final e callback pronto também normalizam para o MESMO valor
       assert.equal(resolveDynamicCallbackUri(`${HOST_UNIFICADO}/`, 'mercadolivre'), REDIRECT_ML);
       assert.equal(resolveDynamicCallbackUri(REDIRECT_ML, 'mercadolivre'), REDIRECT_ML);
+      assert.equal(resolveDynamicCallbackUri(HOST_UNIFICADO, 'instagram'), `${HOST_UNIFICADO}/api/connectors/instagram/callback`);
       // dev local continua funcionando
       assert.equal(
         resolveDynamicCallbackUri('http://localhost:5173', 'mercadolivre'),
@@ -254,6 +281,10 @@ describe('Conectores — redirect_uri dinâmico lido da Render', () => {
       assert.equal(resolveDynamicCallbackUri('http://localhost:5173', 'mercadolivre'), null);
       assert.equal(resolveDynamicCallbackUri('http://10.0.0.7:10000', 'mercadolivre'), null);
       assert.equal(resolveDynamicCallbackUri('https://localhost', 'mercadolivre'), null);
+      assert.equal(resolveDynamicCallbackUri('https://10.0.0.7', 'mercadolivre'), null);
+      assert.equal(resolveDynamicCallbackUri('https://169.254.169.254', 'mercadolivre'), null);
+      assert.equal(resolveDynamicCallbackUri('https://[fd00::1]', 'mercadolivre'), null);
+      assert.equal(resolveDynamicCallbackUri('https://servico.internal', 'mercadolivre'), null);
     });
   });
 

@@ -191,8 +191,23 @@ export function criarHandlerLoteImportacao(processador: ProcessadorLoteImportaca
   };
 }
 
+// O poller do boot roda a cada 5 s. Sem single-flight, um lote demorado
+// permitiria que cada tick reivindicasse outro job, criando concorrência sem
+// limite por processo e pressionando CPU/memória/pool. A fila continua
+// distribuída entre instâncias; cada processo mantém apenas um lote ativo.
+let workerImportacaoUniversalAtivo = false;
+
 export async function processarProximoLoteImportacaoUniversal(processador: ProcessadorLoteImportacao, options: { workerId?: string; leaseMs?: number } = {}): Promise<boolean> {
-  return processOneAsyncJob({ 'importacao.universal.lote': criarHandlerLoteImportacao(processador) }, { ...options, tipo: 'importacao.universal.lote' });
+  if (workerImportacaoUniversalAtivo) return false;
+  workerImportacaoUniversalAtivo = true;
+  try {
+    return await processOneAsyncJob(
+      { 'importacao.universal.lote': criarHandlerLoteImportacao(processador) },
+      { ...options, tipo: 'importacao.universal.lote' }
+    );
+  } finally {
+    workerImportacaoUniversalAtivo = false;
+  }
 }
 
 export async function resumoLotesImportacaoUniversal(sessaoId: string, empresaId: number) {

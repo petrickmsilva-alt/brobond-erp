@@ -141,7 +141,16 @@ function copiar<T>(valor: T): T {
 export async function apiFetch<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   const metodo = String(opts.method || 'GET').toUpperCase();
   const podeCoalescer = (metodo === 'GET' || metodo === 'HEAD') && !opts.signal && !opts.body;
-  const chave = `${metodo} ${path}`;
+  // O token muda quando o CompanySwitcher troca a empresa ativa. Coalescer
+  // apenas por método+caminho poderia entregar a resposta em voo do tenant A
+  // a uma leitura iniciada já com o token do tenant B.
+  const headersChave = new Headers(opts.headers);
+  const authContext = headersChave.get('Authorization') || getToken() || 'anonymous';
+  const escopoHeaders = [...headersChave.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([nome, valor]) => `${nome}:${valor}`)
+    .join('\\u001f');
+  const chave = `${metodo} ${path} auth=${authContext} headers=${escopoHeaders}`;
   const inicio = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const medir = (bytes: number, deduplicada: boolean) => {
     const fim = typeof performance !== 'undefined' ? performance.now() : Date.now();

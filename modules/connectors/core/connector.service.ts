@@ -37,7 +37,7 @@ import {
   CONNECTOR_PROVIDER_SLUGS,
   type ConnectorProviderName,
 } from './providers';
-import { resolveDynamicCallbackUri } from './app-url';
+import { parseDynamicCallbackBase, resolveDynamicCallbackUri } from './app-url';
 import type { ConnectorRow, ConnectorStatusDTO } from './types';
 
 import {
@@ -474,12 +474,7 @@ function assertEncryptionKey(): void {
 }
 
 function isProductionCallbackUrl(value: string | undefined): boolean {
-  try {
-    const url = new URL((value ?? '').trim());
-    return url.protocol === 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1' && url.hostname.includes('.');
-  } catch {
-    return false;
-  }
+  return parseDynamicCallbackBase(value) !== null;
 }
 
 function connectorConfigurationMissing(provider: ConnectorProviderName, dynamicRedirectUri?: string | null): string[] {

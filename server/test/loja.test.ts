@@ -145,6 +145,26 @@ describe('configLoja — configuração', () => {
       delete process.env.WOOCOMMERCE_CS;
     }
   });
+  test('em produção, loja single-store recusa IP privado e HTTP antes de usar Basic Auth', () => {
+    const anterior = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    process.env.WOOCOMMERCE_CK = 'ck';
+    process.env.WOOCOMMERCE_CS = 'cs';
+    try {
+      process.env.WOOCOMMERCE_URL = 'https://10.0.0.5';
+      assert.equal(configLoja(), null);
+      process.env.WOOCOMMERCE_URL = 'http://loja.example.com';
+      assert.equal(configLoja(), null);
+      process.env.WOOCOMMERCE_URL = 'https://brobond.com.br';
+      assert.deepEqual(configLoja(), { url: 'https://brobond.com.br', ck: 'ck', cs: 'cs' });
+    } finally {
+      if (anterior === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = anterior;
+      delete process.env.WOOCOMMERCE_URL;
+      delete process.env.WOOCOMMERCE_CK;
+      delete process.env.WOOCOMMERCE_CS;
+    }
+  });
 
   test('sem configuração o endpoint avisa 409 em vez de quebrar', async () => {
     const { res } = resFake();

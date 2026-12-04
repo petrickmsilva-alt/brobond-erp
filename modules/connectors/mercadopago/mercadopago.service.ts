@@ -12,6 +12,7 @@
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { ProviderApiError, WebhookSignatureError } from '../core/errors';
+import { resolveProviderBaseUrl } from '../core/provider-url';
 import type { NormalizedContent } from '../core/connector.interface';
 import type { ConnectorRow } from '../core/types';
 
@@ -19,7 +20,7 @@ const MP_API_BASE_URL = 'https://api.mercadopago.com';
 const PROVIDER = 'MERCADOPAGO' as const;
 
 function apiBaseUrl(): string {
-  return process.env.MERCADOPAGO_API_BASE_URL?.trim() || MP_API_BASE_URL;
+  return resolveProviderBaseUrl('MERCADOPAGO_API_BASE_URL', MP_API_BASE_URL, PROVIDER, ['api.mercadopago.com']);
 }
 
 // ------------------------------------------------------------------

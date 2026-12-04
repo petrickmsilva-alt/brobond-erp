@@ -46,7 +46,8 @@
  */
 
 import { timingSafeEqual } from 'node:crypto';
-import { resolveStaticRedirectUri, type AppUrlEnv } from '../core/app-url';
+import { resolveDynamicCallbackUri, resolveStaticRedirectUri, type AppUrlEnv } from '../core/app-url';
+import { resolveProviderBaseUrl } from '../core/provider-url';
 import type { NormalizedContent } from '../core/connector.interface';
 import { hmacSha256Hex } from '../core/crypto.service';
 import { ConnectorConfigError, ProviderApiError } from '../core/errors';
@@ -125,18 +126,14 @@ function requiredEnv(name: string, env: AppUrlEnv = process.env): string {
   return value;
 }
 
-function normalizeBaseUrl(value: string): string {
-  return value.trim().replace(/\/+$/, '');
-}
-
 /** Config de servidor. O app secret NUNCA sai deste módulo. */
 export function getInstagramConfig(env: AppUrlEnv = process.env): InstagramConfig {
   return {
     appId: requiredEnv('INSTAGRAM_APP_ID', env),
     appSecret: requiredEnv('INSTAGRAM_APP_SECRET', env),
     verifyToken: env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN?.trim() ?? '',
-    graphBaseUrl: normalizeBaseUrl(env.INSTAGRAM_GRAPH_BASE_URL?.trim() || INSTAGRAM_GRAPH_BASE_URL),
-    authBaseUrl: normalizeBaseUrl(env.INSTAGRAM_AUTH_BASE_URL?.trim() || INSTAGRAM_AUTH_BASE_URL),
+    graphBaseUrl: resolveProviderBaseUrl('INSTAGRAM_GRAPH_BASE_URL', INSTAGRAM_GRAPH_BASE_URL, PROVIDER, ['graph.facebook.com'], env),
+    authBaseUrl: resolveProviderBaseUrl('INSTAGRAM_AUTH_BASE_URL', INSTAGRAM_AUTH_BASE_URL, PROVIDER, ['www.facebook.com', 'facebook.com'], env),
     graphVersion: env.INSTAGRAM_GRAPH_VERSION?.trim() || INSTAGRAM_GRAPH_VERSION,
   };
 }
@@ -155,7 +152,10 @@ export function hasInstagramCredentials(env: AppUrlEnv = process.env): boolean {
  * demais canais.
  */
 export function resolveInstagramRedirectUri(env: AppUrlEnv = process.env, override?: string | null): string {
-  if (override && /^https?:\/\/[^/]+/i.test(override)) return override;
+  if (override) {
+    const validado = resolveDynamicCallbackUri(override, 'instagram', env);
+    if (validado) return validado;
+  }
   return resolveStaticRedirectUri(['INSTAGRAM_REDIRECT_URI'], 'instagram', env);
 }
 

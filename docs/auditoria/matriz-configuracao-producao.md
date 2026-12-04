@@ -9,7 +9,7 @@ Legenda de **Obrigatória**:
 
 Legenda de **Render**: `declarada` = aparece em `render.yaml`; `generateValue` = gerada pelo Render; `sync:false` = valor fica só no painel; `ausente` = não está no blueprint.
 
-Versão auditada: branch `arena/c0104925-brobond-erp`, commit `34bc655` (+ docs posteriores).
+Versão auditada: matriz histórica complementada na branch `audit-fixes` em 2026-12-03; estado do painel Render não foi consultado.
 
 ---
 
@@ -19,6 +19,7 @@ Versão auditada: branch `arena/c0104925-brobond-erp`, commit `34bc655` (+ docs 
 |---|---|---|---|---|---|---|---|
 | `NODE_ENV` | Todos | vários (28 usos; ex.: `server/src/security.ts`) | Sim em produção | Trata como desenvolvimento: CORS aberto (`true`), JWT com literal de desenvolvimento | produção | Altera CORS, segredos e cookies | declarada (`production`) |
 | `PORT` | Servidor | `server/src/index.ts:1476` | Não | Padrão `3001` | Todos | Usada na URL de desenvolvimento (`urlPublica.ts:156`) | declarada (`10000`) |
+| `RENDER_SERVICE_ID` | Segurança/configuração de destino | `modules/connectors/core/provider-url.ts`; `modules/logistics/providers/http.ts` | Não (injetada pela plataforma) | Ausente fora do Render | Render | Presença ativa validações de produção mesmo se `NODE_ENV` estiver ausente; não configurar manualmente | definida pela plataforma |
 | `DATABASE_URL` | Banco | `server/src/db.ts:28`, `services.ts` (`getStore`) | **Sim em produção** | **Usa `MemStore` (memória), com aviso no log.** Não há trava que recuse subir em produção | produção | `PGSSL`, `PG_*` | declarada (ver nota R-3) |
 | `PGSSL` | Banco | `server/src/db.ts:75` | Não | SSL ativo se `NODE_ENV=production` ou `PGSSL=true` (desligável com `PGSSL=false` ou `sslmode=disable`) | Todos | Com `DATABASE_URL` | ausente |
 | `PG_POOL_MAX`, `PG_IDLE_TIMEOUT`, `PG_CONNECT_TIMEOUT` | Banco | `server/src/db.ts` | Não | Padrões do código (`PG_CONNECT_TIMEOUT` = `10000` ms) | Todos | — | ausente |
@@ -110,6 +111,7 @@ Regra de cifra (Fase 2, `chavesCifra.ts`): a primária é a chave dedicada, quan
 | `MAIL_HTTP_FROM` | `mail.ts:35,42` | Não | `SMTP_FROM` ou `SMTP_USER` | Remetente verificado no provedor HTTP | ausente |
 | `MAIL_HTTP_TIMEOUT_MS` | `mail.ts:64` | Não | `10000` ms (`AbortSignal.timeout`) | — | ausente |
 | `RENDER` | `mail.ts:148` | Não | Fora do Render: sem aviso extra | Definida pelo próprio Render. Só dispara aviso quando há `SMTP_PORT` 25/465/587 sem `MAIL_HTTP_KEY` (SMTP bloqueado no plano free) | definida pela plataforma |
+| `MAIL_HTTP_ALLOWED_HOSTS` | `server/src/mail.ts` (`resolveMailHttpUrl`) | Não | Só `api.resend.com` é permitido por padrão | Lista separada por vírgula de hostnames exatos autorizados para provedor HTTP compatível customizado; em produção exige HTTPS | ausente (configuração opcional no painel) |
 | `NOTIFICAR_EMAILS` | `server/src/notifications.ts:44`, `server/src/scheduled.ts:40` | **Sim para receber** | Nenhum destinatário; alertas não saem | Lista separada por vírgula; **fallback** de `SCHEDULE_EMAILS` | ausente |
 | `SCHEDULE_EMAILS` | `server/src/scheduled.ts:40` | Não | Usa `NOTIFICAR_EMAILS` | Prioridade sobre `NOTIFICAR_EMAILS` | ausente |
 | `SCHEDULE_ALERTAS` | `server/src/scheduled.ts:295,345,369` (`getSchedule('ALERTAS')`) | **Sim para o relatório** | Padrão `off`: **relatório de alertas e de falhas nunca roda** | `daily`, `weekly` (segunda) | ausente |

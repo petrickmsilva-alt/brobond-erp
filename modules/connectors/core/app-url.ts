@@ -22,6 +22,8 @@
  * código reusa exatamente a mesma URI, preservando o contrato.
  */
 
+import { isIP } from 'node:net';
+
 export interface AppUrlEnv {
   [key: string]: string | undefined;
   APP_URL?: string;
@@ -80,11 +82,81 @@ export function connectorWebhookPath(slug: string): string {
  * tem precedência; sem ela, `APP_URL` + o caminho canônico do callback.
  */
 export function resolveStaticRedirectUri(explicitEnvNames: readonly string[], slug: string, env: AppUrlEnv = process.env): string {
+  const callbackPath = connectorCallbackPath(slug);
   for (const name of explicitEnvNames) {
-    const explicit = (env[name] ?? '').trim().replace(/\/+$/, '');
-    if (/^https?:\/\/[^/]+/i.test(explicit)) return explicit;
+    const explicit = (env[name] ?? '').trim();
+    if (!explicit) continue;
+    let url: URL;
+    try {
+      url = new URL(explicit);
+    } catch {
+      continue;
+    }
+    // Redirect estático também precisa apontar para o callback canônico.
+    // Não aceitar credenciais, query, fragmento, caminho alternativo ou host privado.
+    if (url.username || url.password || url.search || url.hash) continue;
+    const origin = parseDynamicCallbackBase(url.origin, env);
+    const path = url.pathname.replace(/\/+$/, '');
+    if (origin && path === callbackPath) return `${origin}${callbackPath}`;
   }
-  return appUrl(connectorCallbackPath(slug), env);
+
+  const appBase = resolveAppBaseUrl(env);
+  const origin = parseDynamicCallbackBase(appBase, env);
+  if (origin) {
+    let baseUrl: URL;
+    try {
+      baseUrl = new URL(appBase);
+    } catch {
+      baseUrl = new URL(LOCAL_FALLBACK_BASE_URL);
+    }
+    if (baseUrl.pathname === '/' && !baseUrl.search && !baseUrl.hash && !baseUrl.username && !baseUrl.password) {
+      return `${origin}${callbackPath}`;
+    }
+  }
+
+  if ((env.NODE_ENV ?? '').toLowerCase() === 'production') {
+    throw new Error('APP_URL ou redirect_uri público e seguro é obrigatório em produção.');
+  }
+  return appUrl(callbackPath, { ...env, APP_URL: undefined });
+}
+
+function ipv4Interno(host: string): boolean {
+  const partes = host.split('.').map(Number);
+  if (partes.length !== 4 || partes.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = partes;
+  return (
+    a === 0 || a === 10 || a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 0 && (partes[2] === 0 || partes[2] === 2)) ||
+    (a === 192 && b === 168) ||
+    (a === 198 && b === 51) ||
+    (a === 203 && b === 0 && partes[2] === 113) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    a >= 224
+  );
+}
+
+/** Hostnames locais e faixas IP que nunca podem ser callback público em produção. */
+function hostnameNaoPublico(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (
+    host === 'localhost' || host === 'metadata.google.internal' ||
+    /\.(localhost|local|internal|localdomain)$/.test(host)
+  ) return true;
+  const versao = isIP(host);
+  if (versao === 4) return ipv4Interno(host);
+  if (versao === 6) {
+    if (host === '::' || host === '::1' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || /^ff/.test(host)) return true;
+    const mapped = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (mapped) {
+      const hi = parseInt(mapped[1], 16);
+      const lo = parseInt(mapped[2], 16);
+      return ipv4Interno(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    }
+  }
+  return false;
 }
 
 /**
@@ -107,6 +179,7 @@ export function parseDynamicCallbackBase(value: string | null | undefined, env: 
     return null;
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  if (url.username || url.password || url.search || url.hash) return null;
   const hostname = url.hostname.toLowerCase();
   if (url.protocol !== 'https:') {
     // http só é aceitável em desenvolvimento local (nunca atrás de proxy).
@@ -115,7 +188,7 @@ export function parseDynamicCallbackBase(value: string | null | undefined, env: 
   }
   const production = (env.NODE_ENV ?? '').toLowerCase() === 'production';
   if (production) {
-    const isPublic = url.protocol === 'https:' && hostname !== 'localhost' && hostname !== '127.0.0.1' && hostname.includes('.');
+    const isPublic = url.protocol === 'https:' && !hostnameNaoPublico(hostname) && hostname.includes('.');
     if (!isPublic) return null;
   }
   return url.origin;

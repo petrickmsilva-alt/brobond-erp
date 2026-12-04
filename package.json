@@ -86,5 +86,13 @@
     "puppeteer-core": {
       "optional": true
     }
+  },
+  "overrides": {
+    "exceljs": {
+      "uuid": "11.1.1"
+    },
+    "workbox-build": {
+      "glob": "14.0.6"
+    }
   }
 }

@@ -32,7 +32,7 @@ import { RESOURCES } from './resources';
 import { currentUser } from './auth';
 import { recalcularTotal } from './itens';
 import { gradeVendavelDaEmpresa } from './estoqueCanonico';
-import { normalizarOrigem } from './urlPublica';
+import { validarUrlLoja } from './commerce/woocommerce/registry';
 import { precoOficialDoErp, decidirPrecoItem } from './commerce/woocommerce/precoAutoridade';
 import { registrarDivergenciasPreco, registrarMinimoAtacadoRejeitado } from './commerce/woocommerce/reconciliacao';
 import { validarMinimoAtacado, minimoAtacado } from './commerce/woocommerce/precos';
@@ -42,8 +42,14 @@ export type ConfigLoja = { url: string; ck: string; cs: string };
 
 /** Lê a configuração da loja. `null` quando falta alguma variável. */
 export function configLoja(): ConfigLoja | null {
-  // normalizarOrigem aceita "brobond.com.br" e rejeita o que não for http(s).
-  const url = normalizarOrigem(process.env.WOOCOMMERCE_URL);
+  // O fluxo single-store precisa da mesma proteção SSRF/HTTPS do multi-store:
+  // não enviar Basic Auth a localhost, IP privado ou HTTP em produção.
+  let url = '';
+  try {
+    url = validarUrlLoja(process.env.WOOCOMMERCE_URL, 'RETAIL');
+  } catch {
+    return null;
+  }
   const ck = String(process.env.WOOCOMMERCE_CK || '').trim();
   const cs = String(process.env.WOOCOMMERCE_CS || '').trim();
   if (!url || !ck || !cs) return null;
@@ -83,7 +89,11 @@ function canalLoja(): 'site_varejo' | 'site_atacado' {
 
 /** Endereço da loja para montar links (mesmo sem API configurada). */
 export function urlLoja(): string {
-  return normalizarOrigem(process.env.WOOCOMMERCE_URL);
+  try {
+    return validarUrlLoja(process.env.WOOCOMMERCE_URL, 'RETAIL');
+  } catch {
+    return '';
+  }
 }
 
 const TIMEOUT_MS = Number(process.env.WOOCOMMERCE_TIMEOUT_MS) || 20_000;

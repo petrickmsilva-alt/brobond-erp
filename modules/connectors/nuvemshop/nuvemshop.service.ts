@@ -34,7 +34,8 @@
  */
 
 import { ConnectorConfigError, ProviderApiError } from '../core/errors';
-import { resolveStaticRedirectUri, type AppUrlEnv } from '../core/app-url';
+import { resolveDynamicCallbackUri, resolveStaticRedirectUri, type AppUrlEnv } from '../core/app-url';
+import { resolveProviderBaseUrl } from '../core/provider-url';
 import type { NormalizedContent } from '../core/connector.interface';
 import { hmacSha256Hex } from '../core/crypto.service';
 import { CONNECTOR_PROVIDER_SLUGS } from '../core/providers';
@@ -75,17 +76,13 @@ function requiredEnv(name: string): string {
   return value;
 }
 
-function normalizeBaseUrl(value: string): string {
-  return value.trim().replace(/\/+$/, '');
-}
-
 /** Config de servidor; o client secret nunca sai deste módulo. */
 export function getNuvemshopConfig(): NuvemshopConfig {
   return {
     clientId: requiredEnv('NUVEMSHOP_CLIENT_ID'),
     clientSecret: requiredEnv('NUVEMSHOP_CLIENT_SECRET'),
-    apiBaseUrl: normalizeBaseUrl(process.env.NUVEMSHOP_API_BASE_URL?.trim() || NUVEMSHOP_API_BASE_URL),
-    authBaseUrl: normalizeBaseUrl(process.env.NUVEMSHOP_AUTH_BASE_URL?.trim() || NUVEMSHOP_AUTH_BASE_URL),
+    apiBaseUrl: resolveProviderBaseUrl('NUVEMSHOP_API_BASE_URL', NUVEMSHOP_API_BASE_URL, PROVIDER, ['api.nuvemshop.com.br', 'api.tiendanube.com']),
+    authBaseUrl: resolveProviderBaseUrl('NUVEMSHOP_AUTH_BASE_URL', NUVEMSHOP_AUTH_BASE_URL, PROVIDER, ['www.nuvemshop.com.br', 'www.tiendanube.com']),
     userAgent: userAgentNuvemshop(),
   };
 }
@@ -103,7 +100,10 @@ export function hasNuvemshopCredentials(env: AppUrlEnv = process.env): boolean {
  * host unificado) tem precedência pelo mesmo contrato dos demais canais.
  */
 export function resolveNuvemshopRedirectUri(env: AppUrlEnv = process.env, override?: string | null): string {
-  if (override && /^https?:\/\/[^/]+/i.test(override)) return override;
+  if (override) {
+    const validado = resolveDynamicCallbackUri(override, CONNECTOR_PROVIDER_SLUGS.NUVEMSHOP, env);
+    if (validado) return validado;
+  }
   return resolveStaticRedirectUri(['NUVEMSHOP_REDIRECT_URI'], CONNECTOR_PROVIDER_SLUGS.NUVEMSHOP, env);
 }
 

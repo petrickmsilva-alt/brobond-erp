@@ -67,7 +67,7 @@ test('auditoria v2 inclui empresa e tempo; v1 histórica permanece verificável'
 });
 
 test('outbox Woo: evento de outra empresa não pode publicar estoque na loja global', async () => {
-  process.env.WOOCOMMERCE_URL = 'https://example.test'; process.env.WOOCOMMERCE_CK = 'ck-test';
+  process.env.WOOCOMMERCE_URL = 'https://brobond.com.br'; process.env.WOOCOMMERCE_CK = 'ck-test';
   process.env.WOOCOMMERCE_CS = 'cs-test'; process.env.WOOCOMMERCE_EMPRESA_ID = '1';
   const original = globalThis.fetch; let chamadas = 0;
   globalThis.fetch = (async () => { chamadas++; throw new Error('não deve chamar'); }) as typeof fetch;

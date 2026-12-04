@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiFetch } from './api';
+import { apiFetch, setToken } from './api';
 import { rotuloDeTela } from './perf';
 
 beforeEach(() => {
@@ -55,6 +55,30 @@ describe('PERF-08 — coalescing de leituras idênticas', () => {
 
     await Promise.all([apiFetch('/produtos'), apiFetch('/clientes')]);
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('troca de token/empresa não compartilha resposta em voo do tenant anterior', async () => {
+    let resolverA!: (value: any) => void;
+    let resolverB!: (value: any) => void;
+    const fetch = vi.fn()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolverA = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolverB = resolve; }));
+    vi.stubGlobal('fetch', fetch);
+
+    setToken('token-empresa-a');
+    const leituraA = apiFetch('/produtos');
+    setToken('token-empresa-b');
+    const leituraB = apiFetch('/produtos');
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[0][1].headers.get('Authorization')).toBe('Bearer token-empresa-a');
+    expect(fetch.mock.calls[1][1].headers.get('Authorization')).toBe('Bearer token-empresa-b');
+
+    resolverA(resposta({ empresa: 'A' }));
+    resolverB(resposta({ empresa: 'B' }));
+    const [a, b] = await Promise.all([leituraA, leituraB]);
+    expect(a).toEqual({ empresa: 'A' });
+    expect(b).toEqual({ empresa: 'B' });
   });
 
   it('escrita NUNCA é coalescida, mesmo idêntica e simultânea', async () => {

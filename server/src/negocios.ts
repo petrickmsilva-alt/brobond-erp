@@ -927,15 +927,30 @@ async function cmvUnitarioMemoria(custoPorProduto: Map<number, number>, produtoI
   const linhasFicha = await s.list(RESOURCES.itens_ficha_tecnica, { page: 1, pageSize: 100000 });
   const insumos = await s.list(RESOURCES.insumos, { page: 1, pageSize: 100000 });
   const custoInsumo = new Map(insumos.rows.map((i) => [Number(i.id), Number(i.custo_medio || 0)]));
+  const produtoPorId = new Map(produtos.rows.map((produto) => [Number(produto.id), produto]));
+  // Mantém a ficha de maior ID (mesma regra do sort desc + [0]) em O(F).
+  const fichaPorProduto = new Map<number, Row>();
+  for (const ficha of fichas.rows) {
+    const produtoId = Number(ficha.produto_id);
+    const atual = fichaPorProduto.get(produtoId);
+    if (!atual || Number(ficha.id) > Number(atual.id)) fichaPorProduto.set(produtoId, ficha);
+  }
+  const linhasPorFicha = new Map<number, Row[]>();
+  for (const linha of linhasFicha.rows) {
+    const fichaId = Number(linha.ficha_id);
+    const grupo = linhasPorFicha.get(fichaId) ?? [];
+    grupo.push(linha);
+    linhasPorFicha.set(fichaId, grupo);
+  }
 
   const custoDe = (produtoId: number): number => {
-    const produto = produtos.rows.find((p) => Number(p.id) === produtoId);
+    const produto = produtoPorId.get(produtoId);
     if (!produto) return 0;
-    const ficha = [...fichas.rows].filter((f) => Number(f.produto_id) === produtoId).sort((a, b) => Number(b.id) - Number(a.id))[0];
+    const ficha = fichaPorProduto.get(produtoId);
     if (ficha) {
       // Ficha viva: Σ consumo × (1 + perda%) × custo médio do insumo + mão de obra + indiretos.
       let insumosTotal = 0;
-      for (const linha of linhasFicha.rows.filter((l) => Number(l.ficha_id) === Number(ficha.id))) {
+      for (const linha of linhasPorFicha.get(Number(ficha.id)) ?? []) {
         const consumo = Number(linha.consumo || 0);
         const perda = Number(linha.perda_pct || 0);
         insumosTotal += consumo * (1 + perda / 100) * (custoInsumo.get(Number(linha.insumo_id)) || 0);

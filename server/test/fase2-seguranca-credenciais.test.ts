@@ -21,21 +21,32 @@ const mfa = await import('../src/mfa');
 
 const CHAVES = ['MERCADOLIVRE_WEBHOOK_SECRET', 'MERCADOPAGO_WEBHOOK_SECRET', 'SEGREDOS_ENCRYPTION_KEY', 'APP_ENCRYPTION_KEY', 'MFA_ENCRYPTION_KEY', 'JWT_SECRET', 'NODE_ENV'] as const;
 
+// Os testes deste arquivo alteram process.env e o cache global de chaves.
+// Serializar as seções críticas evita que dois testes concorrentes capturem
+// variáveis de ambiente um do outro e produzam falsos positivos/negativos.
+let filaMutacaoAmbiente: Promise<void> = Promise.resolve();
+
 /** Executa `fn` com as variáveis dadas e restaura o ambiente original depois. */
 async function comEnv<T>(valores: Partial<Record<(typeof CHAVES)[number], string | undefined>>, fn: () => Promise<T> | T): Promise<T> {
+  const anterior = filaMutacaoAmbiente;
+  let liberar!: () => void;
+  filaMutacaoAmbiente = new Promise<void>((resolve) => { liberar = resolve; });
+  await anterior;
+
   const original: Record<string, string | undefined> = {};
   for (const nome of CHAVES) original[nome] = process.env[nome];
-  for (const [nome, valor] of Object.entries(valores)) {
-    if (valor === undefined) delete process.env[nome]; else process.env[nome] = valor;
-  }
-  chaves.limparCacheChaves();
   try {
+    for (const [nome, valor] of Object.entries(valores)) {
+      if (valor === undefined) delete process.env[nome]; else process.env[nome] = valor;
+    }
+    chaves.limparCacheChaves();
     return await fn();
   } finally {
     for (const nome of CHAVES) {
       if (original[nome] === undefined) delete process.env[nome]; else process.env[nome] = original[nome];
     }
     chaves.limparCacheChaves();
+    liberar();
   }
 }
 
@@ -218,11 +229,20 @@ test('cifra: valor gravado com a chave legada (JWT) continua legível após defi
 });
 
 test('cifra: texto adulterado ou com chave trocada devolve null, sem lançar', async () => {
+  let cifrado = '';
   await comEnv({ JWT_SECRET: 'jwt-legado-0123456789abcdef0123', SEGREDOS_ENCRYPTION_KEY: undefined }, () => {
-    const cifrado = segredos.cifrarSegredo('abc')!;
+    cifrado = segredos.cifrarSegredo('abc')!;
     const [v, iv, tag, dados] = cifrado.split('.');
-    assert.equal(segredos.decifrarSegredo(`${v}.${iv}.${tag}.${dados.slice(0, -2)}AA`), null);
+    // Troca garantida do último caractere: anexar "AA" podia, por acaso,
+    // reconstruir o mesmo sufixo e tornar o teste um falso negativo.
+    const ultimoAdulterado = dados.endsWith('A') ? 'B' : 'A';
+    const dadosAdulterados = `${dados.slice(0, -1)}${ultimoAdulterado}`;
+    assert.notEqual(dadosAdulterados, dados);
+    assert.equal(segredos.decifrarSegredo(`${v}.${iv}.${tag}.${dadosAdulterados}`), null);
     assert.equal(segredos.decifrarSegredo('v9.x.y.z'), null);
+  });
+  await comEnv({ JWT_SECRET: 'jwt-diferente-9876543210fedcba', SEGREDOS_ENCRYPTION_KEY: undefined }, () => {
+    assert.equal(segredos.decifrarSegredo(cifrado), null, 'a chave errada não pode abrir a credencial');
   });
 });
 

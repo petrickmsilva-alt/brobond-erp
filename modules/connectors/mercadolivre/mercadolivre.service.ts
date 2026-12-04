@@ -22,7 +22,8 @@
  */
 
 import { ConnectorConfigError, ProviderApiError } from '../core/errors';
-import { resolveStaticRedirectUri, type AppUrlEnv } from '../core/app-url';
+import { resolveDynamicCallbackUri, resolveStaticRedirectUri, type AppUrlEnv } from '../core/app-url';
+import { resolveProviderBaseUrl } from '../core/provider-url';
 import type { NormalizedContent } from '../core/connector.interface';
 import { CONNECTOR_PROVIDER_SLUGS } from '../core/providers';
 
@@ -51,8 +52,8 @@ export function getMercadoLivreConfig(): MercadoLivreConfig {
   return {
     clientId: requiredEnv('MERCADOLIVRE_CLIENT_ID'),
     clientSecret: requiredEnv('MERCADOLIVRE_CLIENT_SECRET'),
-    apiBaseUrl: process.env.MERCADOLIVRE_API_BASE_URL?.trim() || MELI_API_BASE_URL,
-    authBaseUrl: process.env.MERCADOLIVRE_AUTH_BASE_URL?.trim() || MELI_AUTH_BASE_URL,
+    apiBaseUrl: resolveProviderBaseUrl('MERCADOLIVRE_API_BASE_URL', MELI_API_BASE_URL, PROVIDER, ['api.mercadolibre.com']),
+    authBaseUrl: resolveProviderBaseUrl('MERCADOLIVRE_AUTH_BASE_URL', MELI_AUTH_BASE_URL, PROVIDER, ['auth.mercadolivre.com.br']),
   };
 }
 
@@ -70,7 +71,10 @@ export function hasMercadoLivreCredentials(env: AppUrlEnv = process.env): boolea
  * ele que vale nas duas pernas do OAuth.
  */
 export function resolveMercadoLivreRedirectUri(env: AppUrlEnv = process.env, override?: string | null): string {
-  if (override && /^https?:\/\/[^/]+/i.test(override)) return override;
+  if (override) {
+    const validado = resolveDynamicCallbackUri(override, CONNECTOR_PROVIDER_SLUGS.MERCADOLIVRE, env);
+    if (validado) return validado;
+  }
   return resolveStaticRedirectUri(['MERCADOLIVRE_REDIRECT_URI'], CONNECTOR_PROVIDER_SLUGS.MERCADOLIVRE, env);
 }
 

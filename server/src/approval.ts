@@ -20,12 +20,12 @@
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { getResource } from './resources';
-import { checkAccess, getStore, podeComercial, toHttpError } from './services';
+import { getStore, podeComercial } from './services';
 import { assertRegistroDaEmpresa, escopoDoAtor, empresaDoRegistroAudit } from './empresa';
-import { currentUser, requireAuth } from './auth';
+import { currentUser } from './auth';
 import { registrarTransicaoStatus, validarTransicao } from './omsEstado';
 import type { AuthUser } from './auth';
-import type { Row, Tx } from './store';
+import type { Row } from './store';
 import { parseId } from './validate';
 import { labelOf } from './store';
 

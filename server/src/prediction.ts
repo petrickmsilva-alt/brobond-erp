@@ -8,15 +8,14 @@
 // GET /api/predicao/insumos    — insumos necessários para a produção prevista
 // ============================================================
 import type { Request, Response } from 'express';
-import { getStore } from './services';
 import { getResource } from './resources';
-import { checkAccess, getRecord } from './services';
+import { checkAccess, getStore } from './services';
 import { currentUser } from './auth';
 import type { AuthUser } from './auth';
 import { escopoDoAtor } from './empresa';
 import { labelOf } from './store';
 import type { Row } from './store';
-import { round2 } from './utils';
+import { diaISO, round2 } from './utils';
 
 
 /**
@@ -55,7 +54,13 @@ export async function predicaoDemanda(req: Request, res: Response) {
   const filter: Record<string, unknown> = { ativo: true, empresa_id: empresaId };
   if (categoriaId) filter.categoria_id = categoriaId;
   if (colecaoId) filter.colecao_id = colecaoId;
-  const produtos = await s.list(getResource('produtos')!, { page: 1, pageSize: 2000, filter });
+  const [produtos, vendas, itensVenda, estoques, ordens] = await Promise.all([
+    s.list(getResource('produtos')!, { page: 1, pageSize: 2000, filter }),
+    s.list(getResource('vendas')!, { page: 1, pageSize: 5000, sort: 'faturada_em', dir: 'asc', filter: { empresa_id: empresaId } }),
+    s.list(getResource('itens_venda')!, { page: 1, pageSize: 20000, filter: { empresa_id: empresaId } }),
+    s.list(getResource('estoques')!, { page: 1, pageSize: 10000, filter: { empresa_id: empresaId } }),
+    s.list(getResource('ordens')!, { page: 1, pageSize: 2000, filter: { status: 'em_producao', empresa_id: empresaId } }),
+  ]);
 
   // Busca vendas faturadas dos últimos 6 meses
   const seisMesesAtras = new Date();
@@ -66,16 +71,27 @@ export async function predicaoDemanda(req: Request, res: Response) {
   seisMesesAtras.setMonth(seisMesesAtras.getMonth() - 6);
   const seisMesesStr = seisMesesAtras.toISOString().slice(0, 10);
 
-  const vendas = await s.list(getResource('vendas')!, { page: 1, pageSize: 5000, sort: 'faturada_em', dir: 'asc', filter: { empresa_id: empresaId } });
   const vendasFaturadas = vendas.rows.filter(
-    (v) => ['faturada', 'entregue'].includes(String(v.status)) && String(v.faturada_em || v.data || '') >= seisMesesStr
+    (v) => ['faturada', 'entregue'].includes(String(v.status)) && diaISO(v.faturada_em || v.data) >= seisMesesStr
   );
 
-  // Busca itens de todas as vendas faturadas
-  const itensVenda = await s.list(getResource('itens_venda')!, { page: 1, pageSize: 20000, filter: { empresa_id: empresaId } });
+  // Agrega uma única vez por produto/mês. O algoritmo anterior percorria
+  // vendas × itens para cada produto e mês (O(P×6×V×I)).
+  const mesPorVenda = new Map(vendasFaturadas.map((v) => [Number(v.id), diaISO(v.faturada_em || v.data).slice(0, 7)]));
+  const vendasPorProdutoMes = new Map<number, Map<string, number>>();
+  for (const item of itensVenda.rows) {
+    const mes = mesPorVenda.get(Number(item.venda_id));
+    const produtoId = Number(item.produto_id);
+    if (!mes || !Number.isSafeInteger(produtoId) || produtoId <= 0) continue;
+    let porMes = vendasPorProdutoMes.get(produtoId);
+    if (!porMes) {
+      porMes = new Map<string, number>();
+      vendasPorProdutoMes.set(produtoId, porMes);
+    }
+    porMes.set(mes, (porMes.get(mes) ?? 0) + Number(item.quantidade || 0));
+  }
 
   // Busca estoque atual
-  const estoques = await s.list(getResource('estoques')!, { page: 1, pageSize: 10000, filter: { empresa_id: empresaId } });
   const saldoPorProduto = new Map<number, number>();
   for (const e of estoques.rows) {
     const pid = Number(e.produto_id);
@@ -83,7 +99,6 @@ export async function predicaoDemanda(req: Request, res: Response) {
   }
 
   // Busca OPs em andamento
-  const ordens = await s.list(getResource('ordens')!, { page: 1, pageSize: 2000, filter: { status: 'em_producao', empresa_id: empresaId } });
   const producaoPorProduto = new Map<number, number>();
   for (const o of ordens.rows) {
     const pid = Number(o.produto_id);
@@ -95,30 +110,16 @@ export async function predicaoDemanda(req: Request, res: Response) {
   for (const p of produtos.rows) {
     const pid = Number(p.id);
 
-    // Histórico de vendas por mês (últimos 6 meses, mês mais recente primeiro)
+    // Histórico de vendas por mês (últimos 6 meses, mês mais recente primeiro).
     const vendasPorMes: number[] = [];
+    const porMes = vendasPorProdutoMes.get(pid);
     for (let m = 0; m < 6; m++) {
       const mesRef = new Date();
-      // Fixar o dia em 1 antes de recuar: sem isso, num dia 29–31 o
-      // `setMonth` transborda para o mês seguinte e o MESMO mês entra duas
-      // vezes na série (ex.: em 31/10, m=0 e m=1 davam ambos "2026-10"),
-      // dobrando o histórico do produto.
+      // Fixar o dia em 1 antes de recuar evita transbordo em dias 29–31.
       mesRef.setDate(1);
       mesRef.setMonth(mesRef.getMonth() - m);
       const mesStr = mesRef.toISOString().slice(0, 7); // YYYY-MM
-      let totalMes = 0;
-      for (const v of vendasFaturadas) {
-        const fatMes = String(v.faturada_em || v.data || '').slice(0, 7);
-        if (fatMes === mesStr) {
-          // Soma a quantidade de itens deste produto nesta venda
-          for (const it of itensVenda.rows) {
-            if (Number(it.venda_id) === Number(v.id) && Number(it.produto_id) === pid) {
-              totalMes += Number(it.quantidade || 0);
-            }
-          }
-        }
-      }
-      vendasPorMes.push(totalMes);
+      vendasPorMes.push(porMes?.get(mesStr) ?? 0);
     }
 
     const demandaMensal = preverDemandaMensal(vendasPorMes);
@@ -182,11 +183,29 @@ export async function predicaoInsumos(req: Request, res: Response) {
   // Primeiro, pega a previsão de demanda
   const dias = Math.min(180, Math.max(7, Number(req.query.dias) || 30));
 
-  // Reutiliza a lógica de demanda (simplificada aqui)
-  const produtos = await s.list(getResource('produtos')!, { page: 1, pageSize: 2000, filter: { ativo: true, empresa_id: empresaId } });
-  const vendas = await s.list(getResource('vendas')!, { page: 1, pageSize: 5000, filter: { empresa_id: empresaId } });
-  const itensVenda = await s.list(getResource('itens_venda')!, { page: 1, pageSize: 20000, filter: { empresa_id: empresaId } });
-  const estoques = await s.list(getResource('estoques')!, { page: 1, pageSize: 10000, filter: { empresa_id: empresaId } });
+  // Carrega os conjuntos uma vez e agrega somente vendas faturadas/entregues
+  // dentro da janela de seis meses, evitando contar cancelamentos e itens órfãos.
+  const [produtos, vendas, itensVenda, estoques] = await Promise.all([
+    s.list(getResource('produtos')!, { page: 1, pageSize: 2000, filter: { ativo: true, empresa_id: empresaId } }),
+    s.list(getResource('vendas')!, { page: 1, pageSize: 5000, filter: { empresa_id: empresaId } }),
+    s.list(getResource('itens_venda')!, { page: 1, pageSize: 20000, filter: { empresa_id: empresaId } }),
+    s.list(getResource('estoques')!, { page: 1, pageSize: 10000, filter: { empresa_id: empresaId } }),
+  ]);
+  const seisMesesAtras = new Date();
+  seisMesesAtras.setDate(1);
+  seisMesesAtras.setMonth(seisMesesAtras.getMonth() - 6);
+  const seisMesesStr = seisMesesAtras.toISOString().slice(0, 10);
+  const idsVendasFaturadas = new Set(
+    vendas.rows
+      .filter((v) => ['faturada', 'entregue'].includes(String(v.status)) && diaISO(v.faturada_em || v.data) >= seisMesesStr)
+      .map((v) => Number(v.id))
+  );
+  const vendidoPorProduto = new Map<number, number>();
+  for (const item of itensVenda.rows) {
+    const produtoId = Number(item.produto_id);
+    if (!idsVendasFaturadas.has(Number(item.venda_id)) || !Number.isSafeInteger(produtoId) || produtoId <= 0) continue;
+    vendidoPorProduto.set(produtoId, (vendidoPorProduto.get(produtoId) ?? 0) + Number(item.quantidade || 0));
+  }
 
   // Calcula necessidade de produção por produto (simplificado)
   const saldoPorProduto = new Map<number, number>();
@@ -199,25 +218,55 @@ export async function predicaoInsumos(req: Request, res: Response) {
   const necessidadePorProduto = new Map<number, number>();
   for (const p of produtos.rows) {
     const pid = Number(p.id);
-    const vendasProd = itensVenda.rows.filter((it) => Number(it.produto_id) === pid);
-    const totalVendido = vendasProd.reduce((s, it) => s + Number(it.quantidade || 0), 0);
-    const mediaMensal = totalVendido / 6; // simplificado
+    const totalVendido = vendidoPorProduto.get(pid) ?? 0;
+    const mediaMensal = totalVendido / 6; // média dos últimos seis meses faturados
     const demanda = round2(mediaMensal * (dias / 30));
     const saldo = saldoPorProduto.get(pid) || 0;
     const necessidade = Math.max(0, demanda - saldo);
     if (necessidade > 0) necessidadePorProduto.set(pid, Math.ceil(necessidade));
   }
 
-  // Para cada produto com necessidade, busca a ficha técnica e calcula insumos
+  // Busca fichas e itens em lotes, não uma consulta por produto/ficha.
+  // Antes, cada produto com necessidade disparava 2 round-trips sequenciais.
+  const fichasRows: Row[] = [];
+  for (let page = 1; ; page++) {
+    const pagina = await s.list(getResource('fichas')!, {
+      page, pageSize: 1_000, sort: 'id', dir: 'asc', filter: { empresa_id: empresaId },
+    });
+    fichasRows.push(...pagina.rows);
+    if (fichasRows.length >= pagina.total || pagina.rows.length === 0) break;
+  }
+  const fichaPorProduto = new Map<number, Row>();
+  for (const ficha of fichasRows) {
+    const produtoId = Number(ficha.produto_id);
+    if (Number.isSafeInteger(produtoId) && produtoId > 0 && !fichaPorProduto.has(produtoId)) {
+      fichaPorProduto.set(produtoId, ficha);
+    }
+  }
+
+  const itensFichaRows: Row[] = [];
+  for (let page = 1; ; page++) {
+    const pagina = await s.list(getResource('itens_ficha_tecnica')!, {
+      page, pageSize: 1_000, sort: 'id', dir: 'asc', filter: { empresa_id: empresaId },
+    });
+    itensFichaRows.push(...pagina.rows);
+    if (itensFichaRows.length >= pagina.total || pagina.rows.length === 0) break;
+  }
+  const itensPorFicha = new Map<number, Row[]>();
+  for (const item of itensFichaRows) {
+    const fichaId = Number(item.ficha_id);
+    const grupo = itensPorFicha.get(fichaId) ?? [];
+    grupo.push(item);
+    itensPorFicha.set(fichaId, grupo);
+  }
+
+  // Calcula consumo de insumos a partir dos índices em memória.
   const insumoNecessario = new Map<number, { insumo_id: number; nome: string; unidade: string; quantidade: number; saldo: number; faltante: number }>();
-
   for (const [pid, qtdProd] of necessidadePorProduto) {
-    const fichas = await s.list(getResource('fichas')!, { page: 1, pageSize: 1, filter: { produto_id: pid, empresa_id: empresaId } });
-    if (!fichas.rows.length) continue;
-    const ficha = fichas.rows[0];
-
-    const itensFicha = await s.list(getResource('itens_ficha_tecnica')!, { page: 1, pageSize: 500, filter: { ficha_id: Number(ficha.id), empresa_id: empresaId } });
-    for (const item of itensFicha.rows) {
+    const ficha = fichaPorProduto.get(pid);
+    if (!ficha) continue;
+    const itensFicha = itensPorFicha.get(Number(ficha.id)) ?? [];
+    for (const item of itensFicha) {
       const insId = Number(item.insumo_id);
       const consumo = Number(item.consumo || 0);
       const perda = Number(item.perda_pct || 0);
@@ -234,9 +283,10 @@ export async function predicaoInsumos(req: Request, res: Response) {
   const insumos = await s.list(getResource('insumos')!, { page: 1, pageSize: 2000, filter: { empresa_id: empresaId } });
   const estoqueIns = await s.list(getResource('estoque_insumos')!, { page: 1, pageSize: 2000, filter: { empresa_id: empresaId } });
   const saldoInsMap = new Map(estoqueIns.rows.map((e) => [Number(e.insumo_id), Number(e.quantidade || 0)]));
+  const insumosPorId = new Map(insumos.rows.map((insumo) => [Number(insumo.id), insumo]));
 
   const resultado = [...insumoNecessario.values()].map((item) => {
-    const ins = insumos.rows.find((i) => Number(i.id) === item.insumo_id);
+    const ins = insumosPorId.get(item.insumo_id);
     item.nome = ins ? labelOf(getResource('insumos')!, ins) : `#${item.insumo_id}`;
     item.unidade = ins?.unidade || 'un';
     item.saldo = saldoInsMap.get(item.insumo_id) || 0;

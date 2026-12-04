@@ -153,6 +153,14 @@ test('multiempresa: a previsão de insumos não consome a ficha técnica de outr
   const clienteB = await s.insert(RESOURCES.clientes, { empresa_id: 2, nome: 'Cliente Insumo B', tipo: 'pf', ativo: true });
   const vendaB = await s.insert(RESOURCES.vendas, { empresa_id: 2, cliente_id: Number(clienteB.id), data: new Date().toISOString().slice(0, 10), status: 'faturada', total: 3000 });
   await s.insert(RESOURCES.itens_venda, { empresa_id: 2, venda_id: Number(vendaB.id), produto_id: Number(produtoB.id), tamanho_id: null, quantidade: 10, preco_unitario: 300, subtotal: 3000 });
+  const vendaCanceladaB = await s.insert(RESOURCES.vendas, {
+    empresa_id: 2,
+    cliente_id: Number(clienteB.id),
+    data: new Date().toISOString().slice(0, 10),
+    status: 'cancelada',
+    total: 30000,
+  });
+  await s.insert(RESOURCES.itens_venda, { empresa_id: 2, venda_id: Number(vendaCanceladaB.id), produto_id: Number(produtoB.id), tamanho_id: null, quantidade: 100, preco_unitario: 300, subtotal: 30000 });
   await s.insert(RESOURCES.estoques, { empresa_id: 2, produto_id: Number(produtoB.id), tamanho_id: null, local: 'loja', quantidade: 0, custo_medio: 120 });
 
   const ficha = await s.insert(RESOURCES.fichas, { empresa_id: 2, produto_id: Number(produtoB.id), nome: 'Ficha da Bota B' });
@@ -168,6 +176,7 @@ test('multiempresa: a previsão de insumos não consome a ficha técnica de outr
   const linhaB = previsaoB.insumos.find((i: any) => Number(i.insumo_id) === Number(insumoB.id));
   assert.ok(linhaB, 'a previsão de B consome o próprio insumo');
   assert.ok(Number(linhaB.quantidade) > 0, 'com demanda prevista, há consumo calculado');
+  assert.equal(Number(linhaB.quantidade), 4.2, 'a ficha considera somente a venda faturada; a venda cancelada não entra no histórico');
 });
 
 // ---------------------------------------------------------------------------

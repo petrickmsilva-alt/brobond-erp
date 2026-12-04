@@ -10,11 +10,11 @@ import { getStore } from './services';
 import { isDbDegraded } from './db';
 import type { Row, Store } from './store';
 import { senhaAdministradorConfigurada, senhasIguais } from './senhaAdmin';
-import { loginBucketKey, registerLoginFailure, registerLoginSuccess, registrarFalha, registrarSucesso, exigirRateLimit } from './security';
+import { registerLoginFailure, registerLoginSuccess, registrarFalha, registrarSucesso, exigirRateLimit } from './security';
 import { validarPoliticaSenha } from './services';
 import { hashPassword, verifyPassword, verifyPasswordDetailed, hashAtualizado } from './password';
 import { abrirSessao, revogarTodas, revogarUma, listSessoesAtivas as listarAtivas } from './sessoes';
-import { decifrarSegredoMfa, prepararDesafio, signMfaTicket, lerMfaTicket, cifrarSegredoMfa } from './mfa';
+import { prepararDesafio, signMfaTicket, lerMfaTicket, cifrarSegredoMfa } from './mfa';
 import { EMPRESA_PADRAO, empresasDoUsuario, carteiraDoUsuario } from './empresasAcesso';
 import { segredoJwt } from './chavesCifra';
 

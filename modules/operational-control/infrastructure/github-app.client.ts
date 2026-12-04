@@ -15,12 +15,13 @@
 // sem tocar a API pública — o mesmo código de produção é exercitado.
 // ============================================================================
 import jwt from 'jsonwebtoken';
+import { resolveProviderBaseUrl } from '../../connectors/core/provider-url';
 import { createHash } from 'node:crypto';
 import { log } from '../../../server/src/log';
 import { OperationalError } from '../domain/errors';
 import { resolverConfigGithubApp, type GithubAppConfig } from './token-vault';
 
-const API_BASE = () => String(process.env.GITHUB_API_BASE_URL ?? 'https://api.github.com').replace(/\/+$/, '');
+const API_BASE = () => resolveProviderBaseUrl('GITHUB_API_BASE_URL', 'https://api.github.com', 'GitHub App', ['api.github.com']);
 const USER_AGENT = 'brobond-operational-control';
 const timeoutMs = () => { const n = Number(process.env.GITHUB_API_TIMEOUT_MS); return Number.isFinite(n) && n >= 100 && n <= 120000 ? n : 15000; };
 
