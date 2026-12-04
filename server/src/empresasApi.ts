@@ -222,11 +222,11 @@ export async function revogarEmpresa(req: Request, res: Response) {
   const actor = exigirAdmin(req);
   const usuarioId = parseId(req.params.id);
   const empresaId = parseId(req.params.empresaId);
+  exigirAdminNaEmpresa(actor, empresaId);
 
   const s = getStore();
   const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId });
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
-  exigirAdminNaEmpresa(actor, empresaId);
   exigirAdminSobreUsuario(actor, usuario);
 
   // A empresa padrão não é revogável: deixaria o usuário sem lugar algum.
