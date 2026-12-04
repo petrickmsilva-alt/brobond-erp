@@ -146,7 +146,7 @@ test('roteamento: com token correto, o cron executa somente o processo pedido', 
 test('admin (GET run): executa relatórios e não executa pagamentos, publicações, pedidos ou CRM', async () => {
   substituir();
   try {
-    const req: any = { user: { id: 1, perfil: 'admin', empresa_id: 1, name: 'Admin' }, params: {}, query: {}, headers: {} };
+    const req: any = { user: { id: 1, perfil: 'admin', empresa_id: 1, empresa_sessao: 1, empresas: [1], pode_consolidar: true, consolidar: true, name: 'Admin' }, params: {}, query: {}, headers: {} };
     const res = resDe();
     await S.runScheduled(req, res);
     assert.deepEqual(chamadas, [], 'sessão admin não dispara processos financeiros/publicação/pedidos/CRM');
