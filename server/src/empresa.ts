@@ -313,52 +313,52 @@ export async function idsClientesDaCarteira(store: Store, escopo: EscopoEmpresa,
   return ids;
 }
 
-/** Confere acesso de leitura a cliente atual ou histórico da própria carteira. */
-export async function clienteNaCarteira(store: Store, clienteId: number, escopo: EscopoEmpresa, tx?: Tx): Promise<boolean> {
+/**
+ * Consulta paginada compartilhada para autorização temporal da carteira.
+ * A política (histórico acessível vs. vínculo vigente) permanece no predicado
+ * recebido; este helper centraliza apenas a busca tenant-scoped e a paginação.
+ */
+async function clienteTemVinculoCarteira(
+  store: Store,
+  clienteId: number,
+  escopo: EscopoEmpresa,
+  tx: Tx | undefined,
+  filtroAdicional: Record<string, unknown>,
+  aceitar: (link: Row, hoje: string) => boolean,
+): Promise<boolean> {
   const carteira = idCarteiraValido(escopo.carteira);
   if (escopo.consolidado || carteira === null) return true;
   if (!Number.isSafeInteger(clienteId) || clienteId <= 0) return false;
   const recurso = getResource('representante_cliente');
   if (!recurso) return false;
+
   const hoje = new Date().toISOString().slice(0, 10);
   const pageSize = 500;
+  const filter = {
+    empresa_id: escopo.empresaId,
+    representante_id: carteira,
+    cliente_id: clienteId,
+    ...filtroAdicional,
+  };
   let page = 1;
   let total = 0;
   do {
-    const result = await store.list(recurso, {
-      page,
-      pageSize,
-      filter: { empresa_id: escopo.empresaId, representante_id: carteira, cliente_id: clienteId },
-    }, tx);
+    const result = await store.list(recurso, { page, pageSize, filter }, tx);
     total = result.total;
-    if (result.rows.some((link) => vinculoCarteiraAcessivel(link, hoje))) return true;
+    if (result.rows.some((link) => aceitar(link, hoje))) return true;
     page += 1;
   } while ((page - 1) * pageSize < total);
   return false;
 }
 
+/** Confere acesso de leitura a cliente atual ou histórico da própria carteira. */
+export async function clienteNaCarteira(store: Store, clienteId: number, escopo: EscopoEmpresa, tx?: Tx): Promise<boolean> {
+  return clienteTemVinculoCarteira(store, clienteId, escopo, tx, {}, vinculoCarteiraAcessivel);
+}
+
 /** Confere autorização de escrita: somente vínculo atualmente vigente. */
 export async function clienteNaCarteiraVigente(store: Store, clienteId: number, escopo: EscopoEmpresa, tx?: Tx): Promise<boolean> {
-  const carteira = idCarteiraValido(escopo.carteira);
-  if (escopo.consolidado || carteira === null) return true;
-  if (!Number.isSafeInteger(clienteId) || clienteId <= 0) return false;
-  const recurso = getResource('representante_cliente');
-  if (!recurso) return false;
-  const hoje = new Date().toISOString().slice(0, 10);
-  const pageSize = 500;
-  let page = 1;
-  let total = 0;
-  do {
-    const result = await store.list(recurso, {
-      page,
-      pageSize,
-      filter: { empresa_id: escopo.empresaId, representante_id: carteira, cliente_id: clienteId, status: 'ativo' },
-    }, tx);
-    total = result.total;
-    if (result.rows.some((link) => vinculoCarteiraVigente(link, hoje))) return true;
-    page += 1;
-  } while ((page - 1) * pageSize < total);
-  return false;
+  return clienteTemVinculoCarteira(store, clienteId, escopo, tx, { status: 'ativo' }, vinculoCarteiraVigente);
 }
 
 /** Lista clientes com paginação correta e recorte temporal do servidor. */
