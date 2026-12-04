@@ -11,10 +11,30 @@
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { getStore } from './services';
-import { currentUser } from './auth';
+import { currentUser, type AuthUser } from './auth';
+import { escopoDoAtor, type EscopoEmpresa } from './empresa';
 import { RESOURCES } from './resources';
 import { PAYMENT_RESOURCES } from '../../modules/payments/infrastructure/resources';
 import { LOGISTICS_RESOURCES } from '../../modules/logistics/infrastructure/resources';
+
+/**
+ * Backup SQL/XLSX é uma exportação integral do grupo, não um relatório da
+ * empresa ativa. Exige administrador, identidade real (não emergência) e a
+ * permissão + ativação explícita da visão consolidada na sessão.
+ *
+ * Não basta ser admin de uma empresa: esse perfil é local ao tenant e não
+ * autoriza baixar dados das demais empresas.
+ */
+export function exigirBackupGlobal(actor: AuthUser): EscopoEmpresa {
+  if (!actor || Number(actor.id) <= 0 || actor.perfil !== 'admin') {
+    throw new HttpError(403, 'Somente administradores autenticados podem gerar backup.');
+  }
+  const escopo = escopoDoAtor(actor);
+  if (!escopo.consolidado) {
+    throw new HttpError(403, 'Backup integral exige permissão de consolidação e ativação explícita da visão consolidada.');
+  }
+  return escopo;
+}
 
 /** Colunas binárias/secretas que nunca entram no backup (fotos e segredos). */
 const EXCLUIR_COLUNAS = new Set(['dados', 'thumb', 'senha_hash', 'mfa_secret', 'convite_token_hash', 'reset_token_hash']);
@@ -53,7 +73,7 @@ export async function gerarBackupSql(usuario: string): Promise<string> {
 
 export async function adminBackup(req: Request, res: Response) {
   const actor = currentUser(req);
-  if (actor.perfil !== 'admin') throw new HttpError(403, 'Somente administradores fazem backup.');
+  exigirBackupGlobal(actor);
   const s = getStore();
   if (s.kind !== 'postgres') {
     throw new HttpError(409, 'O backup em arquivo só está disponível com o banco Postgres (modo demonstração usa memória).');
@@ -232,7 +252,9 @@ export async function montarBackupSql(pool: any, tabelas: string[], usuario: str
 }
 
 /** GET /api/admin/backup/info — resumo para a tela de Configurações. */
-export async function backupInfo(_req: Request, res: Response) {
+export async function backupInfo(req: Request, res: Response) {
+  const actor = currentUser(req);
+  exigirBackupGlobal(actor);
   const s = getStore();
   const { pool } = await import('./db');
   let registros = 0;
@@ -293,7 +315,7 @@ const PLANILHA_ORDENADA = [
 
 export async function adminBackupXlsx(req: Request, res: Response) {
   const actor = currentUser(req);
-  if (actor.perfil !== 'admin') throw new HttpError(403, 'Somente administradores fazem backup.');
+  exigirBackupGlobal(actor);
   const ExcelJS = (await import('exceljs')).default;
   const s = getStore();
   const wb = new ExcelJS.Workbook();

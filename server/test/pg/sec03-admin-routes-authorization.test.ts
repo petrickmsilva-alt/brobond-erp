@@ -190,6 +190,9 @@ test('SEC-03/P1-02: /api/admin/* exige administrador (HTTP real + PostgreSQL)', 
 
   const cliente = new Client({ connectionString: databaseUrl });
   await cliente.connect();
+  // O admin bootstrap representa o administrador global do grupo neste teste.
+  // O backup integral exige que a capacidade esteja persistida no usuário.
+  await cliente.query(`UPDATE usuarios SET pode_consolidar = true WHERE email = $1`, [ADMIN_EMAIL_TESTE]);
 
   t.after(async () => {
     await cliente.end().catch(() => undefined);
@@ -225,6 +228,15 @@ test('SEC-03/P1-02: /api/admin/* exige administrador (HTTP real + PostgreSQL)', 
   const novaSenhaAdmin = `SEC03-Adm-${randomUUID()}!X`;
   const troca = await req(baseUrl, 'POST', '/auth/change-password', { senha_atual: ADMIN_SENHA_TESTE, senha_nova: novaSenhaAdmin }, adminToken);
   assert.equal(troca.status, 200, `troca de senha do admin: ${troca.texto}`);
+  const emailAdminLocal = `sec03-admin-local-${RODADA}@example.test`;
+  const senhaAdminLocal = `SEC03-AL-${randomUUID()}!`;
+  await cliente.query(
+    `INSERT INTO usuarios (nome, email, senha_hash, perfil, ativo, empresa_id, pode_consolidar, trocar_senha, senha_provisoria, senha_definida_em)
+     VALUES ('Admin local SEC-03', $1, $2, 'admin', true, 1, false, false, false, now())`,
+    [emailAdminLocal, await hashPassword(senhaAdminLocal)]
+  );
+  await cliente.query(`INSERT INTO usuario_empresas (usuario_id, empresa_id) SELECT id, 1 FROM usuarios WHERE email = $1 ON CONFLICT DO NOTHING`, [emailAdminLocal]);
+  const adminLocalToken = await loginAdmin(baseUrl, cliente, emailAdminLocal, senhaAdminLocal);
   const gerenteToken = await loginSemMfa(baseUrl, emailG, senhaG);
   const operadorToken = await loginSemMfa(baseUrl, emailO, senhaO);
   registra('logins reais: ADMIN (MFA) + GERENTE + OPERADOR (sem MFA)');
@@ -237,7 +249,8 @@ test('SEC-03/P1-02: /api/admin/* exige administrador (HTTP real + PostgreSQL)', 
   // A) ADMIN → cada endpoint alcança o handler (comportamento legítimo).
   // ------------------------------------------------------------------------
   for (const { metodo, rota } of ROTAS_ADMIN) {
-    const r = await req(baseUrl, metodo, rota, metodo === 'GET' ? undefined : {}, adminToken);
+    const rotaTeste = ['/admin/backup/info', '/admin/backup', '/admin/backup/xlsx'].includes(rota) ? `${rota}?consolidado=1` : rota;
+    const r = await req(baseUrl, metodo, rotaTeste, metodo === 'GET' ? undefined : {}, adminToken);
     // Legítimo = o guard deixou passar. Handlers podem responder 200/409/400/
     // 403-de-reauth (config) — o que NÃO pode é 401/403 de autorização do guard.
     assert.notEqual(r.status, 401, `ADMIN ${metodo} ${rota} não pode ser 401: ${r.texto}`);
@@ -257,6 +270,14 @@ test('SEC-03/P1-02: /api/admin/* exige administrador (HTTP real + PostgreSQL)', 
       assert.equal(r.status, 200, `ADMIN ${metodo} ${rota} deveria funcionar: ${r.texto}`);
     }
     registra(`A) ADMIN ${metodo} ${rota} → ${r.status}${r.body?.code ? ` (${r.body.code})` : ''}`);
+  }
+
+  // Admin local continua sem acesso ao backup integral, mesmo tentando ativar
+  // o parâmetro de consolidação sem possuir a capacidade persistida.
+  for (const rota of ['/admin/backup/info', '/admin/backup', '/admin/backup/xlsx']) {
+    const r = await req(baseUrl, 'GET', `${rota}?consolidado=1`, undefined, adminLocalToken);
+    assert.equal(r.status, 403, `admin local não pode exportar dados globais: ${rota}: ${r.texto}`);
+    assert.match(String(r.body?.error || ''), /consolida/i);
   }
 
   // ------------------------------------------------------------------------
