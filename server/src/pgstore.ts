@@ -1380,57 +1380,6 @@ export class PgStore implements Store {
     }, { isolation: 'read committed' });
   }
 
-  async setSessionReauth(usuarioId: number, sid: string, validUntil: string): Promise<boolean> {
-    const res = await q(
-      `UPDATE sessoes SET reauth_valid_until = $3
-       WHERE id = $1 AND usuario_id = $2 AND revogada_em IS NULL AND expira_em > now()
-       RETURNING id`,
-      [sid, usuarioId, validUntil]
-    );
-    return (res.rowCount ?? 0) === 1;
-  }
-
-  async hasSessionReauth(usuarioId: number, sid: string): Promise<boolean> {
-    const res = await q(
-      `SELECT 1 FROM sessoes
-       WHERE id = $1 AND usuario_id = $2 AND revogada_em IS NULL
-         AND expira_em > now() AND reauth_valid_until > now()
-       LIMIT 1`,
-      [sid, usuarioId]
-    );
-    return (res.rowCount ?? 0) === 1;
-  }
-
-  async consumeMfaBackupCode(usuarioId: number, hash: string): Promise<number | null> {
-    return this.transaction(async (tx) => {
-      if (!tx) throw new Error('Consumo atômico de MFA exige transação PostgreSQL.');
-      const selected = await tx.query(
-        'SELECT mfa_backup_hashes FROM usuarios WHERE id = $1 FOR UPDATE',
-        [usuarioId]
-      );
-      const raw = selected.rows[0]?.mfa_backup_hashes;
-      if (!raw) return null;
-      let registros: { hash: string; usado_em: string | null }[] = [];
-      try {
-        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-        if (!Array.isArray(parsed)) return null;
-        registros = parsed
-          .filter((item: any) => item && typeof item.hash === 'string')
-          .map((item: any) => ({ hash: item.hash, usado_em: typeof item.usado_em === 'string' ? item.usado_em : null }));
-      } catch {
-        return null;
-      }
-      const alvo = registros.find((item) => item.hash === hash && !item.usado_em);
-      if (!alvo) return null;
-      alvo.usado_em = new Date().toISOString();
-      await tx.query(
-        'UPDATE usuarios SET mfa_backup_hashes = $1, atualizado_em = now() WHERE id = $2',
-        [JSON.stringify(registros), usuarioId]
-      );
-      return registros.filter((item) => !item.usado_em).length;
-    }, { isolation: 'read committed' });
-  }
-
   async revogarSessoes(usuarioId: number, exceto?: string): Promise<number> {
     const res = await q(
       `UPDATE sessoes SET revogada_em = now(), reauth_valid_until = NULL WHERE usuario_id = $1 AND revogada_em IS NULL AND ($2::text IS NULL OR id <> $2)`,
