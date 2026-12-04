@@ -83,6 +83,7 @@ export type Sessao = {
   revogada_em: string | null;
   ip: string | null;
   user_agent: string | null;
+  reauth_valid_until?: string | null;
 };
 
 /** Estado do bucket persistente de rate limit. */
@@ -287,6 +288,9 @@ export interface Store {
   getSessao(id: string): Promise<Sessao | null>;
   listSessoesAtivas(usuarioId: number): Promise<Sessao[]>;
   revogarSessao(id: string): Promise<boolean>;
+  setSessionReauth(usuarioId: number, sid: string, validUntil: string): Promise<boolean>;
+  hasSessionReauth(usuarioId: number, sid: string): Promise<boolean>;
+  consumeMfaBackupCode(usuarioId: number, hash: string): Promise<number | null>;
   /** Revoga todas as sessões ativas do usuário; `exceto` preserva a sessão atual. */
   revogarSessoes(usuarioId: number, exceto?: string): Promise<number>;
   /** Remove sessões encerradas há mais de 7 dias (limpeza). */
