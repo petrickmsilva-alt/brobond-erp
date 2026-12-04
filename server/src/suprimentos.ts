@@ -11,7 +11,7 @@ import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { currentUser } from './auth';
 import { checkAccess, escopoDe, getStore, resolveLocal, validarTamanhoNaGrade } from './services';
-import { assertRegistroDaEmpresa, type EscopoEmpresa, empresaDoRegistroAudit } from './empresa';
+import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, type EscopoEmpresa, empresaDoRegistroAudit } from './empresa';
 import { getResource } from './resources';
 import { parseId } from './validate';
 import type { Row } from './store';
@@ -314,7 +314,7 @@ async function resolveSupplier(parsed: ParsedNfe, input: ImportBody, escopo: Esc
   const s = getStore();
   if (input.fornecedor_id) {
     const supplier = await s.get(fornecedores, Number(input.fornecedor_id), tx);
-    return assertRegistroDaEmpresa(fornecedores, supplier, escopo);
+    return assertRegistroDaEmpresaParaEscrita(fornecedores, supplier, escopo);
   }
   const all = await s.list(fornecedores, { page: 1, pageSize: 5000, filter: { empresa_id: escopo.empresaId } }, tx);
   const cnpj = digits(parsed.emitenteCnpj);
@@ -663,7 +663,7 @@ export async function packingCheck(req: Request, res: Response) {
   const result = await s.transaction(async (tx) => {
     // MULTIEMPRESA: 404 (e não 403) quando o pedido é de outra empresa —
     // confirmar que o id existe lá já seria vazamento.
-    const venda = assertRegistroDaEmpresa(getResource('vendas')!, await s.findOneWhere(getResource('vendas')!, { id }, tx), escopo);
+    const venda = assertRegistroDaEmpresaParaEscrita(getResource('vendas')!, await s.findOneWhere(getResource('vendas')!, { id }, tx), escopo);
     if (['faturada', 'entregue'].includes(String(venda.status))) throw new HttpError(409, 'Este pedido já foi liberado para faturamento.');
     if (String(venda.status) === 'cancelada') throw new HttpError(409, 'Pedido cancelado não pode passar pela conferência.');
     const items = await s.list(getResource('itens_venda')!, { page: 1, pageSize: 10000, filter: { venda_id: id, empresa_id: escopo.empresaId }, sort: 'id', dir: 'asc' }, tx);
