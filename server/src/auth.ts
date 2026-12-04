@@ -669,7 +669,9 @@ export async function reautenticar(req: Request, res: Response) {
   let persistida = await storeReauth.setSessionReauth(u.id, sid, new Date(validoAte).toISOString());
   // Fixtures do MemStore podem simular a sessão sem persistir uma linha sessoes.
   // Isso nunca é permitido no PostgreSQL/produção.
-  if (!persistida && storeReauth.kind === 'memory') {
+  if (storeReauth.kind === 'memory') {
+    // Compatibilidade dos handlers unitários que invocam a rota diretamente,
+    // sem passar pelo middleware que hidrata req.reauthValid.
     registrarReautenticacao(u.id, sid);
     persistida = true;
   }
