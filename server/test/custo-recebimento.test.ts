@@ -24,7 +24,7 @@ delete process.env.DATABASE_URL;
 const { RESOURCES } = await import('../src/resources');
 const { getStore } = await import('../src/services');
 const { custoUnitarioEfetivo, mediaPonderada, ratearFretePorValor } = await import('../src/custoRecebimento');
-const { chamar, esperarErro, garantirAdmin, novoLocal, reqDe } = await import('./_p1util');
+const { chamar, esperarErro, garantirAdmin, novoLocal, reqDe, criarAtor } = await import('./_p1util');
 const compras = await import('../src/compras');
 
 await garantirAdmin();
@@ -445,4 +445,50 @@ test('E3.1: a empresa B não recebe a compra da A', async () => {
     404
   );
   assert.equal(await saldoInsumo(insumoId), 0, 'a empresa B conseguiu subir estoque da A');
+});
+
+test('E3.1: visão consolidada não atualiza custo de insumo de outra empresa', async () => {
+  const empresaB = await s().insert(RESOURCES.empresas, {
+    nome: `Empresa B Custo Consolidado ${Date.now()}`,
+    cnpj: '66777888000111',
+    ativo: true,
+  });
+  const empresaBId = Number(empresaB.id);
+  await novoLocal('loja', empresaBId, true);
+
+  const insumoB = await novoInsumo(0, empresaBId);
+  const a = await novaCompra([{ qtd: 10, preco: 50 }], { empresa_id: 1 });
+  await s().update(RESOURCES.itens_compra, Number(a.itens[0].item.id), {
+    insumo_id: Number(insumoB.id),
+  });
+
+  const gerenteA = await criarAtor(1, 'gerente');
+  const gerenteAConsolidado: any = {
+    ...gerenteA,
+    empresas: [1, empresaBId],
+    empresa_sessao: 1,
+    consolidar: true,
+    pode_consolidar: true,
+  };
+
+  await esperarErro(
+    () => chamar(
+      compras.receberParcial,
+      reqDe({ itens: [{ item_compra_id: Number(a.itens[0].item.id), quantidade: 10 }] }, {
+        params: { id: Number(a.compra.id) },
+        user: gerenteAConsolidado,
+      }),
+      201,
+    ),
+    404,
+  );
+
+  assert.equal(await custoMedio(Number(insumoB.id)), 0, 'o custo médio da Empresa B não pode ser alterado pela A');
+  assert.equal(await saldoInsumo(Number(insumoB.id)), 0, 'o estoque da Empresa B permanece intacto');
+  const movimentosB = await s().list(RESOURCES.movimentacoes_insumos, {
+    page: 1,
+    pageSize: 100,
+    filter: { empresa_id: empresaBId, insumo_id: Number(insumoB.id) },
+  });
+  assert.equal(movimentosB.total, 0);
 });
