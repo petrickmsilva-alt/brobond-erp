@@ -334,6 +334,52 @@ test('proposta: EMPRESA A não lê, não aprova e não converte proposta da EMPR
   assert.equal(vendas.rows.length, 0);
 });
 
+test('proposta: consolidação permite leitura, mas nunca alteração ou conversão entre empresas', async () => {
+  const s = getStore();
+  await s.insert(RESOURCES.empresas, { id: 2, nome: 'FILIAL PROPOSTAS CONSOLIDADA', razao_social: 'FILIAL PROPOSTAS CONSOLIDADA LTDA', ativo: true }).catch(() => undefined);
+  const gerenteB = await criarAtor(2, 'gerente');
+  const gerenteA = await criarAtor(1, 'gerente');
+  const gerenteAConsolidado: any = {
+    ...gerenteA,
+    empresas: [1, 2],
+    empresa_sessao: 1,
+    consolidar: true,
+    pode_consolidar: true,
+  };
+  const clienteB = await s.insert(RESOURCES.clientes, { empresa_id: 2, nome: 'Cliente B Propostas', tipo: 'pf', ativo: true });
+  const produtoB = await s.insert(RESOURCES.produtos, { empresa_id: 2, sku: 'PROP-CONSOLIDADA-B', nome: 'Produto B', preco_venda: 100, ativo: true });
+  const criada = await chamar(
+    propostas.criarProposta,
+    reqDe({ cliente_id: Number(clienteB.id), valida_ate: dia(5), itens: [{ produto_id: Number(produtoB.id), quantidade: 1 }] }, { user: gerenteB }),
+    201,
+  );
+
+  const leitura = await chamar(
+    propostas.detalharProposta,
+    reqDe({}, { user: gerenteAConsolidado, params: { id: Number(criada.id) } }),
+  );
+  assert.equal(Number(leitura.id), Number(criada.id), 'a leitura consolidada continua autorizada');
+
+  await esperarErro(
+    () => propostas.reescreverItens(reqDe({ itens: [{ produto_id: Number(produtoB.id), quantidade: 2 }] }, { user: gerenteAConsolidado, params: { id: Number(criada.id) } }), resFake().res),
+    404,
+  );
+  await esperarErro(
+    () => propostas.cancelarProposta(reqDe({}, { user: gerenteAConsolidado, params: { id: Number(criada.id) } }), resFake().res),
+    404,
+  );
+  assert.equal((await s.get(RESOURCES.propostas, Number(criada.id)))?.status, 'rascunho');
+
+  await s.update(RESOURCES.propostas, Number(criada.id), { status: 'aprovada' });
+  await esperarErro(
+    () => propostas.converterProposta(reqDe({}, { user: gerenteAConsolidado, params: { id: Number(criada.id) } }), resFake().res),
+    404,
+  );
+  assert.equal((await s.get(RESOURCES.propostas, Number(criada.id)))?.status, 'aprovada');
+  const vendas = await s.list(RESOURCES.vendas, { page: 1, pageSize: 20, filter: { proposta_id: Number(criada.id) } });
+  assert.equal(vendas.rows.length, 0, 'nenhum pedido é criado por uma conversão cross-tenant');
+});
+
 test('proposta: cliente de outra empresa é recusado na criação', async () => {
   const s = getStore();
   const clienteB = await s.insert(RESOURCES.clientes, { empresa_id: 2, nome: 'Cliente B2', tipo: 'pf', ativo: true });
