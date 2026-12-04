@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveProviderBaseUrl } from '../src/../..//modules/connectors/core/provider-url';
+import { resolveProviderBaseUrl } from '../../modules/connectors/core/provider-url';
 
 const ALLOWED = ['api.mercadopago.com'] as const;
 
