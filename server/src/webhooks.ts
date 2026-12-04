@@ -748,7 +748,7 @@ export async function excluirWebhook(req: Request, res: Response) {
       descricao: `Webhook "${String(atual.nome)}" excluído por ${actor.name}; ${legadas.length} entrega(s) legada(s) preservada(s) e desvinculada(s)`,
       dados: { entregas_legadas_preservadas: legadas.length, entregas_da_empresa_removidas: proprias.length },
       empresa_id: empresaDoAtorAudit(actor),
-    }, tx).catch(() => undefined);
+    }, tx);
     return { legadasPreservadas: legadas.length, entregasRemovidas: proprias.length };
   }, { isolation: 'serializable' });
   res.json({
