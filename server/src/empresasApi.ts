@@ -30,6 +30,12 @@ function exigirAdmin(req: Request) {
   return actor;
 }
 
+function exigirContaConsolidada(actor: any, usuario: Row): void {
+  if (!escopoDoAtor(actor).consolidado && usuario.pode_consolidar === true) {
+    throw new HttpError(403, 'Conta com privilégio de consolidação exige administrador consolidado para gestão.');
+  }
+}
+
 function exigirEmpresaAtiva(actor: any, empresaId: number): void {
   const escopo = escopoDoAtor(actor);
   if (empresaId !== escopo.empresaId) {
@@ -106,6 +112,7 @@ export async function listarEmpresasDoUsuario(req: Request, res: Response) {
   const usuarioId = parseId(req.params.id);
   const usuario = await getStore().findOneWhere(getResource('usuarios')!, { id: usuarioId });
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
+  exigirContaConsolidada(actor, usuario);
 
   const padrao = Number(usuario.empresa_id) || 1;
   const escopo = escopoDoAtor(actor);
@@ -181,6 +188,9 @@ export async function configurarAlcadaCompra(req: Request, res: Response) {
     throw new HttpError(400, 'Alçada inválida: informe valor não negativo em reais com até dois decimais.');
   const s = getStore(); const r = getResource('usuario_empresas')!;
   const updated = await s.transaction(async (tx) => {
+    const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId }, tx);
+    if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
+    exigirContaConsolidada(actor, usuario);
     const link = await s.findOneWhere(r, { usuario_id: usuarioId, empresa_id: empresaId }, tx);
     if (!link) throw new HttpError(404, 'Concessão de empresa não encontrada.');
     const row = await s.tryUpdateIf(r, Number(link.id), { usuario_id: usuarioId, empresa_id: empresaId, limite_aprovacao_compra: link.limite_aprovacao_compra ?? null }, { limite_aprovacao_compra: raw }, tx);
@@ -202,6 +212,7 @@ export async function revogarEmpresa(req: Request, res: Response) {
   const s = getStore();
   const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId });
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
+  exigirContaConsolidada(actor, usuario);
 
   // A empresa padrão não é revogável: deixaria o usuário sem lugar algum.
   if (Number(usuario.empresa_id || 1) === empresaId) {
