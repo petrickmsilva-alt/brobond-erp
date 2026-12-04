@@ -214,3 +214,10 @@ Foi adicionado ao workflow um passo não bloqueante que executa `npm audit --jso
 | ID | Severidade | Evidência | Correção/estado |
 |---|---|---|---|
 | AUD-PERF-004 | P1 — latência/carga do PostgreSQL | `validarReferenciasRelatorio` executava `findOneWhere` sequencialmente para cada FK de cada linha, podendo gerar milhares/dezenas de milhares de round-trips. Relatórios de posição/ABC/estoque mínimo também repetiam `Array.find` sobre catálogos dentro dos loops | Validação agora agrupa IDs por tabela e empresa e usa `findManyByIds` em lote, mantendo isolamento de tenant; mapas de produtos/insumos eliminam buscas lineares repetidas nos relatórios. Testes funcionais existentes permanecem como cobertura; CI do head atual pendente |
+
+
+### 9.10 Nova finding — montagem da grade de produto com busca repetida
+
+| ID | Severidade | Evidência | Correção/estado |
+|---|---|---|---|
+| AUD-PERF-005 | P2 — CPU/latência no detalhe de produto | `server/src/detail.ts` construía a matriz locais × tamanhos e executava `estoques.rows.find` para cada célula, varrendo novamente até 1.000 saldos por célula | Criado índice em memória por chave local+tamanho, preservando a regra anterior de primeira linha em caso de duplicidade. Complexidade cai de O(L×T×E) para O(E+L×T). Execução no head atual pendente |
