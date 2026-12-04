@@ -1936,6 +1936,7 @@ export async function diagnosticarDependencias(
   const filtro = temEscopoEmpresa(r) ? { id, empresa_id: escopo.empresaId } : { id };
   const row = await s.findOneWhere(r, filtro, tx);
   if (!row) throw new HttpError(404, `${r.singular} não encontrado(a).`);
+  if (r.key === 'usuarios') await exigirUsuarioNoEscopo(s, row, escopo, tx);
   const empresaId = Number(row.empresa_id ?? escopo.empresaId);
   const relacoes = await s.dependenciasDe(r, id, empresaId, tx);
   return montarDiagnostico(r, row, relacoes, { origem: s.kind === 'postgres' ? 'postgresql' : 'memoria', empresaId });
