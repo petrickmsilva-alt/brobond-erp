@@ -194,6 +194,22 @@ export function clientIp(req: Request): string {
 }
 
 /**
+ * Login administrativo de emergência: opt-in explícito e allowlist de IPs.
+ * A lista aceita somente IPs literais separados por vírgula (sem CIDR).
+ * IPv4 mapeado em IPv6 é normalizado para comparação exata.
+ */
+export function emergencyLoginPermitido(req: Request): boolean {
+  if (String(process.env.EMERGENCY_ADMIN_LOGIN_ENABLED || '').trim().toLowerCase() !== 'true') return false;
+  const ip = clientIp(req).replace(/^::ffff:/i, '');
+  if (!ip || !isIP(ip)) return false;
+  const permitidos = String(process.env.EMERGENCY_ADMIN_ALLOWED_IPS || '')
+    .split(',')
+    .map((value) => value.trim().replace(/^::ffff:/i, ''))
+    .filter((value) => isIP(value));
+  return permitidos.includes(ip);
+}
+
+/**
  * Garante que o administrador definido em ADMIN_EMAIL/ADMIN_PASSWORD exista
  * no banco (com senha em hash Argon2id). Executado na inicialização.
  *  - não existe → cria
@@ -370,7 +386,7 @@ export async function login(req: Request, res: Response) {
   // Acesso de emergência: banco indisponível e credenciais do administrador
   // configuradas nas variáveis de ambiente (sessão de 1 h, sem MFA — o banco
   // está fora; token carrega id 0 e não permite ações de escrita sensíveis).
-  if (lookupFailed && ADMIN_PASSWORD && email === ADMIN_EMAIL && senhasIguais(password, ADMIN_PASSWORD)) {
+  if (lookupFailed && emergencyLoginPermitido(req) && ADMIN_PASSWORD && email === ADMIN_EMAIL && senhasIguais(password, ADMIN_PASSWORD)) {
     const user: AuthUser = { id: 0, name: 'Administrador', email, perfil: 'admin' };
     console.warn('⚠️  Login de emergência do administrador (banco indisponível).');
     return res.json({ token: signToken(user, { expiresIn: '1h' }), user });
