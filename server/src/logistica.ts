@@ -34,7 +34,7 @@ import { HttpError } from './errors';
 import { getResource } from './resources';
 import { checkAccess, getStore, toHttpError } from './services';
 import { currentUser, type AuthUser } from './auth';
-import { assertRegistroDaEmpresa, escopoDoAtor, type EscopoEmpresa, empresaDoRegistroAudit } from './empresa';
+import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, escopoDoAtor, type EscopoEmpresa, empresaDoRegistroAudit } from './empresa';
 import { parseId } from './validate';
 import { round2 } from './utils';
 import { cifrarSegredo, decifrarSegredo, pareceCifrado } from './segredos';
@@ -792,7 +792,7 @@ export async function gerarEnvio(req: Request, res: Response) {
 
   try {
     const resultado = await s.transaction(async (tx) => {
-      const venda = assertRegistroDaEmpresa(getResource('vendas')!, await s.get(getResource('vendas')!, vendaId, tx), escopo);
+      const venda = assertRegistroDaEmpresaParaEscrita(getResource('vendas')!, await s.get(getResource('vendas')!, vendaId, tx), escopo);
       const empresaId = empresaDaLinha(venda, escopo);
       const escopoOperacional = escopoDaEmpresa(empresaId);
       if (String(venda.status) === 'cancelada') throw new HttpError(409, 'Venda cancelada não gera envio.');
@@ -937,7 +937,7 @@ export async function eventosEnvio(req: Request, res: Response) {
   const escopo = escopoDoAtor(actor as unknown as AuthUser);
   const id = parseId(req.params.id);
   const s = getStore();
-  const envio = assertRegistroDaEmpresa(R_ENVIO(), await s.get(R_ENVIO(), id), escopo);
+  const envio = assertRegistroDaEmpresaParaEscrita(R_ENVIO(), await s.get(R_ENVIO(), id), escopo);
   const empresaId = empresaDaLinha(envio, escopo);
   const out = await s.list(R_EVENTO(), { page: 1, pageSize: 500, filter: { empresa_id: empresaId, envio_id: id }, sort: 'id', dir: 'asc' });
   res.json(out.rows);
@@ -953,7 +953,7 @@ export async function rastrearEnvio(req: Request, res: Response) {
   const escopo = escopoDoAtor(actor as unknown as AuthUser);
   const id = parseId(req.params.id);
   const s = getStore();
-  const envio = assertRegistroDaEmpresa(R_ENVIO(), await s.get(R_ENVIO(), id), escopo);
+  const envio = assertRegistroDaEmpresaParaEscrita(R_ENVIO(), await s.get(R_ENVIO(), id), escopo);
   const empresaId = empresaDaLinha(envio, escopo);
   const codigo = String(envio.codigo_rastreamento || '');
   if (!codigo) throw new HttpError(409, 'Este envio ainda não tem código de rastreamento — não há o que consultar.');
@@ -967,7 +967,7 @@ export async function rastrearEnvio(req: Request, res: Response) {
   const novos = resposta.data;
   const gravados: EventoRastreio[] = [];
   await s.transaction(async (tx) => {
-    const atual = assertRegistroDaEmpresa(R_ENVIO(), await s.get(R_ENVIO(), id, tx), escopo);
+    const atual = assertRegistroDaEmpresaParaEscrita(R_ENVIO(), await s.get(R_ENVIO(), id, tx), escopo);
     if (String(atual.codigo_rastreamento || '') !== codigo || String(atual.provider) !== String(envio.provider)) {
       throw new HttpError(409, 'O envio mudou durante a consulta. Recarregue.');
     }
@@ -1022,7 +1022,7 @@ export async function atualizarStatusEnvio(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const envio = assertRegistroDaEmpresa(R_ENVIO(), await s.get(R_ENVIO(), id, tx), escopo);
+      const envio = assertRegistroDaEmpresaParaEscrita(R_ENVIO(), await s.get(R_ENVIO(), id, tx), escopo);
       const empresaId = empresaDaLinha(envio, escopo);
       const patch: Record<string, unknown> = { status: para };
       if (body.codigo_rastreamento !== undefined) patch.codigo_rastreamento = String(body.codigo_rastreamento).slice(0, 60) || null;
@@ -1063,7 +1063,7 @@ export async function cancelarEnvio(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const envio = assertRegistroDaEmpresa(R_ENVIO(), await s.get(R_ENVIO(), id, tx), escopo);
+      const envio = assertRegistroDaEmpresaParaEscrita(R_ENVIO(), await s.get(R_ENVIO(), id, tx), escopo);
       const empresaId = empresaDaLinha(envio, escopo);
       if (String(envio.status) === 'cancelado') throw new HttpError(409, 'Este envio já está cancelado.');
       if (String(envio.status) === 'entregue') throw new HttpError(409, 'Envio entregue não pode ser cancelado — abra uma devolução.');
