@@ -29,7 +29,7 @@ process.env.LOGISTICS_DEFAULT_PROVIDER = 'double';
 
 const { RESOURCES } = await import('../src/resources');
 const { getStore } = await import('../src/services');
-const { gravarConfig } = await import('../src/configuracoes');
+const { gravarConfig, removerConfig } = await import('../src/configuracoes');
 const { montarContextoVenda } = await import('../../modules/logistics/application/contexto');
 const { ADMIN, chamar, criarAtor, esperarErro, reqDe, resFake } = await import('./_p1util');
 
@@ -212,6 +212,7 @@ test('contexto logístico: busca somente produtos da venda e valida cliente no t
     (erro: any) => erro?.status === 404,
     'cliente de outra empresa não pode compor o contexto logístico',
   );
+  await removerConfig('logistica_config:1');
 });
 
 test('domínio: CEP válido exige 8 dígitos e rejeita 00000000', () => {
