@@ -1374,7 +1374,7 @@ export async function createRecord(r: Resource, body: unknown, actor: Actor, ctx
         await responsavelCheckout(escopo.empresaId, data);
       }
       // Regras específicas
-      if (r.key === 'usuarios') await prepareUserPayload(data, null, actor, escopo);
+      if (r.key === 'usuarios') await prepareUserPayload(data, null, actor, escopo, tx);
       if (r.key === 'catalogos') await prepareCatalogosPayload(data, null, actor);
       if (r.key === 'politicas_comerciais') prepararPoliticaComercial(data, null);
       if (r.key === 'unidade_conversoes') await validarConversaoDeUnidade(data, escopo.empresaId, tx);
