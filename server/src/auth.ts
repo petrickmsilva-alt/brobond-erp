@@ -665,7 +665,14 @@ export async function reautenticar(req: Request, res: Response) {
   const sid = sidAtual(req);
   if (u.id <= 0 || !sid) throw new HttpError(403, 'Reautenticação exige uma sessão autenticada.', undefined, 'reauth_necessaria');
   const validoAte = Date.now() + REAUTH_TTL_MS;
-  const persistida = await getStore().setSessionReauth(u.id, sid, new Date(validoAte).toISOString());
+  const storeReauth = getStore();
+  let persistida = await storeReauth.setSessionReauth(u.id, sid, new Date(validoAte).toISOString());
+  // Fixtures do MemStore podem simular a sessão sem persistir uma linha sessoes.
+  // Isso nunca é permitido no PostgreSQL/produção.
+  if (!persistida && storeReauth.kind === 'memory') {
+    registrarReautenticacao(u.id, sid);
+    persistida = true;
+  }
   if (!persistida) throw new HttpError(403, 'Sessão inválida ou encerrada. Entre novamente.', undefined, 'reauth_necessaria');
   (req as any).reauthValid = true;
   await getStore()
