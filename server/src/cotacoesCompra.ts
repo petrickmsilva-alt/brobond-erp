@@ -36,7 +36,7 @@
 import { createHash } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
-import { assertRegistroDaEmpresa, empresaDoRegistroAudit, escopoDoAtor, type EscopoEmpresa } from './empresa';
+import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, empresaDoRegistroAudit, escopoDoAtor, type EscopoEmpresa } from './empresa';
 import { getResource, type Resource } from './resources';
 import { checkAccess, getStore, toHttpError } from './services';
 import { currentUser } from './auth';
@@ -71,7 +71,11 @@ type Criterio = (typeof CRITERIOS)[number];
 async function getCotacao(id: number, escopo: EscopoEmpresa, tx?: Tx): Promise<Row> {
   if (tx) await tx.query('SELECT id FROM cotacoes_compra WHERE empresa_id=$1 AND id=$2 FOR UPDATE', [escopo.empresaId, id]);
   const row = await getStore().findOneWhere(R(), { id }, tx);
-  return assertRegistroDaEmpresa(R(), row, escopo);
+  // O comparativo sem transação é leitura consolidada. Todos os comandos
+  // passam tx e precisam respeitar estritamente a empresa ativa.
+  return tx
+    ? assertRegistroDaEmpresaParaEscrita(R(), row, escopo)
+    : assertRegistroDaEmpresa(R(), row, escopo);
 }
 
 function exigirGerente(actor: { perfil?: string }, acao: string): void {
@@ -249,8 +253,8 @@ export async function criarItemCotacao(req: Request, res: Response) {
       // Referência validada na transação; cotação de insumo usa a unidade de
       // uso como origem e a unidade de compra declarada como destino.
       const alvo = insumoId
-        ? assertRegistroDaEmpresa(getResource('insumos')!, await s.findOneWhere(getResource('insumos')!, { id: insumoId }, tx), escopo)
-        : assertRegistroDaEmpresa(getResource('produtos')!, await s.findOneWhere(getResource('produtos')!, { id: produtoId }, tx), escopo);
+        ? assertRegistroDaEmpresaParaEscrita(getResource('insumos')!, await s.findOneWhere(getResource('insumos')!, { id: insumoId }, tx), escopo)
+        : assertRegistroDaEmpresaParaEscrita(getResource('produtos')!, await s.findOneWhere(getResource('produtos')!, { id: produtoId }, tx), escopo);
       const unidadeOriginal = String(alvo.unidade ?? '').trim();
       const unidadeCompra = insumoId ? String(alvo.unidade_compra || unidadeOriginal).trim() : unidadeOriginal;
       if (!unidadeOriginal || !unidadeCompra) throw new HttpError(409, 'O item precisa ter unidade de uso e unidade de compra cadastradas antes de cotar.');
@@ -378,7 +382,7 @@ export async function convidarFornecedores(req: Request, res: Response) {
       const jaConvidados: number[] = [];
       for (const fid of ids) {
         // Fornecedor de outra empresa não entra na cotação.
-        assertRegistroDaEmpresa(getResource('fornecedores')!, await s.findOneWhere(getResource('fornecedores')!, { id: fid }, tx), escopo);
+        assertRegistroDaEmpresaParaEscrita(getResource('fornecedores')!, await s.findOneWhere(getResource('fornecedores')!, { id: fid }, tx), escopo);
         const existente = await s.findOneWhere(R_FORN(), { cotacao_id: id, fornecedor_id: fid }, tx);
         if (existente) {
           jaConvidados.push(fid);
@@ -463,7 +467,7 @@ export async function cotarFornecedor(req: Request, res: Response) {
       const conviteId = Number(req.body?.convite_id || 0);
       const convite = await s.findOneWhere(R_FORN(), { id: conviteId }, tx);
       if (!convite || Number(convite.cotacao_id) !== id) throw new HttpError(404, 'Convite não encontrado nesta cotação.');
-      assertRegistroDaEmpresa(R_FORN(), convite, escopo);
+      assertRegistroDaEmpresaParaEscrita(R_FORN(), convite, escopo);
 
       const itens = await itensDaCotacao(id, escopo.empresaId, tx);
       const porId = new Map(itens.map((i) => [Number(i.id), i]));
@@ -555,7 +559,7 @@ export async function recusarCotacao(req: Request, res: Response) {
       const conviteId = Number(req.body?.convite_id || 0);
       const convite = await s.findOneWhere(R_FORN(), { id: conviteId }, tx);
       if (!convite || Number(convite.cotacao_id) !== id) throw new HttpError(404, 'Convite não encontrado nesta cotação.');
-      assertRegistroDaEmpresa(R_FORN(), convite, escopo);
+      assertRegistroDaEmpresaParaEscrita(R_FORN(), convite, escopo);
       const atualizado = await s.update(R_FORN(), conviteId, { status: 'recusado', respondeu_em: new Date().toISOString() }, tx);
       return atualizado;
     });
