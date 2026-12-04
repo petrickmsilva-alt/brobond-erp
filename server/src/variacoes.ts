@@ -25,7 +25,7 @@ import { checkAccess, getStore, createRecord } from './services';
 import { currentUser, type AuthUser } from './auth';
 import { parseId } from './validate';
 import type { Row, Tx } from './store';
-import { assertRegistroDaEmpresa, escopoDoAtor, empresaDoRegistroAudit } from './empresa';
+import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, escopoDoAtor, empresaDoRegistroAudit } from './empresa';
 
 const R_PRODUTOS = () => getResource('produtos')!;
 
@@ -163,14 +163,15 @@ export async function previaVariacoes(req: Request, res: Response) {
 }
 
 /** Resolve pai + combinações pedidas + variações já existentes. */
-async function planejar(req: Request, produtoId: number) {
+async function planejar(req: Request, produtoId: number, escrita = false) {
   const actor = currentUser(req);
   const escopo = escopoDoAtor(actor as unknown as AuthUser);
   const s = getStore();
 
   const pai = await s.get(R_PRODUTOS(), produtoId);
   if (!pai) throw new HttpError(404, 'Produto não encontrado.');
-  assertRegistroDaEmpresa(R_PRODUTOS(), pai, escopo);
+  if (escrita) assertRegistroDaEmpresaParaEscrita(R_PRODUTOS(), pai, escopo);
+  else assertRegistroDaEmpresa(R_PRODUTOS(), pai, escopo);
   if (pai.produto_pai_id) {
     throw new HttpError(409, 'Este produto já é uma variação. Variação de variação não existe — gere a partir do produto pai.');
   }
@@ -208,7 +209,7 @@ async function planejar(req: Request, produtoId: number) {
 
   const combinacoes = combinar({ sku: String(pai.sku), nome: String(pai.nome || '') }, cores, tamanhos);
 
-  const filhos = await s.list(R_PRODUTOS(), { page: 1, pageSize: 1000, filter: { produto_pai_id: produtoId } });
+  const filhos = await s.list(R_PRODUTOS(), { page: 1, pageSize: 1000, filter: { produto_pai_id: produtoId, empresa_id: Number(pai.empresa_id) } });
   const existentes = new Map(filhos.rows.map((f) => [String(f.variacao_chave || ''), f]));
 
   return { pai, combinacoes, existentes, escopo, actor };
@@ -229,7 +230,7 @@ export async function gerarVariacoes(req: Request, res: Response) {
   const actor = currentUser(req);
   checkAccess(R_PRODUTOS(), actor, 'create');
   const produtoId = parseId(req.params.id);
-  const { pai, combinacoes, existentes } = await planejar(req, produtoId);
+  const { pai, combinacoes, existentes } = await planejar(req, produtoId, true);
   const s = getStore();
 
   const criadas: Row[] = [];
