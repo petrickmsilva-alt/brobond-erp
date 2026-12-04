@@ -25,20 +25,13 @@ export async function listConversas(req: Request, res: Response) {
   const s = getStore();
 
   // Usa a tabela auditoria com recurso = 'chat' para armazenar mensagens
-  const auditoria = getResource('auditoria')!;
   const empresaId = empresaDoAtorAudit(actor);
-  const mensagens = await s.list(auditoria, {
-    page: 1,
-    pageSize: 5000,
-    sort: 'data',
-    dir: 'desc',
-    filter: { recurso: 'chat', empresa_id: empresaId },
-  });
+  const mensagens = await s.listChatMessages(empresaId, 5000);
 
   // Agrupa por par de usuários
   const conversas = new Map<string, { com_usuario_id: number; com_usuario: string; ultima_msg: string; ultima_data: string; nao_lidas: number }>();
 
-  for (const m of mensagens.rows) {
+  for (const m of mensagens) {
     const dados = (m.dados || {}) as Record<string, any>;
     const de = Number(dados.de_id);
     const para = Number(dados.para_id);
@@ -66,22 +59,15 @@ export async function listMensagens(req: Request, res: Response) {
   const outroId = parseId(req.params.userId);
   const s = getStore();
 
-  const auditoria = getResource('auditoria')!;
   const empresaId = empresaDoAtorAudit(actor);
-  const mensagens = await s.list(auditoria, {
-    page: 1,
-    pageSize: 500,
-    sort: 'data',
-    dir: 'asc',
-    filter: { recurso: 'chat', empresa_id: empresaId },
-  });
+  const mensagens = await s.listChatMessages(empresaId, 5000);
 
-  const chat = mensagens.rows.filter((m) => {
+  const chat = mensagens.filter((m) => {
     const dados = (m.dados || {}) as Record<string, any>;
     const de = Number(dados.de_id);
     const para = Number(dados.para_id);
     return (de === actor.id && para === outroId) || (de === outroId && para === actor.id);
-  });
+  }).sort((a, b) => String(a.data || '').localeCompare(String(b.data || '')) || Number(a.id) - Number(b.id));
 
   // Marca como lidas
   // (Em implementação completa, atualizaria o campo dados.lido)
@@ -137,16 +123,11 @@ export async function countNaoLidas(req: Request, res: Response) {
   const actor = currentUser(req);
   const s = getStore();
 
-  const auditoria = getResource('auditoria')!;
   const empresaId = empresaDoAtorAudit(actor);
-  const mensagens = await s.list(auditoria, {
-    page: 1,
-    pageSize: 5000,
-    filter: { recurso: 'chat', empresa_id: empresaId },
-  });
+  const mensagens = await s.listChatMessages(empresaId, 5000);
 
   let count = 0;
-  for (const m of mensagens.rows) {
+  for (const m of mensagens) {
     const dados = (m.dados || {}) as Record<string, any>;
     if (Number(dados.para_id) === actor.id && !dados.lido) count++;
   }
