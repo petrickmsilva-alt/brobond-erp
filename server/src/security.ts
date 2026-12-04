@@ -278,10 +278,14 @@ export async function loginRateLimit(
   req: Request,
   res: Response,
   next: NextFunction,
-  backend: RateLimitBackend = getStore()
+  backend?: RateLimitBackend
 ): Promise<void> {
   try {
-    const estado = await backend.rateLimitEstado(loginBucketKey(req), WINDOW_MS);
+    // A obtenção do store precisa ocorrer dentro do try: em Express 4,
+    // uma rejeição antes do try não é encaminhada automaticamente ao error
+    // handler e pode deixar POST /auth/login sem resposta.
+    const rateBackend = backend ?? getStore();
+    const estado = await rateBackend.rateLimitEstado(loginBucketKey(req), WINDOW_MS);
     if (estado?.bloqueado_ate && new Date(estado.bloqueado_ate).getTime() > Date.now()) {
       const min = Math.ceil((new Date(estado.bloqueado_ate).getTime() - Date.now()) / 60_000);
       res.setHeader('Retry-After', String(Math.ceil((new Date(estado.bloqueado_ate).getTime() - Date.now()) / 1000)));
