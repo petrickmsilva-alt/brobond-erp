@@ -20,6 +20,8 @@ export interface ConnectorAuditEntry {
   provider: ConnectorProviderName;
   /** Id da linha de `connectors` afetada, quando houver. */
   connectorId?: string | null;
+  /** Empresa explicitamente validada pela camada de serviço, usada quando não há linha de conexão (ex.: desconexão idempotente). */
+  empresaId?: number | null;
   /** Metadados NÃO SECRETOS (ids públicos, contadores). */
   metadata?: Record<string, unknown>;
 }
@@ -36,12 +38,14 @@ export class ConnectorAuditTenantResolutionError extends Error {
  * avoid duplicate chain entries after an ambiguous network failure.
  */
 export async function resolverEmpresaAuditConector(
-  entry: Pick<ConnectorAuditEntry, 'connectorId' | 'usuarioId'>,
+  entry: Pick<ConnectorAuditEntry, 'connectorId' | 'usuarioId' | 'empresaId'>,
   lookup: (connectorId: string, usuarioId: number) => Promise<number | null>,
 ): Promise<number> {
   const connectorId = entry.connectorId?.trim();
   if (!connectorId) {
-    throw new ConnectorAuditTenantResolutionError('Auditoria sem connectorId; não é seguro inferir a empresa.');
+    const empresaExplicita = Number(entry.empresaId);
+    if (Number.isSafeInteger(empresaExplicita) && empresaExplicita > 0) return empresaExplicita;
+    throw new ConnectorAuditTenantResolutionError('Auditoria sem connectorId e sem empresa validada; não é seguro inferir o tenant.');
   }
   let ultimoErro: unknown;
   for (let tentativa = 1; tentativa <= 3; tentativa += 1) {
