@@ -1736,6 +1736,7 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
   for (const venda of vendas) {
     const vendaId = Number(venda.id);
     const salesId = `${ERP_ID_PREFIXO_VENDA}${vendaId}`;
+    const empresaId = Number(venda.empresa_id ?? 1);
     // GOLIVE-03/A06-05: pula SOMENTE a venda que já tem representação
     // analítica própria vinculada (marketplace convertido). A importação
     // WooCommerce grava `pedido_externo_id` sem linha em `sales` — precisa ser
@@ -1759,7 +1760,6 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
     }
     if (status === 'CANCELLED' && !existente) continue; // nunca foi faturada — não é venda
 
-    const empresaId = Number(venda.empresa_id ?? 1);
     const itensDaVenda = itensPorVenda.get(vendaId) ?? [];
     const itensValidos = itensDaVenda.filter((item) => {
       const produtoId = item.produto_id === null || item.produto_id === undefined ? null : Number(item.produto_id);
