@@ -94,6 +94,13 @@ async function startRealServer(port: number, databaseUrl: string, extraEnv: Reco
     JWT_SECRET: randomUUID(),
     ADMIN_EMAIL: `sec02-bootstrap-${randomUUID().slice(0, 8)}@example.test`,
     ADMIN_PASSWORD: `SEC02-${randomUUID()}-OnlyForTest`,
+    // Este teste isola o rate limit por IP; o bloqueio por conta é outra
+    // defesa e não deve mascarar a resposta 429 que este cenário verifica.
+    USER_LOCK_MAX_ATTEMPTS: '1000',
+    // Expectativas do teste são determinísticas, mesmo se o runner possuir
+    // LOGIN_MAX_ATTEMPTS/LOGIN_WINDOW_MS configurados no ambiente do CI.
+    LOGIN_MAX_ATTEMPTS: '5',
+    LOGIN_WINDOW_MS: String(15 * 60_000),
     ...extraEnv,
   };
   // Não herda um TRUST_PROXY da máquina de CI a menos que o caso peça.
