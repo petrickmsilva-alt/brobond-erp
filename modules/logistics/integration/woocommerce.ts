@@ -65,6 +65,11 @@ export async function enfileirarRastreioLoja(empresaId: number, envioId: number,
   if (!ehStoreKey(envio.store_key)) return null;
   const store = envio.store_key as StoreKey;
   const cfg = exigirStoreDaEmpresa(store, empresaId);
+  const venda = await s.findOneWhere(getResource('vendas')!, {
+    id: Number(envio.venda_id),
+    empresa_id: empresaId,
+  }, tx);
+  if (!venda || String(venda.pedido_externo_canal || '') !== `WOOCOMMERCE_${store}`) return null;
   const evento = await enfileirarOutbox(
     empresaId,
     'sincronizacao',
@@ -89,7 +94,10 @@ export async function publicarRastreioLoja(empresaId: number, envioId: number, t
   if (!codigo) return 'ignorado';
 
   // O pedido externo da venda carrega a referência da loja (WOO-<LOJA>-<id>).
-  const venda = await s.get(getResource('vendas')!, Number(envio.venda_id), tx);
+  const venda = await s.findOneWhere(getResource('vendas')!, {
+    id: Number(envio.venda_id),
+    empresa_id: empresaId,
+  }, tx);
   if (!venda) return 'ignorado';
   const pedidoExterno = String(venda.pedido_externo_id || '').trim();
   const canal = String(venda.pedido_externo_canal || '');
