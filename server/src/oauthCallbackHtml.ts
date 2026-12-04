@@ -20,9 +20,9 @@ export function renderOAuthCallbackPage(
   returnUrl: string,
 ): string {
   const color = ok ? '#047857' : '#b91c1c';
-  const safeTitle = escapeHtml(title);
-  const safeMessage = escapeHtml(message);
-  const safeReturnUrl = escapeHtml(returnUrl);
+  const safeTitle = escapeHtml(title.slice(0, 160));
+  const safeMessage = escapeHtml(message.slice(0, 1200));
+  const safeReturnUrl = escapeHtml(returnUrl.slice(0, 2048));
 
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
