@@ -12,6 +12,7 @@
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { empresaDoAtorAudit } from './empresa';
+import { empresasDoUsuario } from './empresasAcesso';
 import { getStore } from './services';
 import { currentUser } from './auth';
 import { parseId } from './validate';
@@ -25,12 +26,13 @@ export async function listConversas(req: Request, res: Response) {
 
   // Usa a tabela auditoria com recurso = 'chat' para armazenar mensagens
   const auditoria = getResource('auditoria')!;
+  const empresaId = empresaDoAtorAudit(actor);
   const mensagens = await s.list(auditoria, {
     page: 1,
     pageSize: 5000,
     sort: 'data',
     dir: 'desc',
-    filter: { recurso: 'chat' },
+    filter: { recurso: 'chat', empresa_id: empresaId },
   });
 
   // Agrupa por par de usuários
@@ -43,7 +45,7 @@ export async function listConversas(req: Request, res: Response) {
     if (de !== actor.id && para !== actor.id) continue;
 
     const outroId = de === actor.id ? para : de;
-    const outroNome = String(dados.de_nome || 'Usuário');
+    const outroNome = de === actor.id ? String(dados.para_nome || 'Usuário') : String(dados.de_nome || 'Usuário');
     const key = String(Math.min(de, para)) + '-' + String(Math.max(de, para));
 
     if (!conversas.has(key)) {
@@ -65,12 +67,13 @@ export async function listMensagens(req: Request, res: Response) {
   const s = getStore();
 
   const auditoria = getResource('auditoria')!;
+  const empresaId = empresaDoAtorAudit(actor);
   const mensagens = await s.list(auditoria, {
     page: 1,
     pageSize: 500,
     sort: 'data',
     dir: 'asc',
-    filter: { recurso: 'chat' },
+    filter: { recurso: 'chat', empresa_id: empresaId },
   });
 
   const chat = mensagens.rows.filter((m) => {
@@ -107,7 +110,13 @@ export async function sendMessage(req: Request, res: Response) {
 
   // Busca nome do destinatário
   const destinatario = await s.findOneWhere(getResource('usuarios')!, { id: paraId });
-  if (!destinatario) throw new HttpError(404, 'Usuário não encontrado.');
+  if (!destinatario || destinatario.ativo === false) throw new HttpError(404, 'Usuário não encontrado.');
+
+  // Chat interno respeita a empresa ativa da sessão. A existência global do
+  // usuário não concede autorização para conversar entre tenants.
+  const empresaId = empresaDoAtorAudit(actor);
+  const empresasDestino = await empresasDoUsuario(paraId, Number(destinatario.empresa_id) || 1);
+  if (!empresasDestino.includes(empresaId)) throw new HttpError(404, 'Usuário não encontrado nesta empresa.');
 
   await s.audit({
     usuario_id: actor.id,
@@ -129,10 +138,11 @@ export async function countNaoLidas(req: Request, res: Response) {
   const s = getStore();
 
   const auditoria = getResource('auditoria')!;
+  const empresaId = empresaDoAtorAudit(actor);
   const mensagens = await s.list(auditoria, {
     page: 1,
     pageSize: 5000,
-    filter: { recurso: 'chat' },
+    filter: { recurso: 'chat', empresa_id: empresaId },
   });
 
   let count = 0;
