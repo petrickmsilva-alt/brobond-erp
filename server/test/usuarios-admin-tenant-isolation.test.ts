@@ -243,6 +243,11 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
     assert.equal(listaShared.body.empresa_padrao, empresaA);
     assert.equal(listaShared.body.pode_consolidar, false);
 
+    const revokeGlobal = await call(revogarEmpresa, req(atorA, { id: String(globalAdminA.id), empresaId: String(empresaA) }));
+    assert.equal(revokeGlobal.status, 403, 'admin local não revoga vínculo de identidade consolidada');
+    const limitGlobal = await call(configurarAlcadaCompra, req(atorA, { id: String(globalAdminA.id), empresaId: String(empresaA) }, { limite_aprovacao_compra: 1000 }));
+    assert.equal(limitGlobal.status, 403, 'admin local não altera alçada de identidade consolidada');
+
     const grantB = await call(concederEmpresa, req(atorA, { id: String(local.id) }, { empresa_id: empresaB }));
     assert.equal(grantB.status, 403, 'admin A não concede acesso à Empresa B');
     const grantAdminB = await call(concederEmpresa, req(atorA, { id: String(foreignAdmin.id) }, { empresa_id: empresaA }));
