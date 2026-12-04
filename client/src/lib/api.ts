@@ -188,12 +188,12 @@ export async function apiFetch<T = any>(path: string, opts: RequestInit = {}): P
 }
 
 export const api = {
-  get: <T = any>(path: string) => apiFetch<T>(path),
-  post: <T = any>(path: string, body: unknown) => apiFetch<T>(path, { method: 'POST', body: JSON.stringify(body) }),
-  put: <T = any>(path: string, body: unknown) => apiFetch<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
-  del: <T = any>(path: string) => apiFetch<T>(path, { method: 'DELETE' }),
+  get: <T = any>(path: string, options: RequestInit = {}) => apiFetch<T>(path, options),
+  post: <T = any>(path: string, body: unknown, options: RequestInit = {}) => apiFetch<T>(path, { ...options, method: 'POST', body: JSON.stringify(body) }),
+  put: <T = any>(path: string, body: unknown, options: RequestInit = {}) => apiFetch<T>(path, { ...options, method: 'PUT', body: JSON.stringify(body) }),
+  del: <T = any>(path: string, options: RequestInit = {}) => apiFetch<T>(path, { ...options, method: 'DELETE' }),
   /** Envia multipart/form-data (upload de arquivo); o browser define o boundary. */
-  upload: <T = any>(path: string, form: FormData) => apiFetch<T>(path, { method: 'POST', body: form }),
+  upload: <T = any>(path: string, form: FormData, options: RequestInit = {}) => apiFetch<T>(path, { ...options, method: 'POST', body: form }),
 };
 
 /**
@@ -201,9 +201,11 @@ export const api = {
  * e dispara o download no navegador. Usa o Content-Disposition do servidor
  * quando presente.
  */
-export async function downloadFile(path: string, fallbackName = 'download'): Promise<void> {
+export async function downloadFile(path: string, fallbackName = 'download', extraHeaders?: HeadersInit): Promise<void> {
   const token = getToken();
-  const res = await fetch(`/api${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  const headers = new Headers(extraHeaders);
+  if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
+  const res = await fetch(`/api${path}`, { headers });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(res.status, data?.error || 'Não foi possível baixar o arquivo.', data?.fields, data?.code, data?.details);
