@@ -303,6 +303,64 @@ async function saldo(c: Cenario): Promise<number> {
   return Number(row?.quantidade ?? 0);
 }
 
+test('montagem fiscal não usa cliente ou produto de outra empresa', async () => {
+  const cenario = await montarCenario('TENANT');
+  const s = getStore();
+  const empresaB = await s.insert(RESOURCES.empresas, {
+    nome: `FISCAL-B-${Date.now()}`,
+    razao_social: 'EMPRESA FISCAL B LTDA',
+    cnpj: cnpjDeTeste(),
+    crt: '3',
+    uf: 'SP',
+    codigo_municipio: '3550308',
+  });
+  const empresaBId = Number(empresaB.id);
+
+  // Venda de B apontando deliberadamente para cliente de A: NF-e deve recusar
+  // o destinatário, em vez de incorporar seus dados ao documento de B.
+  const vendaComClienteA = await s.insert(RESOURCES.vendas, {
+    empresa_id: empresaBId,
+    cliente_id: cenario.clienteId,
+    status: 'aberta',
+    data: new Date().toISOString().slice(0, 10),
+    local_saida: LOCAL,
+    total: 200,
+  });
+  await assert.rejects(
+    () => montarDocumentoDaVenda(Number(vendaComClienteA.id), '55', empresaBId, null, 'tenant-test'),
+    (e: any) => e?.status === 400 && /cliente do pedido/i.test(String(e.message)),
+  );
+
+  // Venda de B sem destinatário (permitida em NFC-e), mas com item apontando
+  // para produto de A: a prévia registra pendência e não inclui nome/dados de A.
+  const vendaComProdutoA = await s.insert(RESOURCES.vendas, {
+    empresa_id: empresaBId,
+    cliente_id: null,
+    status: 'aberta',
+    data: new Date().toISOString().slice(0, 10),
+    local_saida: LOCAL,
+    total: 200,
+  });
+  await s.insert(RESOURCES.itens_venda, {
+    empresa_id: empresaBId,
+    venda_id: Number(vendaComProdutoA.id),
+    produto_id: cenario.produtoId,
+    tamanho_id: cenario.tamanhoId,
+    quantidade: 2,
+    preco_unitario: 100,
+    subtotal: 200,
+  });
+  const documento = await montarDocumentoDaVenda(Number(vendaComProdutoA.id), '65', empresaBId, null, 'tenant-test');
+  assert.ok(documento.pendencias.some((p) => p.includes(`Produto #${cenario.produtoId}`) && /empresa do documento fiscal/i.test(p)));
+  assert.equal(documento.payload.itens.length, 0);
+  assert.notEqual(JSON.stringify(documento.payload).includes(`Camiseta TENANT`), true);
+
+  await assert.rejects(
+    () => montarDocumentoDaVenda(cenario.vendaId, '55', empresaBId, null, 'tenant-test'),
+    (e: any) => e?.status === 404,
+  );
+});
+
 test('montagem do documento: totais em centavos e tributação resolvida por item', async () => {
   const c = await montarCenario('MONTA');
   const { payload, pendencias } = await montarDocumentoDaVenda(c.vendaId, '55', 1, null, 'teste');
