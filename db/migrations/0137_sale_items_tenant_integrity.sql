@@ -2,7 +2,7 @@
 -- Falha fechada: não instalar a proteção deixando referências cruzadas
 -- históricas silenciosamente existentes. O operador precisa reconciliar dados
 -- ambíguos antes de reaplicar esta migration.
-DO $
+DO $$
 DECLARE
   incompatibilidades BIGINT;
 BEGIN
@@ -18,7 +18,7 @@ BEGIN
       incompatibilidades;
   END IF;
 END;
-$;
+$$;
 
 -- `sale_items` não tem empresa_id próprio: seu tenant é herdado de `sales`.
 -- A FK simples product_id -> produtos(id) não impede misturar o produto de
