@@ -928,12 +928,12 @@ async function cmvUnitarioMemoria(custoPorProduto: Map<number, number>, produtoI
   const insumos = await s.list(RESOURCES.insumos, { page: 1, pageSize: 100000 });
   const custoInsumo = new Map(insumos.rows.map((i) => [Number(i.id), Number(i.custo_medio || 0)]));
   const produtoPorId = new Map(produtos.rows.map((produto) => [Number(produto.id), produto]));
-  // Mantém a ficha de maior ID (mesma regra do sort desc + [0]) sem ordenar
-  // todo o catálogo para cada produto.
+  // Mantém a ficha de maior ID (mesma regra do sort desc + [0]) em O(F).
   const fichaPorProduto = new Map<number, Row>();
-  for (const ficha of [...fichas.rows].sort((a, b) => Number(b.id) - Number(a.id))) {
+  for (const ficha of fichas.rows) {
     const produtoId = Number(ficha.produto_id);
-    if (!fichaPorProduto.has(produtoId)) fichaPorProduto.set(produtoId, ficha);
+    const atual = fichaPorProduto.get(produtoId);
+    if (!atual || Number(ficha.id) > Number(atual.id)) fichaPorProduto.set(produtoId, ficha);
   }
   const linhasPorFicha = new Map<number, Row[]>();
   for (const linha of linhasFicha.rows) {
