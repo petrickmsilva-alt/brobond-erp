@@ -28,14 +28,9 @@ CREATE INDEX IF NOT EXISTS idx_webhook_entregas_origem
   ON webhook_entregas (webhook_origem_id, id DESC)
   WHERE webhook_id IS NULL AND webhook_origem_id IS NOT NULL;
 
--- Rollback manual (somente depois de confirmar que não existem entregas
--- desvinculadas: SELECT count(*) FROM webhook_entregas WHERE webhook_id IS NULL):
---   DROP INDEX IF EXISTS idx_webhook_entregas_origem;
---   ALTER TABLE webhook_entregas DROP CONSTRAINT IF EXISTS webhook_entregas_webhook_id_fkey;
---   -- Recriar ON DELETE CASCADE e NOT NULL só é possível após reatribuir ou
---   -- arquivar externamente todas as linhas com webhook_id NULL.
---   ALTER TABLE webhook_entregas ALTER COLUMN webhook_id SET NOT NULL;
---   ALTER TABLE webhook_entregas ADD CONSTRAINT webhook_entregas_webhook_id_fkey
---     FOREIGN KEY (webhook_id) REFERENCES webhooks(id) ON DELETE CASCADE;
---   ALTER TABLE webhook_entregas DROP COLUMN IF EXISTS webhook_origem_nome;
---   ALTER TABLE webhook_entregas DROP COLUMN IF EXISTS webhook_origem_id;
+-- Migration forward-only: NÃO executar rollback estrutural automático.
+-- A aplicação pode já ter preservado entregas com webhook_id NULL e proveniência.
+-- Não remover colunas, não restaurar ON DELETE CASCADE e não apagar o registro
+-- de schema_migrations. Em falha de deploy, manter o schema e corrigir/rolar
+-- adiante a aplicação compatível. Recuperação de desastre exige backup integral,
+-- endpoints de webhook desativados e decisão explícita sobre cada linha órfã.
