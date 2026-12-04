@@ -629,9 +629,11 @@ const sqlRepo: NegociosRepo = {
     if (empresaId !== undefined) {
       if (!Number.isSafeInteger(empresaId) || empresaId <= 0) throw new Error('empresaId inválido no recálculo ABC.');
       params.push(empresaId);
-      janelaConds.push('s.empresa_id = 
+      janelaConds.push('s.empresa_id = ' + String.fromCharCode(36) + params.length + '::int');
+    }
+    if (janela?.de) {
       params.push(inicioDiaNegocio(janela.de).toISOString());
-      janelaConds.push(`s.occurred_at >= $${params.length}::timestamptz`);
+      janelaConds.push('s.occurred_at >= ' + String.fromCharCode(36) + params.length + '::timestamptz');
     }
     if (janela?.ate) {
       params.push(fimExclusivoDiaNegocio(janela.ate).toISOString());
