@@ -225,7 +225,7 @@ async function relEstoquePosicao(req: Request, res: Response, escopo: EscopoEmpr
     const refNome = new Map(refs.rows.map((x) => [Number(x.id), labelOf(RESOURCES[refKey as 'categorias'], x)]));
     const porRef = new Map<string, { grupo: string; pecas: number; valor: number }>();
     for (const [pid, atual] of porProduto) {
-      const p = produtos.rows.find((x) => Number(x.id) === pid);
+      const p = produtoPorId.get(pid);
       const nome = refNome.get(Number(p?.[campo])) || 'Sem classificação';
       const g = porRef.get(nome) || { grupo: nome, pecas: 0, valor: 0 };
       g.pecas += atual.pecas;
@@ -409,7 +409,6 @@ async function relVendas(req: Request, res: Response, escopo: EscopoEmpresa) {
     itensPorVenda.set(Number(iv.venda_id), lista);
   }
   const faturadas = vendas.rows.filter((v) => FATURADAS.includes(String(v.status)));
-  const produtoPorId = new Map(produtos.rows.map((produto) => [Number(produto.id), produto]));
   const agrupado = new Map<string, { chave: string; pedidos: number; valor: number; comissao: number }>();
   const soma = (chave: string, valor: number, comissao: number) => {
     const a = agrupado.get(chave) || { chave, pedidos: 0, valor: 0, comissao: 0 };
@@ -473,6 +472,7 @@ async function relABC(req: Request, res: Response, escopo: EscopoEmpresa) {
     s.list(RESOURCES.itens_venda, { page: 1, pageSize: 10000, filter: { empresa_id: escopo.empresaId } }),
   ]);
   const faturadas = vendas.rows.filter((v) => FATURADAS.includes(String(v.status)));
+  const produtoPorId = new Map(produtos.rows.map((produto) => [Number(produto.id), produto]));
   const porVenda = new Set<number>();
   const intervalo = (d: string) => {
     if (de && d < de) return false;
