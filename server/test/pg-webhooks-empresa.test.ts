@@ -73,6 +73,47 @@ test('migração 0097 reaplicada e rollback documentado preservam linhas legadas
   assert.equal(ent[0].empresa_id, null);
 });
 
+test('PgStore: exclusão concorrente preserva a cadeia de auditoria compartilhada', { skip }, async () => {
+  const store = getStore();
+  const webhook = await store.insert(W.R_WEBHOOKS, {
+    nome: `PG-AUDIT-LOCK-${sufixo}`, url: 'https://audit-lock.exemplo.test/h',
+    eventos: '[]', ativo: false, segredo_cifrado: 'x', empresa_id: EMP_A,
+  });
+  const entry = (descricao: string) => ({
+    usuario_id: null,
+    usuario: 'Teste PostgreSQL',
+    acao: 'seguranca',
+    recurso: 'webhooks',
+    registro_id: Number(webhook.id),
+    descricao,
+    dados: { teste: 'audit-lock', sufixo },
+    empresa_id: EMP_A,
+  });
+  let sinalizarBloqueio!: () => void;
+  let liberarExclusao!: () => void;
+  const bloqueado = new Promise<void>((resolve) => { sinalizarBloqueio = resolve; });
+  const aguardar = new Promise<void>((resolve) => { liberarExclusao = resolve; });
+
+  const exclusao = store.transaction(async (tx: any) => {
+    assert.equal(await store.lockRow(W.R_WEBHOOKS, Number(webhook.id), tx), true);
+    sinalizarBloqueio();
+    await aguardar;
+    assert.equal(await store.remove(W.R_WEBHOOKS, Number(webhook.id), tx), true);
+    await store.audit(entry(`DELETE-WEBHOOK-TX-${sufixo}`), tx);
+  }, { isolation: 'read committed' });
+
+  await bloqueado;
+  try {
+    // Escritor comum confirma enquanto a transação de exclusão aguarda.
+    await store.audit(entry(`CONCURRENT-AUDIT-WRITER-${sufixo}`));
+  } finally {
+    liberarExclusao();
+  }
+  await exclusao;
+  const cadeia = await store.verificarAuditoria();
+  assert.equal(cadeia.ok, true, `cadeia compartilhada íntegra após escritores concorrentes: ${JSON.stringify(cadeia.quebras)}`);
+});
+
 test('migração 0121: excluir webhook preserva entregas sem titularidade e usa ON DELETE SET NULL', { skip }, async () => {
   await db.pool.query(SQL_0121);
   const colunas = await sql(
