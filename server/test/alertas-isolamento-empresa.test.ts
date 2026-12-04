@@ -148,3 +148,28 @@ test('notificações de evento sem empresa explícita não são enviadas pela li
   await N.notificarEstoqueMinimo(1, 1, 'Loja', 0, 5, enviar as any);
   assert.equal(envios.length, 0, 'evento sem escopo de empresa não vai para a lista global');
 });
+
+
+test('relatórios por e-mail escapam nomes e locais cadastrados antes de gerar HTML', async () => {
+  const c = await cenario();
+  const payload = '<img src=x onerror=alert(1)>';
+  const produto = await s.insert(getResource('produtos')!, {
+    empresa_id: c.empA,
+    nome: payload,
+    sku: `XSS-${c.sufixo}`,
+  } as any);
+  await s.insert(getResource('estoques')!, {
+    empresa_id: c.empA,
+    produto_id: Number(produto.id),
+    local: payload,
+    quantidade: 0,
+    estoque_min: 1,
+  } as any);
+  process.env.SCHEDULE_EMAILS = c.ana;
+  const { envios, enviar } = capturar();
+  await S.relatorioAlertas(enviar);
+  await S.relatorioPosicaoEstoque(enviar);
+  const html = envios.map((e) => e.html).join('\\n');
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'), 'valores são escapados para HTML');
+  assert.ok(!html.includes(payload), 'markup vindo do cadastro não é interpolado como HTML ativo');
+});
