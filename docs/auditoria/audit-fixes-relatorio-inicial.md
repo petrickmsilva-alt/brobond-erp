@@ -228,3 +228,10 @@ Foi adicionado ao workflow um passo não bloqueante que executa `npm audit --jso
 | ID | Severidade | Evidência | Correção/estado |
 |---|---|---|---|
 | AUD-XSS-003 | P2 — injeção HTML/cabeçalho de e-mail | `server/src/notifications.ts` interpolava nomes, locais, unidades, CRM (tipo, vínculo, prioridade e resumo), usuário e fornecedor em templates HTML sem escaping. O assunto era montado com campos livres sem remover CR/LF | Adicionada `escaparHtmlNotificacao` para todos os campos textuais dinâmicos, e `assuntoNotificacaoSeguro` remove CR/LF/tab, normaliza espaços e limita 200 caracteres. Teste de regressão injeta markup e CRLF em lembrete CRM e verifica o HTML e o assunto. Ainda aguarda CI no head atual |
+
+
+### 9.12 Nova finding — custo de ficha no motor analítico em memória
+
+| ID | Severidade | Evidência | Correção/estado |
+|---|---|---|---|
+| AUD-PERF-006 | P3 — CPU em modo demonstração/testes | `cmvUnitarioMemoria` buscava produto com `find`, reordenava todas as fichas e filtrava todos os itens da ficha para cada produto, embora calculasse o catálogo inteiro na primeira chamada | Índices de produto, ficha mais recente por produto e itens por ficha são montados uma vez e reutilizados. A regra de selecionar a ficha de maior ID foi preservada. Execução no head atual pendente |
