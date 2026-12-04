@@ -117,6 +117,12 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
       [empresaA]
     );
     vendaOperacionalA = Number(opA.rows[0].id);
+    await pool!.query(
+      `INSERT INTO itens_venda (venda_id, produto_id, quantidade, preco_unitario, subtotal)
+       VALUES ($1, $2, 1, 23.50, 23.50), ($1, $3, 1, 99.00, 99.00)`,
+      [vendaOperacionalA, produtoA, produtoB]
+    );
+
     const tentativaOutroTenant = await projetarVendasErp([vendaOperacionalA], empresaB);
     assert.equal(tentativaOutroTenant.vendas, 0, 'a projeção direcionada para B não pode materializar uma venda de A');
     const inexistenteEmB = await pool!.query(
@@ -124,8 +130,16 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
       [`erp:venda:${vendaOperacionalA}`]
     );
     assert.equal(inexistenteEmB.rows.length, 0);
+
     const projecaoA = await projetarVendasErp([vendaOperacionalA], empresaA);
     assert.equal(projecaoA.vendas, 1, 'a mesma venda deve ser projetada quando o tenant correto é informado');
+    assert.equal(projecaoA.itens, 1, 'somente o item válido da Empresa A deve ser projetado');
+    assert.equal(projecaoA.itensRejeitados, 1, 'a referência ao produto da Empresa B deve ser contabilizada e ignorada');
+    const itensProjetadosA = await pool!.query(
+      `SELECT product_id FROM sale_items WHERE sale_id = $1`,
+      [`erp:venda:${vendaOperacionalA}`]
+    );
+    assert.deepEqual(itensProjetadosA.rows.map((row: any) => Number(row.product_id)), [produtoA]);
 
     const abc = await chamar(negociosABCRecalcular as any, mockReq(atorA));
     assert.equal(abc.status, 200);
