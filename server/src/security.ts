@@ -274,24 +274,20 @@ export async function registrarSucesso(
 // ----------------------------------------------------------------------------
 
 /** Middleware de login: bloqueia após MAX_ATTEMPTS falhas dentro da janela. */
-export async function loginRateLimit(
+async function aplicarLoginRateLimit(
   req: Request,
   res: Response,
   next: NextFunction,
   backend?: RateLimitBackend
 ): Promise<void> {
   try {
-    // A obtenção do store precisa ocorrer dentro do try: em Express 4,
-    // uma rejeição antes do try não é encaminhada automaticamente ao error
-    // handler e pode deixar POST /auth/login sem resposta.
+    // O store é resolvido dentro do try para converter indisponibilidade do
+    // PostgreSQL em 503 controlado, sem rejeição não tratada no Express 4.
     const rateBackend = backend ?? getStore();
     const estado = await rateBackend.rateLimitEstado(loginBucketKey(req), WINDOW_MS);
     const agora = Date.now();
     const bloqueadoAte = estado?.bloqueado_ate ? new Date(estado.bloqueado_ate).getTime() : 0;
     const fimDaJanela = estado?.primeira_em ? new Date(estado.primeira_em).getTime() + WINDOW_MS : 0;
-    // A contagem persistida também é autoritativa. Não dependemos exclusivamente
-    // de bloqueado_ate, pois um estado legado/incompleto não pode reabrir o
-    // bucket depois que MAX_ATTEMPTS já foi atingido.
     const limiteAtingido = Number(estado?.count || 0) >= MAX_ATTEMPTS && fimDaJanela > agora;
     if (bloqueadoAte > agora || limiteAtingido) {
       const liberarEm = bloqueadoAte > agora ? bloqueadoAte : fimDaJanela;
@@ -307,6 +303,18 @@ export async function loginRateLimit(
   }
 }
 
+/**
+ * A função exposta ao Express sempre tem três parâmetros.
+ * Express 4 interpreta callbacks de quatro argumentos como error-handlers e
+ * os ignora na cadeia normal de middlewares.
+ */
+export function criarLoginRateLimit(backend?: RateLimitBackend) {
+  return function loginRateLimitHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+    return aplicarLoginRateLimit(req, res, next, backend);
+  };
+}
+
+export const loginRateLimit = criarLoginRateLimit();
 /** Registra uma falha de login. Retorna quantas tentativas restam (0 = bloqueado agora). */
 export async function registerLoginFailure(req: Request): Promise<number> {
   return registrarFalha('login', `${clientIp(req)}|${String(req.body?.email || '').trim().toLowerCase()}`);
