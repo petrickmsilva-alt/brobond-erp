@@ -40,7 +40,12 @@ function response() {
 }
 async function call(handler: (req: any, res: any) => Promise<unknown>, request: any) {
   const r = response();
-  await handler(request, r.res);
+  try {
+    await handler(request, r.res);
+  } catch (erro: any) {
+    if (Number.isInteger(erro?.status)) return { status: erro.status, body: { message: String(erro.message || '') } };
+    throw erro;
+  }
   return { status: r.status(), body: r.body() };
 }
 
