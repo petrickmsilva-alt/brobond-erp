@@ -62,6 +62,8 @@ export const R_ENTREGAS: Resource = {
   orderBy: { field: 'id', dir: 'desc' },
   fields: [
     { name: 'webhook_id', label: 'Webhook', type: 'integer' },
+    { name: 'webhook_origem_id', label: 'Webhook de origem (histórico)', type: 'integer', readonly: true },
+    { name: 'webhook_origem_nome', label: 'Nome do webhook de origem (histórico)', type: 'text', readonly: true },
     { name: 'evento', label: 'Evento', type: 'text' },
     { name: 'payload', label: 'Payload', type: 'textarea' },
     { name: 'estado', label: 'Estado', type: 'text' },
