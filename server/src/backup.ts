@@ -21,9 +21,10 @@ import { LOGISTICS_RESOURCES } from '../../modules/logistics/infrastructure/reso
  * O schema é recriado pelas migrations; sessões e códigos OAuth são invalidados;
  * configurações genéricas podem conter segredos em valores livres.
  */
+const TABELAS_META_NAO_RESTAURAVEIS = new Set(['schema_migrations', '_prisma_migrations']);
+
 export const TABELAS_EXCLUIDAS_BACKUP = new Set([
-  'schema_migrations',
-  '_prisma_migrations',
+  ...TABELAS_META_NAO_RESTAURAVEIS,
   'configuracoes',
   'connector_oauth_states',
   'oauth_authorization_codes',
@@ -256,11 +257,19 @@ export async function montarBackupSql(pool: any, tabelas: string[], usuario: str
   const { ordem, diferidas } = await planoDeRestauracao(pool, conteudo.map((c) => c.tabela));
   const conteudoOrdenado = ordem.map((t) => conteudo.find((c) => c.tabela === t)!).filter(Boolean);
 
-  // Limpa com TRUNCATE ... CASCADE: uma única instrução que resolve a teia de
-  // FKs sem depender de ordem, e é idempotente na reaplicação.
+  // Limpa TODAS as tabelas públicas de negócio, inclusive as excluídas do
+  // conteúdo restaurado (sessões, tokens e configurações secretas), para que
+  // um restore sobre banco usado não mantenha estado antigo nem credenciais.
+  // O ledger de migrations é preservado: o schema-alvo já deve estar migrado.
+  const { rows: tabelasLimpezaRows } = await pool.query(
+    'SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename'
+  );
+  const tabelasLimpeza = tabelasLimpezaRows
+    .map((r: any) => String(r.tablename))
+    .filter((t: string) => !TABELAS_META_NAO_RESTAURAVEIS.has(t));
   linhas.push('');
-  linhas.push('-- Limpeza: restauração idempotente (reaplicar não duplica).');
-  if (conteudoOrdenado.length) linhas.push(`TRUNCATE TABLE ${conteudoOrdenado.map((c) => `"${c.tabela}"`).join(', ')} CASCADE;`);
+  linhas.push('-- Limpeza completa: restauração idempotente (inclui tabelas de sessão/config excluídas).');
+  if (tabelasLimpeza.length) linhas.push(`TRUNCATE TABLE ${tabelasLimpeza.map((t: string) => `"${t}"`).join(', ')} CASCADE;`);
   const atualizacoes: string[] = [];
   const fechamentos: string[] = [];
 
