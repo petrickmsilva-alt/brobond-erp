@@ -16,7 +16,7 @@ import type { Resource } from './resources';
 import { getResource } from './resources';
 import { checkAccess, getStore, toHttpError } from './services';
 import { currentUser, type AuthUser } from './auth';
-import { aplicarFiltroEmpresa, assertRegistroDaEmpresa, escopoDoAtor, empresaDoRegistroAudit } from './empresa';
+import { aplicarFiltroEmpresa, assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, escopoDoAtor, empresaDoRegistroAudit } from './empresa';
 import { round2, diaISO } from './utils';
 import { efetuarBaixa, pareceOFX, parseLinhasExtrato } from './financeiro';
 import type { Row, Tx } from './store';
@@ -76,7 +76,7 @@ export async function importarExtrato(req: Request, res: Response) {
   const contaId = Number(body.conta_id || 0);
   if (!Number.isSafeInteger(contaId) || contaId <= 0) throw new HttpError(400, 'Informe a conta bancária da importação (conta_id).', { conta_id: 'Obrigatório' });
   const s = getStore();
-  const conta = assertRegistroDaEmpresa(getResource('contas_financeiras')!, await s.get(getResource('contas_financeiras')!, contaId), escopo);
+  const conta = assertRegistroDaEmpresaParaEscrita(getResource('contas_financeiras')!, await s.get(getResource('contas_financeiras')!, contaId), escopo);
   const conteudo = String(body.conteudo || body.texto || body.csv || body.extrato || body.ofx || '');
   const fonte = pareceOFX(conteudo) ? 'ofx' : 'csv';
   const linhas = conteudo ? parseLinhasExtrato({ [fonte === 'ofx' ? 'ofx' : 'texto']: conteudo }) : parseLinhasExtrato(body);

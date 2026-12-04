@@ -539,6 +539,40 @@ function arquivoCnab(detalhes: { nossoNumero: string; movimento: string; valorTi
   return linhas.join('\n');
 }
 
+test('P2 financeiro: visão consolidada não importa OFX ou CNAB em conta de outra empresa', async () => {
+  const contaB = await createRecord(
+    RESOURCES.contas_financeiras,
+    { nome: `Conta B importação consolidada ${Date.now()}`, tipo: 'banco', saldo_inicial: 0 },
+    atorE2,
+  );
+  const gerenteA = await criarAtor(1, 'admin');
+  const gerenteAConsolidado = {
+    ...gerenteA,
+    empresas: [1, 2],
+    empresa_sessao: 1,
+    consolidar: true,
+    pode_consolidar: true,
+  };
+
+  await esperarErro(
+    () => extrato.importarExtrato(
+      reqDe({ conta_id: Number(contaB.id), conteudo: ofxDeTeste('FITID-CONSOLIDADO-B', 250, hoje, 'IMPORTACAO B') }, { user: gerenteAConsolidado }),
+      null as any,
+    ),
+    404,
+  );
+  await esperarErro(
+    () => cnab.importarCnab(
+      reqDe({ conta_id: Number(contaB.id), conteudo: arquivoCnab([{ nossoNumero: 'NN-CONSOLIDADO-B', movimento: '06', valorTitulo: 250 }]) }, { user: gerenteAConsolidado }),
+      null as any,
+    ),
+    404,
+  );
+
+  const linhas = await s.list(extrato.R_EXTRATO, { page: 1, pageSize: 50, filter: { conta_id: Number(contaB.id) } });
+  assert.equal(linhas.rows.length, 0, 'nenhum extrato é gravado em conta fora da empresa ativa');
+});
+
 test('P2 CNAB: parser lê T/U e classifica movimentos', () => {
   assert.ok(cnab.cnab240Parser.detecta(arquivoCnab([{ nossoNumero: '1', movimento: '06', valorTitulo: 100 }])));
   const linhas = cnab.cnab240Parser.parseRetorno(
