@@ -677,13 +677,18 @@ async function aplicarEfeitosDaAutorizacao(doc: Row, actor: { id: number | null;
 // Consulta, cancelamento, inutilização
 // ----------------------------------------------------------------------------
 
+async function carregarDocumentoParaLeitura(id: number, escopo: EscopoEmpresa): Promise<Row> {
+  const doc = await getStore().get(R_DOC(), id);
+  if (!doc) throw new HttpError(404, 'Documento fiscal não encontrado.');
+  return assertRegistroDaEmpresa(R_DOC(), doc, escopo);
+}
+
 async function carregarDocumento(id: number, escopo: EscopoEmpresa): Promise<Row> {
   const doc = await getStore().get(R_DOC(), id);
   if (!doc) throw new HttpError(404, 'Documento fiscal não encontrado.');
   // Consulta ao provider e cancelamento alteram o estado fiscal; leitura
   // consolidada não concede autoridade para executar esses comandos.
-  assertRegistroDaEmpresaParaEscrita(R_DOC(), doc, escopo);
-  return doc;
+  return assertRegistroDaEmpresaParaEscrita(R_DOC(), doc, escopo);
 }
 
 /** Resposta padronizada — deixa explícito se existe ou não nota de verdade. */
@@ -743,7 +748,7 @@ export async function eventosDocumento(req: Request, res: Response) {
   const actor = currentUser(req);
   checkAccess(R_DOC(), actor, 'read');
   const escopo = escopoDe(actor);
-  const doc = await carregarDocumento(parseId(req.params.id), escopo);
+  const doc = await carregarDocumentoParaLeitura(parseId(req.params.id), escopo);
   const eventos = await getStore().list(R_EVT(), { page: 1, pageSize: 200, sort: 'id', dir: 'desc', filter: { documento_id: Number(doc.id) } });
   res.json({ documento: await respostaDocumento(doc, String(doc.status) === 'autorizado'), eventos: eventos.rows });
 }
