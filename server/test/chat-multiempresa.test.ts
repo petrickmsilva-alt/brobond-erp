@@ -15,6 +15,7 @@ const store = getStore();
 let empresaA = 1;
 let empresaB = 0;
 let atorA: any;
+let atorB: any;
 let colegaA: any;
 let usuarioB: any;
 
@@ -74,6 +75,9 @@ before(async () => {
   atorA = await criarUsuario(empresaA, 'Operador A', `chat-a-${Date.now()}@brobond.test`);
   colegaA = await criarUsuario(empresaA, 'Colega A', `chat-colega-${Date.now()}@brobond.test`);
   usuarioB = await criarUsuario(empresaB, 'Operador B', `chat-b-${Date.now()}@brobond.test`);
+  // O MemStore modela usuários como identidade global (sem empresa_id no Resource);
+  // o ator B usa a empresa ativa B, enquanto o destinatário conserva o padrão A.
+  atorB = { ...atorA, empresa_sessao: empresaB, empresas: [empresaA, empresaB] };
 
   // Ator e colega têm acesso às duas empresas, mas a sessão atual está em A.
   await conceder(atorA.id, empresaB);
@@ -84,7 +88,7 @@ before(async () => {
 
 test('sendMessage bloqueia destinatário que não tem concessão à empresa ativa', async () => {
   await assert.rejects(
-    () => chamar(sendMessage, req(atorA, usuarioB.id, 'tentativa cross-tenant')),
+    () => chamar(sendMessage, req(atorB, usuarioB.id, 'tentativa cross-tenant')),
     (e: any) => e?.status === 404,
   );
   const mensagens = await store.list(RESOURCES.auditoria, {
@@ -96,7 +100,7 @@ test('sendMessage bloqueia destinatário que não tem concessão à empresa ativ
 });
 
 test('sendMessage permite conversa entre usuários com acesso à empresa ativa', async () => {
-  const { state } = await chamar(sendMessage, req(atorA, colegaA.id, 'mensagem da empresa A'));
+  const state = await chamar(sendMessage, req(atorA, colegaA.id, 'mensagem da empresa A'));
   assert.equal(state.status, 201);
   const mensagens = await store.list(RESOURCES.auditoria, {
     page: 1,
@@ -128,18 +132,15 @@ test('listagens e contagem do chat não misturam mensagens de outra empresa', as
     empresa_id: empresaB,
   });
 
-  const mensagens = await chamar(listMensagens, {
-    ...req(atorA, colegaA.id),
-    params: { userId: String(colegaA.id) },
-  });
-  assert.equal(mensagens.state.body.length, 2, 'uma mensagem enviada em A e uma recebida em A');
-  assert.ok(mensagens.state.body.every((m: any) => m.texto !== 'somente B'));
+  const mensagens = await chamar(listMensagens, req(atorA, colegaA.id));
+  assert.equal(mensagens.body.length, 2, 'uma mensagem enviada em A e uma recebida em A');
+  assert.ok(mensagens.body.every((m: any) => m.texto !== 'somente B'));
 
   const conversas = await chamar(listConversas, req(atorA));
-  assert.equal(conversas.state.body.length, 1);
-  assert.equal(conversas.state.body[0].com_usuario_id, colegaA.id);
-  assert.equal(conversas.state.body[0].com_usuario, colegaA.name);
+  assert.equal(conversas.body.length, 1);
+  assert.equal(conversas.body[0].com_usuario_id, colegaA.id);
+  assert.equal(conversas.body[0].com_usuario, colegaA.name);
 
   const naoLidas = await chamar(countNaoLidas, req(atorA));
-  assert.equal(naoLidas.state.body.count, 1, 'somente a mensagem recebida na empresa A entra na contagem');
+  assert.equal(naoLidas.body.count, 1, 'somente a mensagem recebida na empresa A entra na contagem');
 });
