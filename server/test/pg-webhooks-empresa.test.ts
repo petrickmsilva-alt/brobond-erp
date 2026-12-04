@@ -20,7 +20,7 @@ const { getStore } = await import('../src/services');
 if (temBanco) await db.migrate();
 
 const SQL_0097 = readFileSync(fileURLToPath(new URL('../../db/migrations/0097_webhooks_empresa.sql', import.meta.url)), 'utf8');
-const SQL_0121 = readFileSync(fileURLToPath(new URL('../../db/migrations/0121_webhooks_preservar_historico.sql', import.meta.url)), 'utf8');
+const SQL_0123 = readFileSync(fileURLToPath(new URL('../../db/migrations/0123_webhooks_preservar_historico.sql', import.meta.url)), 'utf8');
 const sufixo = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 const EMP_A = 1;
 const EMP_B = 2;
@@ -114,8 +114,8 @@ test('PgStore: exclusão concorrente preserva a cadeia de auditoria compartilhad
   assert.equal(cadeia.ok, true, `cadeia compartilhada íntegra após escritores concorrentes: ${JSON.stringify(cadeia.quebras)}`);
 });
 
-test('migração 0121: excluir webhook preserva entregas sem titularidade e usa ON DELETE SET NULL', { skip }, async () => {
-  await db.pool.query(SQL_0121);
+test('migração 0123: excluir webhook preserva entregas sem titularidade e usa ON DELETE SET NULL', { skip }, async () => {
+  await db.pool.query(SQL_0123);
   const colunas = await sql(
     `SELECT column_name, is_nullable FROM information_schema.columns
       WHERE table_schema='public' AND table_name='webhook_entregas'
