@@ -26,15 +26,17 @@ test('nomes de host internos por convenção são bloqueados sem DNS', () => {
   assert.equal(hostnameInterno('hooks.exemplo.com.br'), false);
 });
 
-test('em produção, validarUrlWebhook recusa metadados de nuvem e faixas internas; aceita host público', () => {
+test('em produção, validarUrlWebhook exige HTTPS e recusa metadados/faixas internas', () => {
   const anterior = process.env.NODE_ENV;
   process.env.NODE_ENV = 'production';
   try {
+    assert.ok(validarUrlWebhook('http://hooks.exemplo.com.br/hook'));
     assert.ok(validarUrlWebhook('https://169.254.169.254/latest/meta-data'));
     assert.ok(validarUrlWebhook('https://100.64.1.1/hook'));
     assert.ok(validarUrlWebhook('https://[fd00::5]/hook'));
     assert.ok(validarUrlWebhook('https://[::ffff:10.0.0.5]/hook'));
     assert.ok(validarUrlWebhook('https://servico.internal/hook'));
+    assert.ok(validarUrlWebhook('https://usuario:senha@hooks.exemplo.com.br/hook'));
     assert.equal(validarUrlWebhook('https://hooks.exemplo.com.br/brobond'), null);
   } finally {
     process.env.NODE_ENV = anterior;
@@ -61,18 +63,45 @@ test('produção: destino que resolve para rede interna não recebe nenhuma requ
   assert.ok(!String(r.erro).includes('10.9.8.7'), 'mensagem não revela o endereço');
 });
 
-test('produção: destino público é enviado com redirect manual', async () => {
-  let init: any = null;
+test('produção: conexão usa o IP validado e preserva o hostname original', async () => {
+  let init: RequestInit | null = null;
+  let destino: URL | null = null;
+  let ipConectado = '';
   const r = await postar(
     'https://hooks.exemplo.com/x', '{"a":1}', 'user.created', 'segredo-teste',
     {
       producao: true,
       resolver: async () => ['93.184.216.34'],
-      fetch: (async (_u: string, i: RequestInit) => { init = i; return new Response('ok', { status: 200 }); }) as any,
+      conectar: (async (u: URL, ip: string, i: RequestInit) => {
+        destino = u;
+        ipConectado = ip;
+        init = i;
+        return { status: 200, corpo: 'ok' };
+      }),
     }
   );
   assert.equal(r.estado, 'ok');
-  assert.equal(init.redirect, 'manual');
+  assert.equal(ipConectado, '93.184.216.34', 'conexão usa exatamente o IP que foi validado');
+  assert.equal(destino?.hostname, 'hooks.exemplo.com');
+  assert.equal(init?.method, 'POST');
+  assert.equal(init?.redirect, 'manual');
+});
+
+test('produção: recusa HTTP e nunca tenta resolver ou conectar', async () => {
+  let dns = 0;
+  let conexoes = 0;
+  const r = await postar(
+    'http://hooks.exemplo.com/x', '{}', 'user.created', null,
+    {
+      producao: true,
+      resolver: async () => { dns++; return ['93.184.216.34']; },
+      conectar: async () => { conexoes++; return { status: 200, corpo: 'ok' }; },
+    }
+  );
+  assert.equal(r.estado, 'erro');
+  assert.match(String(r.erro), /HTTPS/);
+  assert.equal(dns, 0);
+  assert.equal(conexoes, 0);
 });
 
 test('redirecionamento 3xx não é seguido e vira erro registrado', async () => {
