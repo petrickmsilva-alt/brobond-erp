@@ -22,7 +22,7 @@
 // ============================================================
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
-import { empresaDoAtorAudit } from './empresa';
+import { escopoDoAtor } from './empresa';
 import { currentUser, exigirReautenticacao } from './auth';
 import { getStore } from './services';
 import { RESOURCES } from './resources';
@@ -39,8 +39,13 @@ async function contarConvitesPendentes(): Promise<number> {
   }
 }
 
-function exigirAdmin(actor: { perfil?: string }, verbo: string): void {
-  if (actor.perfil !== 'admin') throw new HttpError(403, `Apenas administradores ${verbo}.`);
+function exigirAdmin(actor: { id?: number; perfil?: string }, verbo: string): void {
+  if (!Number.isSafeInteger(Number(actor.id)) || Number(actor.id) <= 0 || actor.perfil !== 'admin') {
+    throw new HttpError(403, `Apenas administradores autenticados ${verbo}.`);
+  }
+  if (!escopoDoAtor(actor).consolidado) {
+    throw new HttpError(403, `A configuração global do ERP exige administrador consolidado com visão consolidada explicitamente ativada.`);
+  }
 }
 
 /** GET /api/admin/config/endereco-publico — diagnóstico do endereço dos links. */
@@ -77,7 +82,7 @@ export async function salvarEnderecoPublico(req: Request, res: Response) {
       registro_id: null,
       descricao: `Endereço público do ERP alterado para ${v.origem} (base dos links de e-mail, portal e QR)`,
       dados: { chave: CHAVE_APP_URL, antes, depois: v.origem },
-      empresa_id: empresaDoAtorAudit(actor),
+      empresa_id: null,
     })
     .catch(() => undefined);
 
