@@ -149,3 +149,40 @@ ORDER BY channel::text;
 ```
 
 Não foi consultado banco de produção, não foi executada esta consulta e nenhum dado foi alterado. AUD-DATA-001 permanece como gate operacional de verificação/backup, não como ordem para alterar a migration.
+
+## 9. Revalidação por GitHub Actions — 2026-12-04
+
+### 9.1 Evidência CI no commit de referência `00bb27981e2c2f1e52f9940bc0aacdfe20eddcd0`
+
+- **Push CI #1269:** conclusão `success`. Job `verificar` e job `testes-postgres` concluídos com sucesso.
+- **Regras de negócio no push:** 2.784 testes aprovados, 0 falhas, 102 skips declarados pelo próprio conjunto.
+- **PostgreSQL 16.14:** migrations + concorrência de saldo, coordenação de cron entre processos, recovery em banco vazio, dual-track Prisma e smoke E2E concluídos com sucesso.
+- **Typecheck API e frontend, testes client, smoke em memória, auditoria de menu, Commerce go-live gate, inventário arquitetural, typecheck do domínio, Prisma validate, lint, build frontend e build API:** todos concluídos com sucesso no job de verificação.
+- **Lint:** exit code 0, porém com avisos: 78 ocorrências de `@typescript-eslint/no-unused-vars` e 6 avisos de hooks/dependências React, além de diretivas ESLint não utilizadas. Esses avisos não foram tratados como falhas de build e continuam no backlog de limpeza com revisão funcional.
+- **Dependências:** `npm ci` reportou 16 vulnerabilidades (13 moderadas, 2 altas, 1 crítica). O log de instalação não expõe os advisories completos; nenhuma atualização automática foi aplicada.
+
+### 9.2 Divergência entre eventos do CI
+
+- **Pull request CI #1270:** o job PostgreSQL passou, mas `verificar` falhou em 1 teste de cifra; 2.783 passaram e 102 foram ignorados.
+- O teste substituía os dois últimos caracteres do ciphertext pelo literal `AA`. Se o ciphertext aleatório já terminasse em `AA`, o payload não mudava e o teste tentava decifrar o valor original. A falha observada foi `'abc' !== null`, consistente com essa colisão do fixture e não com evidência de quebra do AES-GCM.
+- Correção no head posterior: adulteração agora altera o último caractere de forma garantida e verifica que o payload mudou. O helper `comEnv` também serializa alterações temporárias de `process.env` e do cache de chaves para evitar interferência entre testes concorrentes.
+- **Importante:** a correção foi commitada depois do CI #1269/#1270. Não há execução CI observada para os commits posteriores; portanto, não declarar a correção revalidada até uma execução no head atual.
+
+### 9.3 Diagnóstico de dependências adicionado
+
+Foi adicionado ao workflow um passo não bloqueante que executa `npm audit --json` e imprime metadados, pacote, severidade, alcance afetado, advisories e disponibilidade de correção. O passo não modifica o lockfile e não executa `npm audit fix`. Ainda aguarda execução no CI para obter a lista concreta dos 16 findings.
+
+### 9.4 Findings adicionais
+
+| ID | Severidade | Evidência | Correção/estado |
+|---|---|---|---|
+| AUD-TEST-001 | P2 — confiabilidade do CI | Fixture de adulteração criptográfica podia, com probabilidade baixa, substituir o sufixo por seu próprio valor e não adulterar o payload | Corrigido no teste com mutação determinística e serialização do helper de ambiente; pendente reexecução no head final |
+| AUD-DEP-002 | P1 — cadeia de suprimentos | Instalação do lockfile reportou 1 vulnerabilidade crítica, 2 altas e 13 moderadas | Diagnóstico por advisory adicionado ao CI; pacote/alcance/fix ainda pendentes, sem upgrade cego |
+| AUD-LINT-001 | P3 — manutenção/qualidade | Lint conclui com sucesso mas reporta 78 avisos de variáveis/imports não utilizados, 6 avisos de hooks React e diretivas disable obsoletas | Backlog de revisão por módulo; remover apenas após confirmar que não oculta lógica ou dependência intencional |
+
+### 9.5 Estado da validação após os últimos commits
+
+- O último CI completo comprovado é o push CI #1269 no commit de referência acima, não o head atual.
+- O PR CI #1270 divergiu e falhou apenas no teste de cifra descrito em AUD-TEST-001; PostgreSQL passou.
+- Foram adicionados commits posteriores para corrigir o fixture e enriquecer o diagnóstico de npm audit. A consulta por execuções para esses commits retornou listas vazias.
+- Portanto, o estado correto é: **baseline técnico forte aprovado no commit de referência; validação do head atual pendente**.
