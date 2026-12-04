@@ -166,7 +166,7 @@ describe('Reconciliação de eventos de pagamento legados', () => {
     await limpar();
     await cobranca(2, 'ORDE_REF_HTTP');
     const e = await eventoLegado('pagbank', 'EV-HTTP-1', 'ORDE_REF_HTTP');
-    const req = { body: { aplicar: true }, user: { id: 1, name: 'Admin', perfil: 'admin' } } as never;
+    const req = { body: { aplicar: true }, user: { id: 1, name: 'Admin', perfil: 'admin', empresa_id: 1, empresa_sessao: 1, empresas: [1], pode_consolidar: true, consolidar: true } } as never;
     const res = { setHeader() {}, json() {} } as never;
     await assert.rejects(reconciliarWebhooksLegados(req, res), (err: unknown) => err instanceof HttpError && (err as InstanceType<typeof HttpError>).status === 400);
     assert.equal((await s.findOneWhere(R_GATEWAY_WEBHOOK_EVENTS, { id: Number(e.id) }))!.empresa_id, null);
@@ -178,7 +178,7 @@ describe('Reconciliação de eventos de pagamento legados', () => {
     await cobranca(2, 'ORDE_REF_HTTP2');
     const e = await eventoLegado('pagbank', 'EV-HTTP-2', 'ORDE_REF_HTTP2', { cliente_cpf: '000.000.000-00' });
     let corpo: Record<string, unknown> = {};
-    const req = { body: {}, user: { id: 1, name: 'Admin', perfil: 'admin' } } as never;
+    const req = { body: {}, user: { id: 1, name: 'Admin', perfil: 'admin', empresa_id: 1, empresa_sessao: 1, empresas: [1], pode_consolidar: true, consolidar: true } } as never;
     const res = { setHeader() {}, json(b: Record<string, unknown>) { corpo = b; } } as never;
     await reconciliarWebhooksLegados(req, res);
     const texto = JSON.stringify(corpo);
