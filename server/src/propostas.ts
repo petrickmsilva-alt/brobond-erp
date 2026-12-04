@@ -444,7 +444,11 @@ export async function converterProposta(req: Request, res: Response) {
 
       // ---- IDEMPOTÊNCIA (camada 1): já convertida? devolve o MESMO pedido. ----
       if (Number(proposta.venda_id) > 0) {
-        const venda = await s.get(getResource('vendas')!, Number(proposta.venda_id), tx);
+        const venda = await s.findOneWhere(getResource('vendas')!, {
+          id: Number(proposta.venda_id),
+          empresa_id: escopo.empresaId,
+        }, tx);
+        if (!venda) throw new HttpError(409, 'A proposta aponta para um pedido inexistente ou pertencente a outra empresa.');
         return { venda_id: Number(proposta.venda_id), venda, idempotente: true };
       }
 
@@ -453,8 +457,36 @@ export async function converterProposta(req: Request, res: Response) {
         throw new HttpError(409, `A proposta venceu em ${dataISO(proposta.valida_ate)} e não pode mais virar pedido. Reaprove ou faça uma nova.`);
       }
 
-      const itens = await s.list(R_ITEM(), { page: 1, pageSize: 1000, filter: { proposta_id: id }, sort: 'id', dir: 'asc' }, tx);
+      const cliente = await s.findOneWhere(getResource('clientes')!, {
+        id: Number(proposta.cliente_id),
+        empresa_id: escopo.empresaId,
+      }, tx);
+      if (!cliente) throw new HttpError(409, 'O cliente da proposta não pertence à empresa ativa.');
+
+      const itens = await s.list(R_ITEM(), {
+        page: 1,
+        pageSize: 1000,
+        filter: { proposta_id: id, empresa_id: escopo.empresaId },
+        sort: 'id',
+        dir: 'asc',
+      }, tx);
       if (!itens.rows.length) throw new HttpError(409, 'A proposta não tem itens — nada a converter.');
+
+      const produtoIds = [...new Set(itens.rows.map((item) => Number(item.produto_id)).filter((id) => Number.isSafeInteger(id) && id > 0))];
+      const produtos = await s.findManyByIds(getResource('produtos')!, produtoIds, escopo.empresaId, tx);
+      const produtosPermitidos = new Set(produtos.map((produto) => Number(produto.id)));
+      if (itens.rows.some((item) => !produtosPermitidos.has(Number(item.produto_id)))) {
+        throw new HttpError(409, 'A proposta contém produto que não pertence à empresa ativa.');
+      }
+
+      const listaIds = [...new Set(itens.rows.map((item) => Number(item.lista_preco_id)).filter((id) => Number.isSafeInteger(id) && id > 0))];
+      if (listaIds.length) {
+        const listas = await s.findManyByIds(getResource('listas_preco')!, listaIds, escopo.empresaId, tx);
+        const listasPermitidas = new Set(listas.map((lista) => Number(lista.id)));
+        if (listaIds.some((listaId) => !listasPermitidas.has(listaId))) {
+          throw new HttpError(409, 'A proposta contém lista de preço que não pertence à empresa ativa.');
+        }
+      }
 
       const venda = await s.insert(
         getResource('vendas')!,

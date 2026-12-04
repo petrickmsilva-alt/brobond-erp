@@ -152,6 +152,8 @@ export interface Store {
   transaction<T>(fn: (tx: Tx) => Promise<T>, options?: TransactionOptions): Promise<T>;
 
   list(r: Resource, p: ListParams, tx?: Tx): Promise<ListResult>;
+  /** Leitura interna mínima das mensagens de chat, sem expor dados genéricos da auditoria. */
+  listChatMessages(empresaId: number, limit?: number): Promise<Row[]>;
   get(r: Resource, id: number, tx?: Tx): Promise<Row | null>;
   options(r: Resource, tx?: Tx): Promise<Option[]>;
   findOneWhere(r: Resource, where: Payload, tx?: Tx): Promise<Row | null>;

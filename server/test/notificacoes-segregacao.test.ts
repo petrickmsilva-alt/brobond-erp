@@ -54,8 +54,12 @@ async function cenario() {
   const insB = await s.insert(getResource('insumos')!, { empresa_id: empB, nome: `INS-BETA-${sufixo}`, unidade: 'kg' } as any);
   const cliA = await s.insert(getResource('clientes')!, { empresa_id: empA, nome: `CLI-ALFA-${sufixo}` } as any);
   const vendaA = await s.insert(getResource('vendas')!, { empresa_id: empA, status: 'faturada', total: 1111, cliente_id: Number(cliA.id) } as any);
-  const vendaB = await s.insert(getResource('vendas')!, { empresa_id: empB, status: 'faturada', total: 2222 } as any);
-  return { sufixo, empA, empB, ana, bia, exp, prodA: Number(prodA.id), prodB: Number(prodB.id), prodSemEmpresa: Number(prodSemEmpresa.id), insA: Number(insA.id), insB: Number(insB.id), vendaA: Number(vendaA.id), vendaB: Number(vendaB.id), cliA: Number(cliA.id) };
+  const vendaB = await s.insert(getResource('vendas')!, { empresa_id: empB, status: 'faturada', total: 2222, cliente_id: Number(cliA.id) } as any);
+  const fornecedorA = await s.insert(getResource('fornecedores')!, { empresa_id: empA, nome: `FORN-ALFA-${sufixo}` } as any);
+  const compraB = await s.insert(getResource('compras')!, { empresa_id: empB, fornecedor_id: Number(fornecedorA.id), data: '2026-12-04', status: 'recebido', total: 2222 } as any);
+  const ordemA = await s.insert(getResource('ordens')!, { empresa_id: empA, produto_id: Number(prodA.id), tipo: 'tamanho', status: 'concluida', quantidade: 10 } as any);
+  const ordemB = await s.insert(getResource('ordens')!, { empresa_id: empB, produto_id: Number(prodA.id), tipo: 'tamanho', status: 'concluida', quantidade: 20 } as any);
+  return { sufixo, empA, empB, ana, bia, exp, prodA: Number(prodA.id), prodB: Number(prodB.id), prodSemEmpresa: Number(prodSemEmpresa.id), insA: Number(insA.id), insB: Number(insB.id), vendaA: Number(vendaA.id), vendaB: Number(vendaB.id), cliA: Number(cliA.id), fornecedorA: Number(fornecedorA.id), compraB: Number(compraB.id), ordemA: Number(ordemA.id), ordemB: Number(ordemB.id) };
 }
 
 test('operacional: estoque mínimo de A vai só para o vinculado a A (global inclui B: não recebe)', async () => {
@@ -82,9 +86,17 @@ test('operacional: OP concluída (produto de A) não chega a B', async () => {
   const c = await cenario();
   process.env.NOTIFICAR_EMAILS = `${c.ana},${c.bia}`;
   const { envios, enviar } = capturar();
-  await (N as any).notificarOPConcluida(1, c.prodA, 10, 'op', enviar);
+  await (N as any).notificarOPConcluida(c.ordemA, c.prodA, 10, 'op', enviar);
   assert.ok(envios.some((e) => e.to === c.ana), 'Ana recebe');
   assert.ok(!envios.some((e) => e.to === c.bia), 'Bia NÃO recebe');
+});
+
+test('operacional: OP de B com produto de A não envia dados da OP aos destinatários de A', async () => {
+  const c = await cenario();
+  process.env.NOTIFICAR_EMAILS = `${c.ana},${c.bia}`;
+  const { envios, enviar } = capturar();
+  await (N as any).notificarOPConcluida(c.ordemB, c.prodA, 20, 'op de B', enviar);
+  assert.equal(envios.length, 0, 'referência produto/OP de tenants diferentes bloqueia o envio');
 });
 
 test('operacional: venda faturada de A traz cliente de A e não chega a B', async () => {
@@ -95,6 +107,26 @@ test('operacional: venda faturada de A traz cliente de A e não chega a B', asyn
   assert.ok(envios.some((e) => e.to === c.ana), 'Ana recebe a venda de A');
   assert.ok(!envios.some((e) => e.to === c.bia), 'Bia NÃO recebe a venda de A');
   assert.ok(envios.every((e) => !e.html.includes('2222')), 'nenhum e-mail traz valor da venda de B');
+});
+
+test('operacional: venda de B não incorpora nome do cliente pertencente a A', async () => {
+  const c = await cenario();
+  process.env.NOTIFICAR_EMAILS = `${c.ana},${c.bia}`;
+  const { envios, enviar } = capturar();
+  await (N as any).notificarVendaFaturada(c.vendaB, c.cliA, 2222, 'op de B', enviar);
+  assert.ok(envios.some((e) => e.to === c.bia), 'Bia recebe somente a notificação de sua empresa');
+  assert.ok(!envios.some((e) => e.to === c.ana), 'Ana não recebe evento de B');
+  assert.ok(envios.every((e) => !e.html.includes(`CLI-ALFA-${c.sufixo}`)), 'nome do cliente de A não aparece na notificação de B');
+});
+
+test('operacional: compra de B não incorpora nome do fornecedor pertencente a A', async () => {
+  const c = await cenario();
+  process.env.NOTIFICAR_EMAILS = `${c.ana},${c.bia}`;
+  const { envios, enviar } = capturar();
+  await (N as any).notificarCompraRecebida(c.compraB, c.fornecedorA, 2222, 'op de B', enviar);
+  assert.ok(envios.some((e) => e.to === c.bia), 'Bia recebe a notificação de compra de B');
+  assert.ok(!envios.some((e) => e.to === c.ana), 'Ana não recebe evento de B');
+  assert.ok(envios.every((e) => !e.html.includes(`FORN-ALFA-${c.sufixo}`)), 'nome do fornecedor de A não aparece na notificação de B');
 });
 
 test('operacional: registro sem empresa identificada não é enviado a ninguém', async () => {

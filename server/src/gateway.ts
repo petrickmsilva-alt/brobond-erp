@@ -1000,8 +1000,14 @@ export async function reverterFinanceiroDaCobranca(
   let estornoId: number | null = null;
   const lancId = Number(cobranca.lancamento_id || 0);
   if (lancId) {
-    const lanc = await s.get(getResourceLancamentos(), lancId, tx);
-    if (lanc && String(lanc.status) === 'confirmado') {
+    const empresaId = Number(cobranca.empresa_id);
+    const lanc = await s.findOneWhere(getResourceLancamentos(), { id: lancId, empresa_id: empresaId }, tx);
+    if (!lanc) throw new HttpError(409, 'O título financeiro da cobrança não pertence à mesma empresa.');
+    const contaIdValidar = Number(cobranca.conta_id ?? lanc.conta_id ?? 0);
+    if (contaIdValidar > 0 && !await s.findOneWhere(getResource('contas_financeiras')!, { id: contaIdValidar, empresa_id: empresaId }, tx)) {
+      throw new HttpError(409, 'A conta financeira da cobrança não pertence à mesma empresa.');
+    }
+    if (String(lanc.status) === 'confirmado') {
       const tipoEstorno = String(lanc.tipo) === 'receita' ? 'despesa' : 'receita';
       const estorno = await s.insert(
         getResourceLancamentos(),
@@ -1038,10 +1044,12 @@ export async function reverterFinanceiroDaCobranca(
   }
   // Comissão: o dinheiro devolvido deixa de justificar comissão efetivada.
   if (cobranca.venda_id) {
-    const venda = await s.get(getResource('vendas')!, Number(cobranca.venda_id), tx);
-    if (venda) {
-      await registrarEstornoComissao(venda, valor, 'estorno_gateway', `Estorno da cobrança #${cobranca.id} (${cobranca.provider})`, actor, tx);
-    }
+    const venda = await s.findOneWhere(getResource('vendas')!, {
+      id: Number(cobranca.venda_id),
+      empresa_id: Number(cobranca.empresa_id),
+    }, tx);
+    if (!venda) throw new HttpError(409, 'A venda vinculada à cobrança não pertence à mesma empresa.');
+    await registrarEstornoComissao(venda, valor, 'estorno_gateway', `Estorno da cobrança #${cobranca.id} (${cobranca.provider})`, actor, tx);
   }
   return estornoId;
 }
@@ -1444,8 +1452,12 @@ async function aplicarIntencao(providerId: string, cobranca: Row, intencao: Inte
       const metodoForma = String(cobranca.metodo || '');
       // A baixa é condicional (título pendente): webhook duplicado/reprocessado
       // nunca gera segunda baixa — segunda tentativa encontra o título baixado.
-      const lanc = await s.get(getResourceLancamentos(), lancId, tx);
-      if (lanc && String(lanc.status) === 'pendente') {
+      const lanc = await s.findOneWhere(getResourceLancamentos(), {
+        id: lancId,
+        empresa_id: Number(cobranca.empresa_id),
+      }, tx);
+      if (!lanc) throw new HttpError(409, 'O título financeiro da cobrança não pertence à mesma empresa.');
+      if (String(lanc.status) === 'pendente') {
         await efetuarBaixa(
           { id: null, name: `webhook:${providerId}` },
           lancId,

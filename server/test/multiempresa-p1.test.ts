@@ -250,6 +250,62 @@ test('multiempresa: proposta de B não é enviada, aprovada nem convertida por A
   assert.equal(Number(convertida.venda.empresa_id), 2, 'o pedido nasce na empresa B');
 });
 
+test('multiempresa: conversão de proposta recusa cliente, produto e pedido de outro tenant', async () => {
+  const clienteA = await s.insert(RESOURCES.clientes, { empresa_id: 1, nome: 'Cliente Ref A', tipo: 'pf', ativo: true });
+  const produtoA = await s.insert(RESOURCES.produtos, { empresa_id: 1, sku: 'P1-REF-A', nome: 'Produto Ref A', preco_venda: 100, ativo: true });
+  const clienteB = await s.insert(RESOURCES.clientes, { empresa_id: 2, nome: 'Cliente Ref B', tipo: 'pf', ativo: true });
+  const produtoB = await s.insert(RESOURCES.produtos, { empresa_id: 2, sku: 'P1-REF-B', nome: 'Produto Ref B', preco_venda: 100, ativo: true });
+
+  async function novaPropostaB() {
+    return chamar(
+      propostas.criarProposta,
+      reqDe({
+        cliente_id: Number(clienteB.id),
+        valida_ate: '2026-12-31',
+        itens: [{ produto_id: Number(produtoB.id), quantidade: 1 }],
+      }, { user: gerenteB }),
+      201,
+    );
+  }
+
+  const propostaClienteA = await novaPropostaB();
+  await s.update(RESOURCES.propostas, Number(propostaClienteA.id), { cliente_id: Number(clienteA.id), status: 'aprovada' });
+  await esperarErro(
+    () => propostas.converterProposta(reqDe({}, { user: gerenteB, params: { id: propostaClienteA.id } }), resFake().res),
+    409,
+  );
+  let vendas = await s.list(RESOURCES.vendas, { page: 1, pageSize: 100, filter: { proposta_id: Number(propostaClienteA.id), empresa_id: 2 } });
+  assert.equal(vendas.rows.length, 0, 'cliente estrangeiro não gera venda parcial');
+
+  const propostaProdutoA = await novaPropostaB();
+  const itensProdutoA = await s.list(RESOURCES.proposta_itens, { page: 1, pageSize: 10, filter: { proposta_id: Number(propostaProdutoA.id), empresa_id: 2 } });
+  await s.update(RESOURCES.proposta_itens, Number(itensProdutoA.rows[0].id), { produto_id: Number(produtoA.id) });
+  await s.update(RESOURCES.propostas, Number(propostaProdutoA.id), { status: 'aprovada' });
+  await esperarErro(
+    () => propostas.converterProposta(reqDe({}, { user: gerenteB, params: { id: propostaProdutoA.id } }), resFake().res),
+    409,
+  );
+  vendas = await s.list(RESOURCES.vendas, { page: 1, pageSize: 100, filter: { proposta_id: Number(propostaProdutoA.id), empresa_id: 2 } });
+  assert.equal(vendas.rows.length, 0, 'produto estrangeiro não gera venda parcial');
+
+  const propostaVendaA = await novaPropostaB();
+  const vendaA = await s.insert(RESOURCES.vendas, {
+    empresa_id: 1,
+    cliente_id: Number(clienteA.id),
+    data: '2026-12-04',
+    status: 'aberta',
+    total: 100,
+  });
+  await s.update(RESOURCES.propostas, Number(propostaVendaA.id), {
+    status: 'convertida',
+    venda_id: Number(vendaA.id),
+  });
+  await esperarErro(
+    () => propostas.converterProposta(reqDe({}, { user: gerenteB, params: { id: propostaVendaA.id } }), resFake().res),
+    409,
+  );
+});
+
 // ---------------------------------------------------------------------------
 // Consolidação
 // ---------------------------------------------------------------------------
