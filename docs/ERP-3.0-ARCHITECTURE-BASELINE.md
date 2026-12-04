@@ -1,4 +1,11 @@
-# BROBOND ERP 3.0 — BASELINE ARQUITETURAL (estado real do código)
+# BROBOND ERP 3.0 — BASELINE ARQUITETURAL (fotografia histórica de 2026-10-27)
+
+> **ATENÇÃO — SNAPSHOT HISTÓRICO:** o corpo deste documento e suas tabelas descrevem o código observado em 27/10/2026. Os números abaixo não representam a main atual e não devem ser usados para dimensionar o ERP ou concluir que um módulo/rota/migration ainda não existe.
+>
+> **Inventário estrutural mais recente disponível:** [ERP-3.0-ARCHITECTURE-INVENTORY.json](ERP-3.0-ARCHITECTURE-INVENTORY.json), gerado em 03/12/2026. Naquela geração: 134 migrations SQL, 243 tabelas, 686 índices, 503 constraints, 199 recursos, 519 rotas e 4.132 casos de teste. Para atualizar a fotografia, execute `npm run architecture:audit` e revise o JSON gerado.
+>
+> Use este arquivo apenas como referência histórica da evolução ERP 3.0; a fonte de estado atual é o código da branch `main`, o inventário regenerado e os gates atuais do CI.
+
 
 **Status:** documento oficial do ERP 3.0 · gerado em 2026-10-27
 **Repositório:** `petrickmsilva-alt/brobond-erp`

@@ -1,6 +1,6 @@
 # AGENTS.md — Brobond ERP
 
-Monorepo: Next.js 15 / React 19 / TypeScript (client) + Node/Express/TS (server) + PostgreSQL + Redis. Multiempresa (empresa_id) e multi-loja (RETAIL/WHOLESALE).
+Monorepo: Vite 6 + React 18.3 + React Router 7 + TypeScript 5.6 (client) + Node/Express/TypeScript (API) + PostgreSQL. Multiempresa (empresa_id) e multi-loja (RETAIL/WHOLESALE). O cliente NÃO usa Next.js nem React 19; confirme sempre os manifests antes de propor mudanças de stack.
 
 ## Comandos
 

@@ -20,7 +20,7 @@ digitado à mão.
 
 | Camada | Documento | Pergunta que responde |
 |---|---|---|
-| **Estado atual** | [`CURRENT-STATE.md`](CURRENT-STATE.md) | O que o código é hoje, com números e evidências? |
+| **Snapshot histórico** | [`CURRENT-STATE.md`](CURRENT-STATE.md) | O que foi observado na auditoria de 14/11/2026? |\n| **Último inventário disponível** | [`../ERP-3.0-ARCHITECTURE-INVENTORY.json`](../ERP-3.0-ARCHITECTURE-INVENTORY.json) | Qual era a estrutura na geração de 03/12/2026? Regenere para obter novo snapshot. |
 | **Domínios** | [`DOMAIN-MAP.md`](DOMAIN-MAP.md) | Quais domínios existem, qual o estado de cada um e quais dependem de quem? |
 | **Dependências** | [`DEPENDENCY-MAP.md`](DEPENDENCY-MAP.md) | Quem importa quem? Onde há acoplamento ou risco de ciclo? |
 | **Fonte da verdade** | [`SOURCE-OF-TRUTH.md`](SOURCE-OF-TRUTH.md) | Onde mora cada dado crítico, quem pode escrever e quem pode ler? |
@@ -69,14 +69,17 @@ Documentos de **Fases 6–9** (commerce, CRM, BI/Control Tower, integridade, UX)
 
 ## 2. Relação com a documentação existente
 
-Este diretório **não substitui** a documentação histórica do repositório. Ele
-a **consolida** e aponta para ela:
+Este diretório organiza decisões e evidências, mas não transforma snapshots
+antigos em estado atual. O inventário automático mais recente disponível é
+`docs/ERP-3.0-ARCHITECTURE-INVENTORY.json` (gerado em 03/12/2026); regenere-o
+com `npm run architecture:audit` antes de atualizar números ou declarar gaps.
 
 | Documento existente | Papel | Relação |
 |---|---|---|
-| `docs/ERP-3.0-ARCHITECTURE-BASELINE.md` | Fotografia verificável do estado atual | Fonte dos números; `CURRENT-STATE.md` resume e referencia |
-| `docs/ERP-3.0-ARCHITECTURE-INVENTORY.json` | Inventário gerado por `architecture:audit` | Fonte automática dos números |
-| `docs/ERP-3.0-GAP-MATRIX.md` | Gaps abertos/fechados por rodada | Base do `MASTER-BACKLOG.md` e `RISK-REGISTER.md` |
+| `docs/ERP-3.0-ARCHITECTURE-BASELINE.md` | Snapshot histórico de 27/10/2026 | Não é fonte do estado atual |
+| `docs/ERP-3.0-ARCHITECTURE-INVENTORY.json` | Inventário automático, última geração 03/12/2026 | Fonte estrutural mais recente disponível; regenere com `npm run architecture:audit` |
+| `docs/ERP-3.0-GAP-MATRIX.md` | Rodadas históricas de 27 e 28/10/2026 | Não é backlog atual; revalidar cada item contra código e CI |
+| `docs/architecture/CURRENT-STATE.md` | Snapshot histórico de 14/11/2026 | Não é estado atual; consultar o inventário JSON e o código da `main` |
 | `docs/ERP-3.0-DUPLICITY-AUDIT.md` | Classificação de duplicidades | Base do `ENTITY-OWNERSHIP.md` |
 | `docs/ERP-3.0-MASTER-DATA-AUDIT.md` | Auditoria de master data | Base do `MASTER-DATA-GOVERNANCE.md` |
 | `docs/ADR-001..008-*.md` | ADRs históricos | Migrados/referenciados em `ADR/` |
@@ -93,35 +96,21 @@ registrada, não resolvida por decreto.
 
 ---
 
-## 3. Sumário do estado (Fase 0)
+## 3. Sumário do inventário disponível
 
-Números lidos de `npm run architecture:audit` na baseline desta fase:
+Última geração automática disponível no repositório: **03/12/2026**. Estes números são um snapshot do inventário JSON, não uma afirmação de que nenhuma alteração posterior ocorreu.
 
-| Dimensão | Valor |
+| Dimensão | Valor na geração de 03/12/2026 |
 |---|---:|
-| Migrations SQL | 104 |
-| Migrations Prisma | 7 |
-| Tabelas SQL | 212 (192 com `empresa_id`) |
-| Índices / constraints | 580 / 386 |
-| Recursos de API | 174 (156 multiempresa) |
-| Cobertura de tenant | 89,7% dos recursos com tabela |
-| Recursos com RBAC restrito | 80 |
-| Módulos de navegação | 144 (11 áreas, 35 grupos) |
-| Rotas HTTP | 474 |
-| Modelos Prisma | 11 (5 com `empresaId`) |
-| Casos de teste declarados | 3.578 em 427 arquivos |
+| Migrations SQL | 134 |
+| Tabelas SQL | 243 |
+| Índices nomeados | 686 |
+| Constraints nomeadas | 503 |
+| Recursos de API | 199 |
+| Rotas HTTP | 519 |
+| Casos de teste declarados | 4.132 |
 
-> Números lidos do código por `npm run architecture:audit` na revisão atual
-> (Fases 0–2). A cobertura de `empresa_id` é **192/212** (a Fase 1 corrigiu um
-> falso positivo do parser de DDL que reportava 184). Ver a reconciliação em
-> `CURRENT-STATE.md §2`.
-
-**Veredito da Fase 0:** o ERP já é, na prática, um **Modular Monolith** com
-domínios bem delimitados, multi-tenancy real e fonte de verdade SQL-first. A
-missão das Fases 1 e 2 **não** é reescrevê-lo, e sim **consolidar, formalizar e
-provar** o que existe, fechando as lacunas de governança e de dados identificadas
-neste blueprint.
-
+> O arquivo JSON é a fonte automática para as dimensões inventariadas. Para atualizar o snapshot depois de mudanças estruturais, execute `npm run architecture:audit` e revise o resultado. O texto histórico abaixo documenta a evolução das Fases 0–2 e não substitui a inspeção da `main`.
 ### 3.1 Delta após a Fase 2
 
 Números relidos de `npm run architecture:audit` ao fim da Fase 2:
@@ -165,4 +154,4 @@ externas, alteração de DNS e qualquer operação destrutiva em produção.
 
 ---
 
-*Gerado na Fase 0 do programa ERP 3.0. Próximo documento sugerido: [`CURRENT-STATE.md`](CURRENT-STATE.md).*
+*Gerado na Fase 0 do programa ERP 3.0. Próxima referência estrutural: [`../ERP-3.0-ARCHITECTURE-INVENTORY.json`](../ERP-3.0-ARCHITECTURE-INVENTORY.json).*
