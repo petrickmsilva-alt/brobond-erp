@@ -15,7 +15,7 @@
 
 export interface VendaErpEvento {
   vendaId: number;
-  /** Empresa dona da venda; usada para manter a projeção assíncrona no tenant. */
+  /** Empresa dona da venda; mantém a projeção assíncrona no tenant correto. */
   empresaId: number;
   /** Ator que executou a transição (faturamento/estorno); pode ser nulo. */
   usuarioId: number | null;
