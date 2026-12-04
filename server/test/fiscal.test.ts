@@ -36,7 +36,7 @@ const { provedorNulo, obterFiscalProvider, registrarFiscalProvider, centsParaDec
   '../src/fiscalProvider'
 );
 const { montarDocumentoDaVenda, consultarDocumento, cancelarDocumento, eventosDocumento } = await import('../src/fiscal');
-const { criarAtor, esperarErro, garantirAdmin, reqDe, resFake } = await import('./_p1util');
+const { criarAtor, esperarErro, garantirAdmin, chamar, reqDe, resFake } = await import('./_p1util');
 
 await garantirAdmin();
 
