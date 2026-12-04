@@ -289,8 +289,8 @@ function statusConta(row: Record<string, any>): { status_conta: string; convite_
   return { status_conta, convite_expirado, conta_bloqueada, acesso_expirado };
 }
 
-function exigirAdmin(actor: { perfil: string }, acao: string): void {
-  if (actor.perfil !== 'admin') throw new HttpError(403, `Apenas administradores ${acao}.`);
+function exigirAdmin(actor: { id?: number; perfil: string }, acao: string): void {
+  if (Number(actor.id) <= 0 || actor.perfil !== 'admin') throw new HttpError(403, `Apenas administradores autenticados ${acao}.`);
 }
 
 
