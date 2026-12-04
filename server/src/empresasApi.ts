@@ -16,7 +16,7 @@
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { currentUser, signToken } from './auth';
-import { escopoDoAtor, exigirEmpresaPermitida, podeAcessarEmpresa } from './empresa';
+import { escopoDoAtor, podeAcessarEmpresa } from './empresa';
 import { empresasDoUsuario, invalidarCacheEmpresas } from './empresasAcesso';
 import { getResource } from './resources';
 import { getStore } from './services';
