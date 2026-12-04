@@ -846,6 +846,18 @@ export async function metaComOpcoesDinamicas(escopo: EscopoEmpresa) {
 
 export async function optionsFor(r: Resource, escopoOuAtor?: EscopoOuAtor) {
   const escopo = comoEscopo(escopoOuAtor);
+  if (r.key === 'usuarios') {
+    const store = getStore();
+    const todos: Row[] = [];
+    for (let page = 1; page <= 200; page += 1) {
+      const lote = await store.list(r, { page, pageSize: 1000, sort: r.orderBy?.field, dir: r.orderBy?.dir });
+      todos.push(...lote.rows);
+      if (lote.rows.length < 1000) break;
+    }
+    const visiveis = await filtrarUsuariosNoEscopo(store, todos, escopo);
+    const temAtivo = r.fields.some((f) => f.name === 'ativo');
+    return visiveis.map((row) => ({ value: Number(row.id), label: labelOf(r, row) + (temAtivo && row.ativo === false ? ' (inativo)' : '') }));
+  }
   if (!temEscopoEmpresa(r)) return getStore().options(r);
   // Selects só oferecem registros da empresa ativa: escolher é o primeiro
   // passo para referenciar, e referenciar entre empresas é proibido.
