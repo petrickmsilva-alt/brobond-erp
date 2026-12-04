@@ -197,13 +197,17 @@ export async function notificarInsumoMinimo(insumoId: number, quantidade: number
 /** Notifica quando OP é concluída. */
 export async function notificarOPConcluida(ordemId: number, produtoId: number, totalPecas: number, usuario: string, enviador: EnviadorNotificacao = enviarEmail): Promise<void> {
   const s = getStore();
-  const produto = await s.findOneWhere(getResource('produtos')!, { id: produtoId });
-  const nome = produto ? labelOf(getResource('produtos')!, produto) : `#${produtoId}`;
+  const ordem = await s.findOneWhere(getResource('ordens')!, { id: ordemId });
+  const empresaId = empresaDoRegistro(ordem);
+  if (!ordem || !empresaId || Number(ordem.produto_id) !== Number(produtoId)) return;
+  const produto = await s.findOneWhere(getResource('produtos')!, { id: produtoId, empresa_id: empresaId });
+  if (!produto) return;
+  const nome = labelOf(getResource('produtos')!, produto);
 
   await enviar({
     evento: 'op_concluida',
-    empresaId: empresaDoRegistro(produto),
-    recursos: ['produtos'],
+    empresaId,
+    recursos: ['ordens', 'produtos'],
     assunto: `✅ OP #${ordemId} concluída — ${totalPecas} peça(s)`,
     html: `
       <h3 style="color:#059669;margin-top:0;">Ordem de Fabricação Concluída</h3>
@@ -221,12 +225,15 @@ export async function notificarOPConcluida(ordemId: number, produtoId: number, t
 export async function notificarVendaFaturada(vendaId: number, clienteId: number | null, total: number, usuario: string, enviador: EnviadorNotificacao = enviarEmail): Promise<void> {
   const s = getStore();
   const venda = await s.findOneWhere(getResource('vendas')!, { id: vendaId });
-  const cliente = clienteId ? await s.findOneWhere(getResource('clientes')!, { id: clienteId }) : null;
+  const empresaId = empresaDoRegistro(venda);
+  const cliente = venda && empresaId && clienteId && Number(venda.cliente_id) === Number(clienteId)
+    ? await s.findOneWhere(getResource('clientes')!, { id: clienteId, empresa_id: empresaId })
+    : null;
   const nomeCliente = cliente ? labelOf(getResource('clientes')!, cliente) : 'Cliente não informado';
 
   await enviar({
     evento: 'pedido_faturado',
-    empresaId: empresaDoRegistro(venda),
+    empresaId,
     recursos: ['vendas', 'clientes'],
     assunto: `📦 Venda #${vendaId} faturada — R$ ${fmtMoney(total)}`,
     html: `
@@ -245,12 +252,15 @@ export async function notificarVendaFaturada(vendaId: number, clienteId: number 
 export async function notificarCompraRecebida(compraId: number, fornecedorId: number | null, total: number, usuario: string, enviador: EnviadorNotificacao = enviarEmail): Promise<void> {
   const s = getStore();
   const compra = await s.findOneWhere(getResource('compras')!, { id: compraId });
-  const fornecedor = fornecedorId ? await s.findOneWhere(getResource('fornecedores')!, { id: fornecedorId }) : null;
+  const empresaId = empresaDoRegistro(compra);
+  const fornecedor = compra && empresaId && fornecedorId && Number(compra.fornecedor_id) === Number(fornecedorId)
+    ? await s.findOneWhere(getResource('fornecedores')!, { id: fornecedorId, empresa_id: empresaId })
+    : null;
   const nomeForn = fornecedor ? labelOf(getResource('fornecedores')!, fornecedor) : 'Fornecedor não informado';
 
   await enviar({
     evento: 'compra_recebida',
-    empresaId: empresaDoRegistro(compra),
+    empresaId,
     recursos: ['compras', 'fornecedores'],
     assunto: `📥 Compra #${compraId} recebida — R$ ${fmtMoney(total)}`,
     html: `
