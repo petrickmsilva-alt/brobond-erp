@@ -57,9 +57,11 @@ Regressão permanente: `server/test/pg/prod-db-04-identidade-migrations.test.ts`
 **BLOQUEADO — EVIDÊNCIA DE PRODUÇÃO INDISPONÍVEL** para o passo (a):
 
 a. Consulta READ-ONLY autorizada em produção: `SELECT id FROM schema_migrations WHERE id LIKE '0121%'`.
-b. Se `0121_perf…` registrada: migration aditiva de reconciliação (`INSERT INTO schema_migrations (id, aplicado_em) SELECT '0122_perf…', aplicado_em … WHERE id='0121_perf…' ON CONFLICT DO NOTHING`) publicada ANTES/junto do rename do arquivo; remover entrada de `COLISOES_HISTORICAS`.
+b. Se `0121_perf…` registrada: migration aditiva de reconciliação (`INSERT INTO schema_migrations (id, aplicado_em) SELECT '0124_perf…', aplicado_em … WHERE id='0121_perf…' ON CONFLICT DO NOTHING`) publicada ANTES/junto do rename do arquivo; remover entrada de `COLISOES_HISTORICAS`.
 c. Se NÃO registrada: rename simples é seguro.
 d. Em qualquer hipótese, validar com `prod-db-04` antes do merge.
+
+Atualização 2026-12-04: o prefixo 0122 foi alocado à migration `0122_creator_commands_entidades_match_outreach.sql` e 0123 à preservação do histórico de webhooks. Portanto, eventual reconciliação de `0121_perf…` deverá usar `0124_perf…`, sempre após evidência READ-ONLY do banco alvo.
 
 Enquanto (a) não ocorrer, a colisão permanece registrada e visível (P2) no gate.
 
