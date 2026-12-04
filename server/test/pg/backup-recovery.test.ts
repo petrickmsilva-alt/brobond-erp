@@ -33,7 +33,9 @@ test('PG backup: FK closure, nullable cycles, self references, text zeros, revok
       INSERT INTO orders(id,parent_id,sku,token_hash,token,credenciais_cifradas,senha_hash) VALUES (17,9,'000123',$1,$1,$1,$1);
     `.replace(/\$1/g, "'" + sensitive + "'"));
     await client.query('INSERT INTO documents VALUES (20,17); UPDATE orders SET document_id=20 WHERE id=17');
-    await client.query('INSERT INTO nodes VALUES (2,NULL); INSERT INTO nodes VALUES (1,2)');
+    // O filho existe fisicamente antes do pai referenciado. O backup não
+    // pode depender da ordem acidental do heap para satisfazer uma auto-FK.
+    await client.query('INSERT INTO nodes VALUES (1,NULL); INSERT INTO nodes VALUES (2,NULL); UPDATE nodes SET parent_id=2 WHERE id=1');
     await client.query("INSERT INTO fin_periodos_contabeis VALUES (1,'fechado')");
     const sql = await montarBackupSql(client, ['documents', 'orders', 'nodes', 'empty_rows', 'fin_periodos_contabeis'], 'regression\nSELECT forbidden;');
     assert.equal(sql.includes('\nSELECT forbidden;'), false, 'actor must not inject executable SQL through a comment');
@@ -53,7 +55,7 @@ test('PG backup: FK closure, nullable cycles, self references, text zeros, revok
     assert.ok(order.token_hash.startsWith('REVOKED_BY_RESTORE:'));
     assert.ok(order.token.startsWith('REVOKED_BY_RESTORE:'));
     assert.equal(/^[a-f0-9]+$/i.test(order.token), false, 'revoked raw token must not satisfy public route token format');
-    assert.equal((await client.query('SELECT parent_id FROM nodes WHERE id=1')).rows[0].parent_id, 2);
+    assert.equal((await client.query('SELECT parent_id FROM nodes WHERE id=1')).rows[0].parent_id, 2, 'auto-FK deve ser restaurada na segunda fase mesmo com pai inserido depois');
     const next = (await client.query("INSERT INTO parents(nome) VALUES ('Empresa B') RETURNING id")).rows[0].id;
     assert.equal(next, 10, 'sequence must advance past restored identifiers');
     assert.equal((await client.query('SELECT count(*)::int n FROM documents')).rows[0].n, 1);
