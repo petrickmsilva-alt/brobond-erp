@@ -623,7 +623,9 @@ export async function montarVisaoDaSale(
   const rastreios = vendaId
     ? await s.list(R_RASTREIO(), { page: 1, pageSize: 50, filter: { empresa_id: empresaId, venda_id: vendaId } })
     : { rows: [] as Row[], total: 0 };
-  const cobranca = pedido?.cobranca_id ? await s.get(R_GATEWAY_COBRANCAS, Number(pedido.cobranca_id)) : null;
+  const cobranca = pedido?.cobranca_id
+    ? await s.findOneWhere(R_GATEWAY_COBRANCAS, { id: Number(pedido.cobranca_id), empresa_id: empresaId })
+    : null;
 
   const engineIntent = pedido ? await s.findOneWhere(R_INTENTS,{empresa_id:empresaId,order_id:Number(pedido.id)}) : null;
   const engineAttempt = engineIntent ? (await s.list(R_ATTEMPTS,{page:1,pageSize:1,sort:'id',dir:'desc',filter:{empresa_id:empresaId,payment_intent_id:Number(engineIntent.id)}})).rows[0] : null;
