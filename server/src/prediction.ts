@@ -223,16 +223,47 @@ export async function predicaoInsumos(req: Request, res: Response) {
     if (necessidade > 0) necessidadePorProduto.set(pid, Math.ceil(necessidade));
   }
 
-  // Para cada produto com necessidade, busca a ficha técnica e calcula insumos
+  // Busca fichas e itens em lotes, não uma consulta por produto/ficha.
+  // Antes, cada produto com necessidade disparava 2 round-trips sequenciais.
+  const fichasRows: Row[] = [];
+  for (let page = 1; ; page++) {
+    const pagina = await s.list(getResource('fichas')!, {
+      page, pageSize: 1_000, sort: 'id', dir: 'asc', filter: { empresa_id: empresaId },
+    });
+    fichasRows.push(...pagina.rows);
+    if (fichasRows.length >= pagina.total || pagina.rows.length === 0) break;
+  }
+  const fichaPorProduto = new Map<number, Row>();
+  for (const ficha of fichasRows) {
+    const produtoId = Number(ficha.produto_id);
+    if (Number.isSafeInteger(produtoId) && produtoId > 0 && !fichaPorProduto.has(produtoId)) {
+      fichaPorProduto.set(produtoId, ficha);
+    }
+  }
+
+  const itensFichaRows: Row[] = [];
+  for (let page = 1; ; page++) {
+    const pagina = await s.list(getResource('itens_ficha_tecnica')!, {
+      page, pageSize: 1_000, sort: 'id', dir: 'asc', filter: { empresa_id: empresaId },
+    });
+    itensFichaRows.push(...pagina.rows);
+    if (itensFichaRows.length >= pagina.total || pagina.rows.length === 0) break;
+  }
+  const itensPorFicha = new Map<number, Row[]>();
+  for (const item of itensFichaRows) {
+    const fichaId = Number(item.ficha_id);
+    const grupo = itensPorFicha.get(fichaId) ?? [];
+    grupo.push(item);
+    itensPorFicha.set(fichaId, grupo);
+  }
+
+  // Calcula consumo de insumos a partir dos índices em memória.
   const insumoNecessario = new Map<number, { insumo_id: number; nome: string; unidade: string; quantidade: number; saldo: number; faltante: number }>();
-
   for (const [pid, qtdProd] of necessidadePorProduto) {
-    const fichas = await s.list(getResource('fichas')!, { page: 1, pageSize: 1, filter: { produto_id: pid, empresa_id: empresaId } });
-    if (!fichas.rows.length) continue;
-    const ficha = fichas.rows[0];
-
-    const itensFicha = await s.list(getResource('itens_ficha_tecnica')!, { page: 1, pageSize: 500, filter: { ficha_id: Number(ficha.id), empresa_id: empresaId } });
-    for (const item of itensFicha.rows) {
+    const ficha = fichaPorProduto.get(pid);
+    if (!ficha) continue;
+    const itensFicha = itensPorFicha.get(Number(ficha.id)) ?? [];
+    for (const item of itensFicha) {
       const insId = Number(item.insumo_id);
       const consumo = Number(item.consumo || 0);
       const perda = Number(item.perda_pct || 0);
