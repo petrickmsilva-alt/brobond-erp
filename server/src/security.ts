@@ -273,6 +273,45 @@ export async function registrarSucesso(
 // Compatibilidade com o fluxo de login (IP + e-mail)
 // ----------------------------------------------------------------------------
 
+/**
+ * Fallback volátil restrito ao administrador quando o PostgreSQL está fora.
+ * O handler de autenticação continua validando ADMIN_PASSWORD e emite apenas
+ * a sessão/token de emergência com permissões restritas.
+ */
+const emergencyLoginAttempts = new Map<string, { startedAt: number; count: number }>();
+
+function limitarLoginEmergencia(req: Request, res: Response): 'allowed' | 'blocked' | null {
+  const rotaBruta = String(req.path || '');
+  const rota = rotaBruta.endsWith('/') ? rotaBruta.slice(0, -1) : rotaBruta;
+  if (rota !== '/api/auth/login') return null;
+
+  const adminEmail = String(process.env.ADMIN_EMAIL || 'admin@brobond.com.br').trim().toLowerCase();
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!adminEmail || email !== adminEmail) return null;
+
+  const now = Date.now();
+  const key = loginBucketKey(req);
+  for (const [k, v] of emergencyLoginAttempts) {
+    if (now - v.startedAt >= WINDOW_MS) emergencyLoginAttempts.delete(k);
+  }
+  let bucket = emergencyLoginAttempts.get(key);
+  if (!bucket || now - bucket.startedAt >= WINDOW_MS) {
+    bucket = { startedAt: now, count: 0 };
+    emergencyLoginAttempts.set(key, bucket);
+  }
+  if (bucket.count >= MAX_ATTEMPTS) {
+    const retrySeconds = Math.max(1, Math.ceil((WINDOW_MS - (now - bucket.startedAt)) / 1000));
+    res.setHeader('Retry-After', String(retrySeconds));
+    res.status(429).json({ error: 'Muitas tentativas de login de emergência. Tente novamente após o período informado.' });
+    return 'blocked';
+  }
+  bucket.count += 1;
+  res.once('finish', () => {
+    if (res.statusCode >= 200 && res.statusCode < 300) emergencyLoginAttempts.delete(key);
+  });
+  return 'allowed';
+}
+
 /** Middleware de login: bloqueia após MAX_ATTEMPTS falhas dentro da janela. */
 async function aplicarLoginRateLimit(
   req: Request,
@@ -298,6 +337,14 @@ async function aplicarLoginRateLimit(
     }
     next();
   } catch (e) {
+    // Com o banco indisponível, só o e-mail administrativo configurado pode
+    // alcançar o handler de login; as demais rotas seguem fail-closed.
+    const emergencia = limitarLoginEmergencia(req, res);
+    if (emergencia === 'blocked') return;
+    if (emergencia === 'allowed') {
+      next();
+      return;
+    }
     console.error('⚠️  Rate limit de login indisponível; login bloqueado:', e instanceof Error ? e.name : 'erro desconhecido');
     next(erroRateLimitIndisponivel());
   }
