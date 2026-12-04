@@ -34,7 +34,7 @@ import { HttpError } from './errors';
 import { getResource } from './resources';
 import { checkAccess, getStore, toHttpError } from './services';
 import { currentUser, type AuthUser } from './auth';
-import { assertRegistroDaEmpresa, clienteNaCarteiraVigente, escopoDoAtor, validarReferenciasDaEmpresa, type EscopoEmpresa, empresaDoRegistroAudit } from './empresa';
+import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, clienteNaCarteiraVigente, escopoDoAtor, validarReferenciasDaEmpresa, type EscopoEmpresa, empresaDoRegistroAudit } from './empresa';
 import { parseId } from './validate';
 import { round2, diaISO } from './utils';
 import { precoDe } from './listasPreco';
@@ -401,7 +401,7 @@ async function transicionar(req: Request, res: Response, para: 'enviada' | 'apro
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const proposta = assertRegistroDaEmpresa(R_PROPOSTA(), await s.get(R_PROPOSTA(), id, tx), escopo);
+      const proposta = assertRegistroDaEmpresaParaEscrita(R_PROPOSTA(), await s.get(R_PROPOSTA(), id, tx), escopo);
       exigirTransicao(proposta, para);
       if (para === 'enviada' && !proposta.valida_ate) {
         throw new HttpError(400, 'Defina a validade antes de enviar a proposta ao cliente.', { valida_ate: 'Obrigatório para enviar' });
