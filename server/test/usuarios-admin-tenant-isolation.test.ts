@@ -69,6 +69,10 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
       nome: 'Admin Tenant A', email: `admin-a-${suffix}@teste.local`, perfil: 'admin',
       ativo: true, empresa_id: empresaA, pode_consolidar: false,
     });
+    const globalAdminA = await store.insert(RESOURCES.usuarios, {
+      nome: 'Admin consolidado Tenant A', email: `global-admin-a-${suffix}@teste.local`, perfil: 'admin',
+      ativo: true, empresa_id: empresaA, pode_consolidar: true,
+    });
     const local = await store.insert(RESOURCES.usuarios, {
       nome: 'Operador Tenant A', email: `local-a-${suffix}@teste.local`, perfil: 'operador',
       ativo: true, empresa_id: empresaA, senha_definida_em: new Date().toISOString(),
@@ -87,7 +91,7 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
       ativo: true, empresa_id: empresaA, senha_definida_em: new Date().toISOString(),
       bloqueio_manual: true, motivo_bloqueio: 'teste shared',
     });
-    idsUsuarios.push(Number(admin.id), Number(local.id), Number(foreign.id), Number(foreignAdmin.id), Number(shared.id));
+    idsUsuarios.push(Number(admin.id), Number(globalAdminA.id), Number(local.id), Number(foreign.id), Number(foreignAdmin.id), Number(shared.id));
 
     const link = await store.insert(grants, { usuario_id: Number(shared.id), empresa_id: empresaB });
     idsVinculos.push(Number(link.id));
@@ -105,10 +109,12 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
     const idsOpcoes = opcoesCrud.map((x: any) => Number(x.value));
     assert.ok(idsOpcoes.includes(Number(admin.id)));
     assert.ok(idsOpcoes.includes(Number(local.id)));
+    assert.ok(!idsOpcoes.includes(Number(globalAdminA.id)), 'options não revela conta com privilégio de consolidação');
     assert.ok(!idsOpcoes.includes(Number(foreign.id)), 'options de usuários não revela B');
     assert.ok(!idsOpcoes.includes(Number(shared.id)), 'options não revela conta compartilhada');
     assert.ok(idsCrud.includes(Number(admin.id)));
     assert.ok(idsCrud.includes(Number(local.id)));
+    assert.ok(!idsCrud.includes(Number(globalAdminA.id)), 'CRUD local não lista conta com privilégio de consolidação');
     assert.ok(!idsCrud.includes(Number(foreign.id)), 'GET /api/usuarios não lista contas exclusivas de B');
     assert.ok(!idsCrud.includes(Number(shared.id)), 'GET /api/usuarios não lista contas compartilhadas para admin local');
 
@@ -121,6 +127,11 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
       (erro: any) => erro?.status === 403,
     );
     await assert.rejects(
+      () => getRecord(RESOURCES.usuarios, Number(globalAdminA.id), atorA as any),
+      (erro: any) => erro?.status === 403,
+      'admin local não consulta identidade com privilégio de consolidação, mesmo se ela só estiver vinculada à A'
+    );
+    await assert.rejects(
       () => updateRecord(RESOURCES.usuarios, Number(foreign.id), { ativo: false }, atorA as any),
       (erro: any) => erro?.status === 404,
     );
@@ -129,11 +140,19 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
       (erro: any) => erro?.status === 403,
     );
     await assert.rejects(
+      () => updateRecord(RESOURCES.usuarios, Number(globalAdminA.id), { ativo: false }, atorA as any),
+      (erro: any) => erro?.status === 403,
+    );
+    await assert.rejects(
       () => deleteRecord(RESOURCES.usuarios, Number(foreign.id), atorA as any),
       (erro: any) => erro?.status === 404,
     );
     await assert.rejects(
       () => deleteRecord(RESOURCES.usuarios, Number(shared.id), atorA as any),
+      (erro: any) => erro?.status === 403,
+    );
+    await assert.rejects(
+      () => deleteRecord(RESOURCES.usuarios, Number(globalAdminA.id), atorA as any),
       (erro: any) => erro?.status === 403,
     );
     await assert.rejects(
@@ -162,7 +181,9 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
 
     const certificacao = await call(certificacaoUsuarios, req(atorA));
     assert.equal(certificacao.status, 200);
-    const idsCertificados = (certificacao.body.linhas || []).map((x: any) => Number(x.usuario_id));
+    const idsCertificados = (certificacao.body.linhas || []).map((x: any) => Number(x.id));
+    assert.ok(idsCertificados.includes(Number(local.id)), 'certificação local deve incluir a identidade da própria empresa');
+    assert.ok(!idsCertificados.includes(Number(globalAdminA.id)), 'certificação local não lista identidade com privilégio de consolidação');
     assert.ok(!idsCertificados.includes(Number(foreign.id)), 'certificação local não lista usuário de B');
     assert.ok(!idsCertificados.includes(Number(shared.id)), 'certificação local não lista identidade compartilhada');
 
@@ -186,6 +207,8 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
 
     const fichaB = await call(atividadeUsuario, req(atorA, { id: String(foreign.id) }));
     assert.equal(fichaB.status, 404, 'usuário exclusivo da Empresa B não pode ser consultado pelo admin A');
+    const fichaGlobal = await call(atividadeUsuario, req(atorA, { id: String(globalAdminA.id) }));
+    assert.equal(fichaGlobal.status, 403, 'ficha de administrador consolidado exige outro administrador consolidado');
     const fichaShared = await call(atividadeUsuario, req(atorA, { id: String(shared.id) }));
     assert.equal(fichaShared.status, 403, 'ficha de identidade compartilhada exige administrador consolidado');
 
@@ -195,6 +218,8 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
     assert.equal(desbloqueioShared.status, 403);
     const senhaB = await call(forcarTrocaSenha, req(atorA, { id: String(foreign.id) }));
     assert.equal(senhaB.status, 404);
+    const senhaGlobal = await call(forcarTrocaSenha, req(atorA, { id: String(globalAdminA.id) }));
+    assert.equal(senhaGlobal.status, 403, 'admin local não força troca de senha de conta consolidada');
     const senhaShared = await call(forcarTrocaSenha, req(atorA, { id: String(shared.id) }));
     assert.equal(senhaShared.status, 403);
 
@@ -207,6 +232,9 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
 
     const listaB = await call(listarEmpresasDoUsuario, req(atorA, { id: String(foreign.id) }));
     assert.equal(listaB.status, 404, 'não revela vínculos de usuário que não pertence à Empresa A');
+
+    const listaGlobal = await call(listarEmpresasDoUsuario, req(atorA, { id: String(globalAdminA.id) }));
+    assert.equal(listaGlobal.status, 403, 'admin local não consulta vínculos de identidade consolidada');
 
     const listaShared = await call(listarEmpresasDoUsuario, req(atorA, { id: String(shared.id) }));
     assert.equal(listaShared.status, 200);
