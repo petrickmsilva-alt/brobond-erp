@@ -8,7 +8,7 @@ delete process.env.DATABASE_URL;
 const { RESOURCES, getResource } = await import('../src/resources');
 const { getStore } = await import('../src/services');
 const { invalidarCacheEmpresas } = await import('../src/empresasAcesso');
-const { listRecords, getRecord, createRecord, updateRecord, deleteRecord } = await import('../src/services');
+const { listRecords, getRecord, createRecord, updateRecord, deleteRecord, optionsFor } = await import('../src/services');
 const {
   resumoUsuarios,
   atividadeUsuario,
@@ -98,6 +98,12 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
 
     const listaCrud = await listRecords(RESOURCES.usuarios, { page: 1, pageSize: 100, filter: {} }, atorA as any);
     const idsCrud = listaCrud.rows.map((x: any) => Number(x.id));
+    const opcoesCrud = await optionsFor(RESOURCES.usuarios, atorA as any);
+    const idsOpcoes = opcoesCrud.map((x: any) => Number(x.value));
+    assert.ok(idsOpcoes.includes(Number(admin.id)));
+    assert.ok(idsOpcoes.includes(Number(local.id)));
+    assert.ok(!idsOpcoes.includes(Number(foreign.id)), 'options de usuários não revela B');
+    assert.ok(!idsOpcoes.includes(Number(shared.id)), 'options não revela conta compartilhada');
     assert.ok(idsCrud.includes(Number(admin.id)));
     assert.ok(idsCrud.includes(Number(local.id)));
     assert.ok(!idsCrud.includes(Number(foreign.id)), 'GET /api/usuarios não lista contas exclusivas de B');
