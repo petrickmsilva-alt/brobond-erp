@@ -288,11 +288,14 @@ export async function recomprarPedido(req: Request, res: Response) {
         throw new HttpError(400, `O SKU ${String(p.sku)} exige mínimo de ${Number(p.atacado_min_qtd)} peças no atacado.`);
       }
       const preco = precoResolvido.preco_aplicado;
+      const tamanhoId = item.tamanho_id === null || item.tamanho_id === undefined || item.tamanho_id === ''
+        ? null
+        : Number(item.tamanho_id);
       await s.insert(RESOURCES.itens_venda, {
         empresa_id: empresaId,
         venda_id: Number(venda.id),
         produto_id: Number(item.produto_id),
-        tamanho_id: Number(item.tamanho_id),
+        tamanho_id: tamanhoId,
         quantidade,
         preco_unitario: preco,
         desconto_pct: 0,
