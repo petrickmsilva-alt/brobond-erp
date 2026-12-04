@@ -576,6 +576,28 @@ describe('Rate limit persistente', () => {
   });
 });
 
+describe('Allowlist do login emergencial', () => {
+  test('compara IPv6 pela forma canônica, sem depender da compressão textual', async () => {
+    const { emergencyLoginPermitido } = await import('../src/auth');
+    const enabledAnterior = process.env.EMERGENCY_ADMIN_LOGIN_ENABLED;
+    const ipsAnteriores = process.env.EMERGENCY_ADMIN_ALLOWED_IPS;
+    process.env.EMERGENCY_ADMIN_LOGIN_ENABLED = 'true';
+    process.env.EMERGENCY_ADMIN_ALLOWED_IPS = '2001:0db8:0000:0000:0000:0000:0000:0001';
+    try {
+      const req: any = {
+        ip: '2001:db8::1',
+        socket: { remoteAddress: '2001:db8::1' },
+      };
+      assert.equal(emergencyLoginPermitido(req), true);
+    } finally {
+      if (enabledAnterior === undefined) delete process.env.EMERGENCY_ADMIN_LOGIN_ENABLED;
+      else process.env.EMERGENCY_ADMIN_LOGIN_ENABLED = enabledAnterior;
+      if (ipsAnteriores === undefined) delete process.env.EMERGENCY_ADMIN_ALLOWED_IPS;
+      else process.env.EMERGENCY_ADMIN_ALLOWED_IPS = ipsAnteriores;
+    }
+  });
+});
+
 // ---------- 10) Auditoria segura (cadeia de hashes) ----------
 describe('Auditoria segura com cadeia de hashes', () => {
   test('cadeia íntegra após eventos; adulteração é detectada', async () => {
