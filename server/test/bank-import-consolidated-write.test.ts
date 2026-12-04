@@ -7,7 +7,7 @@ delete process.env.DATABASE_URL;
 const { RESOURCES } = await import('../src/resources');
 const { getStore } = await import('../src/services');
 const { importarCnab, registrarCnabParser } = await import('../src/cnab');
-const { importarExtrato } = await import('../src/extrato');
+const { importarExtrato, R_EXTRATO } = await import('../src/extrato');
 const { criarAtor, esperarErro, garantirAdmin, reqDe, resFake } = await import('./_p1util');
 
 await garantirAdmin();
@@ -57,7 +57,7 @@ test('financeiro: visão consolidada não permite importar arquivo para conta de
     404,
   );
 
-  const extratos = await store.list(RESOURCES.fin_extrato_transacoes, {
+  const extratos = await store.list(R_EXTRATO, {
     page: 1,
     pageSize: 50,
     filter: { empresa_id: 1, conta_id: Number(contaB.id) },
