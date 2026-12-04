@@ -573,6 +573,46 @@ test('expedição e devolução: EMPRESA A não alcança os registros da EMPRESA
   await s.insert(RESOURCES.itens_venda, { empresa_id: 2, venda_id: Number(vendaB.id), produto_id: Number(produtoB.id), tamanho_id: null, quantidade: 1, preco_unitario: 100, subtotal: 100 });
   const devB = await chamar(exp.criarDevolucao, reqDe({ venda_id: vendaB.id, motivo: 'Devolução da empresa B' }, { user: b }), 201);
 
+  // Gerente da A com acesso consolidado A+B pode consultar, mas não comandar
+  // operações sobre registros da B enquanto A continuar sendo a empresa ativa.
+  const aConsolidado = {
+    ...a,
+    empresas: [1, 2],
+    empresa_sessao: 1,
+    consolidar: true,
+    pode_consolidar: true,
+  };
+  await esperarErro(() => exp.separarPedido(reqDe({}, { user: aConsolidado, params: { id: vendaB.id } }), resFake().res), 404);
+  await esperarErro(() => exp.criarDevolucao(reqDe({ venda_id: vendaB.id, motivo: 'Devolução consolidada indevida' }, { user: aConsolidado }), resFake().res), 404);
+  await esperarErro(() => exp.autorizarDevolucao(reqDe({}, { user: aConsolidado, params: { id: devB.id } }), resFake().res), 404);
+  await esperarErro(() => exp.registrarRastreamento(reqDe({ codigo_rastreamento: 'XXX12345' }, { user: aConsolidado, params: { id: devB.id } }), resFake().res), 404);
+  await esperarErro(() => exp.cancelarDevolucao(reqDe({ motivo: 'Cancelamento indevido em modo consolidado' }, { user: aConsolidado, params: { id: devB.id } }), resFake().res), 404);
+  await esperarErro(() => exp.recusarDevolucao(reqDe({ motivo: 'Recusa indevida em modo consolidado' }, { user: aConsolidado, params: { id: devB.id } }), resFake().res), 404);
+
+  // A consolidação mantém as leituras autorizadas.
+  const detalheConsolidado = await chamar(exp.obterDevolucao, reqDe({}, { user: aConsolidado, params: { id: devB.id } }));
+  assert.equal(Number(detalheConsolidado.id), Number(devB.id));
+  const statusDevB = await s.get(RESOURCES.devolucoes, Number(devB.id));
+  assert.equal(statusDevB.status, 'solicitada', 'nenhuma operação de escrita alterou a devolução de B');
+
+  // Divergência de conferência da B: resolver também é comando e deve ser bloqueado.
+  const clienteB2 = await s.insert(RESOURCES.clientes, { empresa_id: 2, nome: 'Cliente B2', tipo: 'pf', ativo: true });
+  const codigoB2 = ean13Unico();
+  const produtoB2 = await s.insert(RESOURCES.produtos, { empresa_id: 2, sku: 'P1-EXP-B2', nome: 'Produto B2', preco_venda: 100, codigo_barras: codigoB2, ativo: true });
+  const vendaB2 = await s.insert(RESOURCES.vendas, { empresa_id: 2, cliente_id: Number(clienteB2.id), data: new Date().toISOString().slice(0, 10), status: 'aberta', total: 100 });
+  await s.insert(RESOURCES.itens_venda, { empresa_id: 2, venda_id: Number(vendaB2.id), produto_id: Number(produtoB2.id), tamanho_id: null, quantidade: 1, preco_unitario: 100, subtotal: 100 });
+  await chamar(exp.separarPedido, reqDe({}, { user: b, params: { id: vendaB2.id } }));
+  const erroConferencia = await esperarErro(
+    () => exp.conferirPedido(reqDe({ codigos: [] }, { user: b, params: { id: vendaB2.id } }), resFake().res),
+    422,
+  );
+  const divB = await s.get(RESOURCES.divergencias_conferencia, Number(erroConferencia.fields.divergencia_id));
+  await esperarErro(
+    () => exp.resolverDivergencia(reqDe({ resolucao: 'Resolvido indevidamente por A' }, { user: aConsolidado, params: { id: divB.id } }), resFake().res),
+    404,
+  );
+  assert.equal((await s.get(RESOURCES.divergencias_conferencia, Number(divB.id))).resolvido_em, null);
+
   // A não enxerga nada disso (404, não 403: 403 confirmaria que existe).
   await esperarErro(() => exp.separarPedido(reqDe({}, { params: { id: vendaB.id } }), resFake().res), 404);
   await esperarErro(() => exp.conferirPedido(reqDe({ codigos: ['7891110002223'] }, { params: { id: vendaB.id } }), resFake().res), 404);
