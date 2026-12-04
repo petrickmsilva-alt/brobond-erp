@@ -1394,9 +1394,6 @@ CREATE TABLE IF NOT EXISTS webhook_entregas (
 );
 
 CREATE INDEX IF NOT EXISTS idx_webhook_entregas_webhook ON webhook_entregas (webhook_id, id DESC);
-CREATE INDEX IF NOT EXISTS idx_webhook_entregas_origem
-  ON webhook_entregas (webhook_origem_id, id DESC)
-  WHERE webhook_id IS NULL AND webhook_origem_id IS NOT NULL;
 
 -- ============================================================
 -- 0012) FUSÃO COMMERCE → ERP — Brobond AI ERP (Fase 1)
