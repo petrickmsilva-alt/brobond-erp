@@ -499,7 +499,7 @@ describe('Rate limit persistente', () => {
 
   test('falha fechada com HTTP 503 quando o armazenamento persistente fica indisponível', async () => {
     const security = await import('../src/security');
-    const { exigirRateLimit, registrarFalha, loginRateLimit } = security;
+    const { exigirRateLimit, registrarFalha, criarLoginRateLimit } = security;
     const { HttpError } = await import('../src/errors');
     const indisponivel = {
       rateLimitEstado: async () => { throw new Error('database unavailable'); },
@@ -517,7 +517,7 @@ describe('Rate limit persistente', () => {
     );
 
     let erroMiddleware: unknown;
-    await loginRateLimit(
+    await criarLoginRateLimit(indisponivel)(
       mockReq(null, { email: 'usuario@teste.com' }),
       mockRes().res,
       (e?: unknown) => { erroMiddleware = e; },
