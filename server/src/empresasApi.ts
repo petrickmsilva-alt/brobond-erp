@@ -26,8 +26,15 @@ import { listarTodos } from './paginacaoCompleta';
 
 function exigirAdmin(req: Request) {
   const actor = currentUser(req);
-  if (actor.perfil !== 'admin') throw new HttpError(403, 'Apenas administradores administram o acesso a empresas.');
+  if (Number(actor.id) <= 0 || actor.perfil !== 'admin') throw new HttpError(403, 'Apenas administradores autenticados administram o acesso a empresas.');
   return actor;
+}
+
+function exigirEmpresaAtiva(actor: any, empresaId: number): void {
+  const escopo = escopoDoAtor(actor);
+  if (empresaId !== escopo.empresaId) {
+    throw new HttpError(403, 'A operação de acesso deve ficar restrita à empresa ativa da sessão.');
+  }
 }
 
 async function empresasPorId(ids: number[]): Promise<Map<number, Row>> {
@@ -101,19 +108,24 @@ export async function listarEmpresasDoUsuario(req: Request, res: Response) {
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
 
   const padrao = Number(usuario.empresa_id) || 1;
+  const escopo = escopoDoAtor(actor);
   const ids = await empresasDoUsuario(usuarioId, padrao);
-  const mapa = await empresasPorId(ids);
+  if (!escopo.consolidado && !ids.includes(escopo.empresaId)) {
+    throw new HttpError(404, 'Usuário não encontrado nesta empresa.');
+  }
+  const idsVisiveis = escopo.consolidado ? ids : ids.filter((id) => id === escopo.empresaId);
+  const mapa = await empresasPorId(idsVisiveis);
   const vinculos = await listarTodos(getResource('usuario_empresas')!, { usuario_id: usuarioId });
 
   res.json({
     usuario_id: usuarioId,
-    empresa_padrao: padrao,
-    pode_consolidar: usuario.pode_consolidar === true,
-    empresas: ids.map((id) => ({
+    empresa_padrao: escopo.consolidado || padrao === escopo.empresaId ? padrao : null,
+    pode_consolidar: escopo.consolidado && usuario.pode_consolidar === true,
+    empresas: idsVisiveis.map((id) => ({
       id,
       nome: mapa.get(id)?.nome ?? `Empresa #${id}`,
       padrao: id === padrao,
-      limite_aprovacao_compra: podeAcessarEmpresa(actor, id) ? (vinculos.find((v) => Number(v.empresa_id) === id)?.limite_aprovacao_compra ?? null) : null,
+      limite_aprovacao_compra: escopo.consolidado || id === escopo.empresaId ? (vinculos.find((v) => Number(v.empresa_id) === id)?.limite_aprovacao_compra ?? null) : null,
     })),
   });
 }
@@ -124,6 +136,7 @@ export async function concederEmpresa(req: Request, res: Response) {
   const usuarioId = parseId(req.params.id);
   const empresaId = Number((req.body as Record<string, unknown>)?.empresa_id);
   if (!Number.isInteger(empresaId) || empresaId <= 0) throw new HttpError(400, 'Informe a empresa.');
+  exigirEmpresaAtiva(actor, empresaId);
 
   const s = getStore();
   const [usuario, empresa] = await Promise.all([
@@ -157,7 +170,7 @@ export async function configurarAlcadaCompra(req: Request, res: Response) {
   const actor = exigirAdmin(req);
   const usuarioId = parseId(req.params.id);
   const empresaId = parseId(req.params.empresaId);
-  exigirEmpresaPermitida(actor, empresaId);
+  exigirEmpresaAtiva(actor, empresaId);
   const body = (req.body || {}) as Record<string, unknown>;
   if (!Object.prototype.hasOwnProperty.call(body, 'limite_aprovacao_compra')) throw new HttpError(400, 'Informe a alçada ou null para removê-la.');
   const raw = body.limite_aprovacao_compra;
@@ -181,6 +194,7 @@ export async function revogarEmpresa(req: Request, res: Response) {
   const actor = exigirAdmin(req);
   const usuarioId = parseId(req.params.id);
   const empresaId = parseId(req.params.empresaId);
+  exigirEmpresaAtiva(actor, empresaId);
 
   const s = getStore();
   const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId });
