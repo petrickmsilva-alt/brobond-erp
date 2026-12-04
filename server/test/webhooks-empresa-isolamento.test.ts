@@ -212,3 +212,36 @@ test('contexto: payload com empresa_id não altera a empresa do evento', async (
   assert.equal(alvo, empA);
   assert.notEqual(alvo, dados.empresa_id);
 });
+
+test('modo memória: exclusão recusada não reverte gravação concorrente não relacionada', async () => {
+  await cenario();
+  registrarReautenticacao(adminA.id, 'test-session-' + adminA.id);
+  const store: any = s;
+  const original = store.webhookDeliveryOwnershipRows.bind(store);
+  let sinalizarLeitura!: () => void;
+  let liberarLeitura!: () => void;
+  const leituraIniciada = new Promise<void>((resolve) => { sinalizarLeitura = resolve; });
+  const continuar = new Promise<void>((resolve) => { liberarLeitura = resolve; });
+  store.webhookDeliveryOwnershipRows = async (...args: any[]) => {
+    sinalizarLeitura();
+    await continuar;
+    return original(...args);
+  };
+  const exclusao = chamar(W.excluirWebhook, { user: adminA, params: { id: String(wA.id) }, body: {}, query: {}, headers: {} });
+  try {
+    await leituraIniciada;
+    const outraGravacao = await s.insert(W.R_WEBHOOKS, {
+      nome: `CONCORRENTE-MEM-${sufixo}`, url: 'https://concorrente.exemplo.test/h',
+      eventos: JSON.stringify([EVT]), ativo: true, segredo_cifrado: 'x', empresa_id: empA,
+    } as any);
+    liberarLeitura();
+    const resultado = await exclusao;
+    assert.equal(resultado.status, 409, 'entrega de outra empresa bloqueia exclusão');
+    assert.ok(await s.findOneWhere(W.R_WEBHOOKS, { id: Number(outraGravacao.id) }),
+      'a gravação concorrente permanece; não existe rollback de snapshot global');
+  } finally {
+    liberarLeitura();
+    store.webhookDeliveryOwnershipRows = original;
+  }
+});
+
