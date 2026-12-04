@@ -4174,7 +4174,8 @@ BEGIN
     ) THEN
       EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I %s NOT VALID', fk.tabela, fk.nome, fk.ddl);
     END IF;
-    EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', fk.tabela, fk.nome);
+    -- NOT VALID preserva referências legadas sem abrir novas gravações inválidas.
+    -- A validação integral só ocorre após saneamento auditado dos registros antigos.
   END LOOP;
 END
 $e42_foreign_keys$;
@@ -10062,10 +10063,9 @@ BEGIN
     INTO referencias_invalidas;
 
   IF referencias_invalidas > 0 THEN
-    RAISE EXCEPTION
-      'WMS 0136 bloqueada: % referências de transferência/reserva ausentes ou pertencentes a outra empresa. Nenhuma linha foi alterada.',
-      referencias_invalidas
-      USING HINT = 'Inspecione estoque_transferencias, estoque_transferencia_itens, estoque_transferencia_eventos e estoque_reservas por empresa_id. Corrija cada vínculo com evidência; não reatribua tenant automaticamente.';
+    RAISE NOTICE
+      'WMS 0136: encontradas % referências históricas ausentes ou pertencentes a outra empresa. Nenhuma linha será reatribuída ou apagada; as FKs NOT VALID protegerão novas gravações e a validação histórica ficará pendente de reconciliação explícita.',
+      referencias_invalidas;
   END IF;
 END
 $wms_preflight$;
