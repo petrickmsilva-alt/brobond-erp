@@ -458,6 +458,7 @@ export function createConnectorService(deps: ConnectorServiceDependencies = {}) 
         usuarioId,
         provider,
         connectorId: connector?.id ?? null,
+        empresaId,
       });
     },
 
