@@ -1,5 +1,3 @@
-import type { ConnectorProviderName } from './providers';
-
 /**
  * Resolve a provider API/auth base URL without allowing production credentials
  * to be sent to an arbitrary host through an environment override.
@@ -11,7 +9,7 @@ import type { ConnectorProviderName } from './providers';
 export function resolveProviderBaseUrl(
   envName: string,
   defaultUrl: string,
-  provider: ConnectorProviderName,
+  provider: string,
   allowedHosts: readonly string[],
   env: Record<string, string | undefined> = process.env,
 ): string {
