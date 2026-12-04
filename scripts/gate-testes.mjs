@@ -27,6 +27,7 @@ export const TESTES_OBRIGATORIOS_AUTORIZACAO = [
   'server/test/multiempresa-p1.test.ts',
   'server/test/portal-multiempresa.test.ts',
   'server/test/chat-multiempresa.test.ts',
+  'server/test/notificacoes-segregacao.test.ts',
 ];
 
 /** Resumo de uma execução do runner. */
