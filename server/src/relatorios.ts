@@ -492,7 +492,7 @@ async function relABC(req: Request, res: Response, escopo: EscopoEmpresa) {
   const totalGeral = [...fatPorProduto.values()].reduce((a, b) => a + b, 0) || 1;
   const lista = [...fatPorProduto.entries()]
     .map(([pid, fat]) => {
-      const p = produtos.rows.find((x) => Number(x.id) === pid);
+      const p = produtoPorId.get(pid);
       return { produto: p ? labelOf(RESOURCES.produtos, p) : `#${pid}`, fat };
     })
     .sort((a, b) => b.fat - a.fat);
