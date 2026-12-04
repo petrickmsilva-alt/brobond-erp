@@ -1467,12 +1467,7 @@ CREATE TABLE IF NOT EXISTS produto_abc (
 CREATE INDEX IF NOT EXISTS produto_abc_classe_idx ON produto_abc (empresa_id, classe);
 
 -- ==================================================================
--- BLOCO P0 — MULTIEMPRESA, CADASTRO DE PRODUTO
-
--- 0123 — espelho pós-base: a migration cria as colunas antes deste índice.
-CREATE INDEX IF NOT EXISTS idx_webhook_entregas_origem
-  ON webhook_entregas (webhook_origem_id, id DESC)
-  WHERE webhook_id IS NULL AND webhook_origem_id IS NOT NULL;, TRIBUTAÇÃO E
+-- BLOCO P0 — MULTIEMPRESA, CADASTRO DE PRODUTO, TRIBUTAÇÃO E
 -- DOCUMENTOS FISCAIS (migrations 0017 a 0020)
 --
 -- Espelha db/migrations/0017..0020 — idempotente, aplicado a cada
@@ -10005,3 +10000,24 @@ CREATE INDEX IF NOT EXISTS wms_tarefas_onda_idx ON wms_tarefas (empresa_id, onda
 
 -- Mirror of migration 0134_auth_session_stepup.sql.
 ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS reauth_valid_until TIMESTAMPTZ;
+
+-- ============================================================================
+-- Mirror of migration 0135_webhooks_preservar_historico.sql.
+-- Executado após as alterações de base: não entra no bootstrap pré-migration.
+-- ============================================================================
+ALTER TABLE webhook_entregas
+  ADD COLUMN IF NOT EXISTS webhook_origem_id INTEGER NULL;
+ALTER TABLE webhook_entregas
+  ADD COLUMN IF NOT EXISTS webhook_origem_nome TEXT NULL;
+ALTER TABLE webhook_entregas
+  ALTER COLUMN webhook_id DROP NOT NULL;
+ALTER TABLE webhook_entregas
+  DROP CONSTRAINT IF EXISTS webhook_entregas_webhook_id_fkey;
+ALTER TABLE webhook_entregas
+  ADD CONSTRAINT webhook_entregas_webhook_id_fkey
+  FOREIGN KEY (webhook_id) REFERENCES webhooks(id) ON DELETE SET NULL NOT VALID;
+ALTER TABLE webhook_entregas
+  VALIDATE CONSTRAINT webhook_entregas_webhook_id_fkey;
+CREATE INDEX IF NOT EXISTS idx_webhook_entregas_origem
+  ON webhook_entregas (webhook_origem_id, id DESC)
+  WHERE webhook_id IS NULL AND webhook_origem_id IS NOT NULL;
