@@ -123,11 +123,11 @@ Esta rodada não alterou `main`, não executou deploy, não acessou o banco de p
 
 | ID | Severidade | Evidência | Estado |
 |---|---|---|---|
-| AUD-DATA-001 | P0 — integridade/retenção de dados | `db/migrations/0014_drop_shopee_and_tiktok_connectors.sql` apaga `sale_items` e `sales` dos canais SHOPEE/TIKTOK antes de recriar `sale_channel`; também apaga eventos, estados OAuth e registros de conectores. A migration é aplicada pelo runner versionado no boot quando ainda não consta em `schema_migrations`. | **Não corrigido nesta branch.** Não editar migration histórica sem saber se já foi aplicada; não executar rollback nem alterar dados. Estado da produção e volume afetado não verificados. |
+| AUD-DATA-001 | P1 — integridade/execução operacional | `db/migrations/0014_drop_shopee_and_tiktok_connectors.sql` apaga `sale_items` e `sales` dos canais SHOPEE/TIKTOK e remove eventos, estados OAuth e registros dos conectores. A própria migration registra decisão da diretoria de expurgar os dados; `docs/OPERACAO-SANEAMENTO-GO-LIVE.md` classifica `sales`/`sale_items` como dados transacionais fictícios de homologação e preserva estoque físico. | **Não é tratado como defeito de regra neste momento:** a exclusão está documentada como intencional no contexto do saneamento pré-go-live. A aplicação no banco publicado e a presença de algum dado real nesses canais continuam sem verificação. Migration histórica não foi alterada. |
 
-**Interpretação:** a decisão de desativar os conectores Shopee/TikTok não demonstra, por si só, autorização para apagar vendas históricas e seus itens. A remoção de credenciais/conectores pode ser necessária; a exclusão de registros financeiros é uma operação diferente e potencialmente irreversível.
+**Interpretação revisada após cruzamento documental:** a migration declara expurgo aprovado pela diretoria e o runbook operacional define as vendas e itens como dados fictícios de homologação, com estoque físico como dado real protegido. Portanto, a exclusão parece fazer parte da operação autorizada de saneamento, não apenas da remoção técnica dos conectores. Ainda assim, é uma operação destrutiva e precisa de backup recuperável, identificação do banco alvo e verificação de que não há vendas reais nesses canais.
 
-**Próximo procedimento seguro (somente leitura até aprovação):**
+**Próximo procedimento seguro (somente leitura até validação operacional):**
 1. Consultar em produção se `0014_drop_shopee_and_tiktok_connectors.sql` consta em `schema_migrations` e registrar a data de aplicação.
 2. Se ainda não aplicada e os enums antigos existirem, bloquear a execução automática até decisão sobre preservação/mapeamento das vendas históricas.
 3. Se já aplicada, localizar backup/branch do banco anterior à migration e restaurá-lo em banco isolado para comparar `sales`, `sale_items` e trilhas dos conectores.
@@ -145,4 +145,4 @@ GROUP BY channel::text
 ORDER BY channel::text;
 ```
 
-Não foi consultado banco de produção, não foi executada esta consulta e nenhum dado foi alterado. A auditoria não pode ser considerada concluída enquanto AUD-DATA-001 não tiver evidência de estado e decisão formal.
+Não foi consultado banco de produção, não foi executada esta consulta e nenhum dado foi alterado. AUD-DATA-001 permanece como gate operacional de verificação/backup, não como ordem para alterar a migration.
