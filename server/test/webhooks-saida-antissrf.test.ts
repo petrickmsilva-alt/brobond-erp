@@ -2,6 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { createServer as createHttpsServer, globalAgent } from 'node:https';
+import type { TLSSocket } from 'node:tls';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 process.env.NODE_ENV = 'test';
 delete process.env.DATABASE_URL;
 
@@ -127,6 +133,70 @@ test('transporte real conecta ao IP fixado e preserva Host e caminho originais',
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('HTTPS IP-pinned preserva SNI e valida o certificado pelo hostname original', async (t) => {
+  const diretorio = mkdtempSync(join(tmpdir(), 'brobond-webhook-tls-'));
+  const certPath = join(diretorio, 'cert.pem');
+  const keyPath = join(diretorio, 'key.pem');
+  try {
+    execFileSync('openssl', [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+      '-keyout', keyPath, '-out', certPath, '-days', '1',
+      '-subj', '/CN=hooks.example.test',
+      '-addext', 'subjectAltName=DNS:hooks.example.test',
+    ], { stdio: 'ignore' });
+  } catch {
+    rmSync(diretorio, { recursive: true, force: true });
+    t.skip('OpenSSL não está disponível para gerar o certificado efêmero de teste.');
+    return;
+  }
+
+  const cert = readFileSync(certPath);
+  const key = readFileSync(keyPath);
+  const caAnterior = globalAgent.options.ca;
+  globalAgent.options.ca = cert;
+  let sniRecebido = '';
+  let hostRecebido = '';
+  const server = createHttpsServer({ cert, key }, (req, res) => {
+    sniRecebido = (req.socket as TLSSocket).servername || '';
+    hostRecebido = String(req.headers.host || '');
+    res.end('tls-ok');
+  });
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const port = address.port;
+
+    const resposta = await conectarWebhookIpFixo(
+      new URL(`https://hooks.example.test:${port}/tls`),
+      '127.0.0.1',
+      { method: 'POST', headers: {}, body: '{}', signal: AbortSignal.timeout(1500) }
+    );
+    assert.equal(resposta.status, 200);
+    assert.equal(resposta.corpo, 'tls-ok');
+    assert.equal(sniRecebido, 'hooks.example.test');
+    assert.equal(hostRecebido, `hooks.example.test:${port}`);
+
+    await assert.rejects(
+      conectarWebhookIpFixo(
+        new URL(`https://wrong.example.test:${port}/tls`),
+        '127.0.0.1',
+        { method: 'GET', headers: {}, signal: AbortSignal.timeout(1500) }
+      ),
+      /certificate|hostname|altname/i
+    );
+  } finally {
+    globalAgent.options.ca = caAnterior;
+    server.closeAllConnections();
+    if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(diretorio, { recursive: true, force: true });
   }
 });
 
