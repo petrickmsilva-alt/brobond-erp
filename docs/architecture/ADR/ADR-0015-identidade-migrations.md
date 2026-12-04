@@ -51,7 +51,7 @@ renomear `0121_perf…` para `0122_…`?
 
 ## Emenda — 2026-12-04
 
-Os prefixos `0122`–`0134` já pertencem às migrations existentes e `0135` foi alocado a `0135_webhooks_preservar_historico.sql`. Qualquer futura reconciliação/rename de `0121_perf_busca_trigram_e_listagens.sql` deverá usar `0137` e continuar condicionada à evidência READ-ONLY de produção descrita acima.
+Os prefixos `0122`–`0134` já pertencem às migrations existentes e `0135` foi alocado a `0135_webhooks_preservar_historico.sql` e `0136` a `0136_wms_integridade_composta_multiempresa.sql`. Qualquer futura reconciliação/rename de `0121_perf_busca_trigram_e_listagens.sql` deverá usar `0137` e continuar condicionada à evidência READ-ONLY de produção descrita acima.
 
 ## Consequências
 
