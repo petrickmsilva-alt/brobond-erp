@@ -1,0 +1,111 @@
+// ============================================================================
+// SEGURANÇA MULTIEMPRESA — administração de contas e relatórios globais.
+// Contas com vínculos em múltiplas empresas não podem ser geridas por um admin
+// local, pois sessões, MFA e credenciais são compartilhados entre tenants.
+// ============================================================================
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+process.env.NODE_ENV = 'test';
+delete process.env.DATABASE_URL;
+
+const { RESOURCES } = await import('../src/resources');
+const { createRecord, getStore } = await import('../src/services');
+const {
+  resumoUsuarios,
+  atividadeUsuario,
+  sessoesUsuario,
+  forcarTrocaSenha,
+  obterPoliticaSenha,
+  certificacaoUsuarios,
+} = await import('../src/usuariosAdmin');
+const { ADMIN, garantirAdmin, reqDe, chamar, esperarErro } = await import('./_p1util');
+
+test('administração de contas respeita todos os tenants vinculados ao usuário', async () => {
+  await garantirAdmin();
+  const s = getStore();
+
+  const empresaB = await createRecord(RESOURCES.empresas, { nome: `USERS TENANT B ${Date.now()}` }, ADMIN);
+  const empresaBId = Number(empresaB.id);
+
+  const adminA = { ...ADMIN, perfil: 'admin' as const, empresa_id: 1, empresas: [1] };
+  const adminGlobal = {
+    ...ADMIN,
+    perfil: 'admin' as const,
+    empresa_id: 1,
+    empresa_sessao: 1,
+    empresas: [1, empresaBId],
+    pode_consolidar: true,
+    consolidar: true,
+  };
+
+  const usuarioB = await createRecord(
+    RESOURCES.usuarios,
+    { nome: 'Conta Tenant B', email: `conta-b-${Date.now()}@test.local`, perfil: 'gerente', ativo: true },
+    adminA
+  );
+  const usuarioBId = Number(usuarioB.id);
+  await s.update(RESOURCES.usuarios, usuarioBId, { empresa_id: empresaBId, senha_definida_em: new Date().toISOString(), trocar_senha: false });
+
+  const usuarioMulti = await createRecord(
+    RESOURCES.usuarios,
+    { nome: 'Conta Multiempresa', email: `conta-multi-${Date.now()}@test.local`, perfil: 'gerente', ativo: true },
+    adminA
+  );
+  const usuarioMultiId = Number(usuarioMulti.id);
+  await s.update(RESOURCES.usuarios, usuarioMultiId, { empresa_id: 1, senha_definida_em: new Date().toISOString(), trocar_senha: false });
+  await s.insert(RESOURCES.usuario_empresas, { usuario_id: usuarioMultiId, empresa_id: empresaBId });
+
+  // Admin local A não consulta ficha/sessões de conta pertencente a B.
+  await esperarErro(
+    () => chamar(atividadeUsuario, reqDe({}, { params: { id: usuarioBId }, user: adminA })),
+    404,
+    /Usuário não encontrado/i
+  );
+  await esperarErro(
+    () => chamar(sessoesUsuario, reqDe({}, { params: { id: usuarioBId }, user: adminA })),
+    404,
+    /Usuário não encontrado/i
+  );
+
+  // Mesmo com empresa padrão A, a conta multiempresa não pode ser administrada
+  // por um admin local: credenciais, MFA e sessões são compartilhados.
+  await esperarErro(
+    () => chamar(atividadeUsuario, reqDe({}, { params: { id: usuarioMultiId }, user: adminA })),
+    404,
+    /Usuário não encontrado/i
+  );
+  await esperarErro(
+    () => chamar(forcarTrocaSenha, reqDe({}, { params: { id: usuarioMultiId }, user: adminA })),
+    404,
+    /Usuário não encontrado/i
+  );
+  const antes = await s.findOneWhere(RESOURCES.usuarios, { id: usuarioMultiId });
+  assert.equal(antes?.trocar_senha, false, 'a tentativa local negada não altera credenciais');
+
+  // Painel, certificação e política são globais e não ficam visíveis ao admin local.
+  await esperarErro(() => chamar(resumoUsuarios, reqDe({}, { user: adminA })), 403, /consolidação.*ativação explícita/i);
+  await esperarErro(() => chamar(certificacaoUsuarios, reqDe({}, { user: adminA })), 403, /consolidação.*ativação explícita/i);
+  await esperarErro(() => chamar(obterPoliticaSenha, reqDe({}, { user: adminA })), 403, /consolidação.*ativação explícita/i);
+
+  // Administrador de grupo com consolidação ativa consegue administrar a conta
+  // multiempresa e consultar os relatórios globais.
+  const ficha = await chamar(atividadeUsuario, reqDe({}, { params: { id: usuarioMultiId }, user: adminGlobal }));
+  assert.equal(Number(ficha.usuario.id), usuarioMultiId);
+
+  const sessoes = await chamar(sessoesUsuario, reqDe({}, { params: { id: usuarioMultiId }, user: adminGlobal }));
+  assert.equal(Number(sessoes.usuario.id), usuarioMultiId);
+
+  await chamar(forcarTrocaSenha, reqDe({}, { params: { id: usuarioMultiId }, user: adminGlobal }));
+  const depois = await s.findOneWhere(RESOURCES.usuarios, { id: usuarioMultiId });
+  assert.equal(depois?.trocar_senha, true, 'admin de grupo consegue executar a ação autorizada');
+
+  const resumo = await chamar(resumoUsuarios, reqDe({}, { user: adminGlobal }));
+  assert.ok(resumo.totais.total >= 3);
+
+  const certificacao = await chamar(certificacaoUsuarios, reqDe({}, { user: adminGlobal }));
+  assert.ok(certificacao.total >= 3);
+
+  const politica = await chamar(obterPoliticaSenha, reqDe({}, { user: adminGlobal }));
+  assert.ok(politica.politica);
+});
