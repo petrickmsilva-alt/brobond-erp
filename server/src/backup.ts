@@ -100,7 +100,15 @@ async function planoDeRestauracao(pool: any, tabelas: string[]) {
     // A auto-FK hierárquica de locais não é um ciclo operacional: os pais
     // podem ser inseridos antes dos filhos. Diferir local_pai_id para NULL
     // quebraria o CHECK que exige pai em zonas/endereços.
-    if (e.filha !== e.mae && e.anulaveis.length && caminho(e.mae, e.filha)) {
+    // Auto-FKs anuláveis também precisam de duas fases: a ordem física do
+    // SELECT não é garantia de ordem pai→filho. Ex.: uma movimentação pode
+    // apontar para o lançamento de estorno que foi criado depois dela.
+    // locais.local_pai_id é a exceção: o CHECK de zona/endereço exige o pai
+    // já no INSERT, e o snapshot acima ordena locais por profundidade.
+    const autoFkAdiada = e.filha === e.mae &&
+      !(e.filha === 'locais' && e.anulaveis.includes('local_pai_id'));
+    const cicloEntreTabelas = e.filha !== e.mae && e.anulaveis.length && caminho(e.mae, e.filha);
+    if (e.anulaveis.length && (autoFkAdiada || cicloEntreTabelas)) {
       const cols = diferidas.get(e.filha) || new Set<string>();
       for (const c of e.anulaveis) cols.add(c);
       diferidas.set(e.filha, cols);
