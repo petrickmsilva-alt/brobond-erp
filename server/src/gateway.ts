@@ -1540,6 +1540,13 @@ function compararSegredoConstante(recebido: string, esperado: string): boolean {
 }
 /** POST /api/admin/financeiro/gateway/webhooks/processar — cron de retry. */
 export async function cronWebhooks(req: Request, res: Response) {
+  const actor = currentUser(req);
+  if (!actor || !Number.isSafeInteger(Number(actor.id)) || Number(actor.id) <= 0 || actor.perfil !== 'admin') {
+    throw new HttpError(403, 'Apenas administradores autenticados podem reprocessar webhooks.');
+  }
+  if (!escopoDoAtor(actor as unknown as AuthUser).consolidado) {
+    throw new HttpError(403, 'O retry global de webhooks exige administrador consolidado com visão consolidada explicitamente ativada.');
+  }
   // A rota já está atrás de requireAuth + requireRole('admin'); o Bearer do
   // cron é defesa em profundidade. Quando CRON_SECRET existe, a comparação é
   // em tempo constante (antes era `!==`, que vaza o prefixo por timing).
