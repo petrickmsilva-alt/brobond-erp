@@ -36,6 +36,26 @@ jobs:
       # divergir em silêncio (foi o que aconteceu: o install reescrevia o lock).
       - name: Instalar dependências
         run: npm ci
+      - name: Diagnóstico de vulnerabilidades npm (não bloqueante)
+        # Gera evidência detalhada sem aplicar upgrades automáticos nem alterar o lockfile.
+        # A remediação será feita por pacote, após avaliar compatibilidade e testes.
+        run: |
+          npm audit --json > /tmp/npm-audit.json || true
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const report = JSON.parse(fs.readFileSync('/tmp/npm-audit.json', 'utf8'));
+          console.log('NPM_AUDIT_METADATA', JSON.stringify(report.metadata?.vulnerabilities ?? {}));
+          for (const [name, item] of Object.entries(report.vulnerabilities ?? {})) {
+            console.log('NPM_AUDIT_FINDING', JSON.stringify({
+              name,
+              severity: item.severity,
+              isDirect: item.isDirect,
+              range: item.range,
+              via: item.via,
+              fixAvailable: item.fixAvailable,
+            }));
+          }
+          NODE
       - name: Typecheck (API)
         run: npm --prefix server run typecheck
       - name: Typecheck (front)
