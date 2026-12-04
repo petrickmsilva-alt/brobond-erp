@@ -61,11 +61,11 @@ Os itens abaixo permanecem abertos porque exigem inspeção adicional, testes de
 |---|---|---|
 | Backend | Revisão de rotas, validação, tratamento de erros e transações por domínio | Pendente |
 | Frontend/UX | Inventário visual e funcional de todas as telas, acessibilidade, responsividade e estados vazios/erro/loading | Pendente |
-| RBAC | Testes negativos por perfil, recurso e empresa em rotas HTTP e WebSocket | Pendente |
-| OAuth/conectores | Allowlist de hosts de API e callback; proteção contra SSRF e vazamento de tokens | Pendente |
+| RBAC | Testes negativos por perfil, recurso e empresa em rotas HTTP; WebSocket não existe mais no código ativo | Pendente |
+| OAuth/conectores | Validação de callback implementada nesta branch; allowlist dos hosts de API, segredos de webhook e homologação externa ainda pendentes | Parcial |
 | Banco | Integridade FK/índices, dual-track, rollback e execução integral das migrations em PostgreSQL descartável | Pendente |
 | Dependências | `npm audit`, dependências órfãs, duplicidade e compatibilidade Node 24 | Pendente |
-| Performance | Profiling de CPU/memória, consultas lentas, N+1, payload e concorrência | Pendente |
+| Performance | Worker de importação limitado a um lote simultâneo por processo; profiling de CPU/memória, consultas lentas, N+1, payload e carga ainda pendentes | Parcial |
 | Docker | Build e smoke do Dockerfile/Compose aplicável em ambiente isolado | Pendente |
 | CI | Execução de todos os gates no commit da branch e análise dos logs | Pendente |
 
@@ -82,3 +82,38 @@ A auditoria só poderá ser marcada como concluída quando:
 ## 7. Proteção da produção
 
 Esta rodada não alterou `main`, não executou deploy, não acessou o banco de produção, não alterou variáveis/segredos e não realizou operações em dados comerciais.
+
+## 8. Continuidade da auditoria — 2026-12-03
+
+### 8.1 Correções adicionais nesta branch
+
+| ID | Severidade | Evidência | Correção | Teste/evidência |
+|---|---|---|---|---|
+| AUD-OAUTH-001 | P2 — segurança/configuração | `resolveStaticRedirectUri` aceitava URLs explícitas sem validar caminho canônico, query/fragmento ou host privado; o diagnóstico de prontidão usava validação mais fraca | `app-url.ts` agora valida URLs estáticas e dinâmicas, rejeita host local/privado/reservado em produção e exige callback canônico; `connector.service.ts` usa o mesmo validador no readiness | Regressões adicionadas em `server/test/connectors.test.ts`; ainda sem execução observada |
+| AUD-PERF-001 | P1 — disponibilidade/performance | Poller de importação executado a cada 5 s podia chamar `processarProximoLoteImportacaoUniversal` novamente enquanto um lote anterior ainda rodava, sem limite local de concorrência | Worker agora aplica single-flight: no máximo um lote ativo por processo; coordenação distribuída por lease continua preservada | Teste PostgreSQL de concorrência adicionado em `server/test/pg-importacao-universal-lotes.test.ts`; ainda sem execução observada |
+| AUD-DEPLOY-001 | P2 — confiabilidade | `render.yaml` usava `npm install --include=dev`, diferente do CI, que instala pelo lockfile com `npm ci` | Build da Render agora usa `npm ci --include=dev` antes dos builds e do prune | Alteração estática conferida; build da Render não executado |
+| AUD-MAIL-001 | P2 — funcionalidade | `smtpConfigurado()` exigia `SMTP_PORT` embora o transporte tenha porta padrão | Porta opcional; exige host, usuário e senha | Testes unitários adicionados; ainda sem execução observada |
+
+### 8.2 Revalidação de findings históricos
+
+- A antiga configuração WebSocket citada como R-6 não existe mais no código ativo (`server/src/websocket.ts` não está presente na branch). O finding é histórico e não deve ser tratado como correção pendente.
+- O antigo R-9 de SMTP foi corrigido por AUD-MAIL-001.
+- A antiga vulnerabilidade de webhook do Mercado Livre sem segredo não está no estado descrito pelo relatório de 2026-11-03: o handler atual falha fechado quando o segredo não está configurado.
+- A antiga aceitação fail-open do webhook Mercado Pago também não corresponde ao código atual: a verificação sem segredo recusa a entrega.
+- Os riscos de duplicação de anúncios foram mitigados por atualização idempotente e controles de suspensão; a homologação real de marketplace continua pendente e não deve ser inferida dos testes locais.
+- A matriz histórica ainda registra R-7 (URLs base de APIs substituíveis por ambiente sem allowlist) e R-15 (contrato de autenticação Nuvemshop 2025-03 sem leitura externa conclusiva). Ambos permanecem no backlog desta auditoria.
+
+### 8.3 Performance — estado observado no código
+
+- `filaCargaComercial` e `filaImportacaoUniversal` fazem polling de 5 s; o worker de carga comercial já possui guarda local, e o worker de importação agora também possui single-flight.
+- `processarComercioAgendado` é chamado a cada 60 s e usa coordenação/lease para evitar execução concorrente duplicada.
+- O motor analítico `Meu Negócios` tem ciclo configurável por `NEGOCIOS_AUTO_REFRESH_MS`, padrão de 15 min; valor `0` desliga o ciclo. Não foi alterado sem medição de impacto na atualização dos indicadores.
+- A telemetria de frontend agrega amostras e só envia quando há dados na fila; o timer não dispara requisição vazia.
+- A instância Render permanece no plano `free` no blueprint. Cold start e fração de CPU são limitações de infraestrutura, não defeitos corrigíveis por remoção arbitrária de timers.
+
+### 8.4 Execução e limites atuais
+
+- O workflow `.github/workflows/ci.yml` foi localizado e contém typecheck, testes server/client, smoke, auditorias, builds e PostgreSQL 16.14.
+- A consulta de execuções do GitHub Actions para o head `05a46319e3edea3d28fe73b532282f0c967c95e5` retornou listas vazias para `push` e `pull_request`. Portanto, nenhum gate está comprovadamente verde nesta rodada.
+- O conector GitHub não fornece execução de comandos no terminal do projeto. `npm ci`, testes, lint, typecheck, build, `test:pg`, migrations e Docker continuam sem execução observada nesta sessão.
+- O inventário de performance e segurança permanece em andamento. Este documento é um relatório de continuidade, não a declaração de auditoria integral concluída.
