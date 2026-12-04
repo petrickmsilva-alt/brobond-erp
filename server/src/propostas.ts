@@ -440,7 +440,7 @@ export async function converterProposta(req: Request, res: Response) {
   const s = getStore();
   try {
     const resultado = await s.transaction(async (tx) => {
-      const proposta = assertRegistroDaEmpresa(R_PROPOSTA(), await s.get(R_PROPOSTA(), id, tx), escopo);
+      const proposta = assertRegistroDaEmpresaParaEscrita(R_PROPOSTA(), await s.get(R_PROPOSTA(), id, tx), escopo);
 
       // ---- IDEMPOTÊNCIA (camada 1): já convertida? devolve o MESMO pedido. ----
       if (Number(proposta.venda_id) > 0) {
