@@ -32,7 +32,6 @@ import { RESOURCES } from './resources';
 import { currentUser } from './auth';
 import { recalcularTotal } from './itens';
 import { gradeVendavelDaEmpresa } from './estoqueCanonico';
-import { normalizarOrigem } from './urlPublica';
 import { validarUrlLoja } from './commerce/woocommerce/registry';
 import { precoOficialDoErp, decidirPrecoItem } from './commerce/woocommerce/precoAutoridade';
 import { registrarDivergenciasPreco, registrarMinimoAtacadoRejeitado } from './commerce/woocommerce/reconciliacao';
