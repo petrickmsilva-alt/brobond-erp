@@ -601,8 +601,11 @@ async function destinoDaVenda(venda: Row, escopo: EscopoEmpresa, tx?: Tx): Promi
 async function volumesDaVenda(vendaId: number, escopo: EscopoEmpresa, tx?: Tx): Promise<{ volumes: VolumeFrete[]; valor: number; pesoTotal: number }> {
   const s = getStore();
   const itens = await s.list(getResource('itens_venda')!, { page: 1, pageSize: 1000, filter: { venda_id: vendaId, empresa_id: escopo.empresaId } }, tx);
-  const produtos = await s.list(getResource('produtos')!, { page: 1, pageSize: 20000, filter: { empresa_id: escopo.empresaId } }, tx);
-  const porId = new Map(produtos.rows.map((p) => [Number(p.id), p]));
+  const produtoIds = [...new Set(itens.rows
+    .map((item) => Number(item.produto_id))
+    .filter((id) => Number.isSafeInteger(id) && id > 0))];
+  const produtos = await s.findManyByIds(getResource('produtos')!, produtoIds, escopo.empresaId, tx);
+  const porId = new Map(produtos.map((p) => [Number(p.id), p]));
   let pesoTotal = 0;
   let valor = 0;
   const volumes: VolumeFrete[] = [];
