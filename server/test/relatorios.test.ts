@@ -275,8 +275,16 @@ test('fluxo profissional: convite → aceita → senha temporária de exibição
 
   // 3. Reautenticação do usuário (step-up) e senha temporária para outro usuário
   const ator = { id: Number(novo.id), name: 'Usuario Convite', perfil: 'admin' as const };
+  const sid = `relatorios-stepup-${novo.id}`;
+  await getStore().criarSessao({
+    id: sid,
+    usuario_id: Number(novo.id),
+    expira_em: new Date(Date.now() + 60 * 60_000).toISOString(),
+    ip: '198.51.100.20',
+    user_agent: 'relatorios.test',
+  });
   let r2 = mockRes();
-  await reautenticar(mockReq(ator, { senha: 'MinhaSenha#2026' }), r2.res);
+  await reautenticar({ ...mockReq(ator, { senha: 'MinhaSenha#2026' }), sid } as any, r2.res);
   assert.equal(r2.code(), 200, 'reautenticação com senha correta');
   const outro: any = await createRecord(RESOURCES.usuarios, { nome: 'Usuario Temp', email: 'usuario.temp@brobond.com.br', perfil: 'operador' }, ator);
   let r3 = mockRes();
