@@ -1663,6 +1663,8 @@ export type ProjecaoErpResultado = {
   itens: number;
   /** Itens operacionais rejeitados por apontarem para produto de outro tenant. */
   itensRejeitados?: number;
+  /** Conflitos de ID já ocupado por uma projeção de outra empresa. */
+  conflitosTenant?: number;
   /** Projeções marcadas `CANCELLED` (venda cancelada depois de faturada). */
   canceladas: number;
   /** Projeções órfãs removidas (venda deixou de ser venda). */
@@ -1727,6 +1729,7 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
   let canceladas = 0;
   let itensAfetados = 0;
   let itensRejeitados = 0;
+  let conflitosTenant = 0;
   const idsProjetados: string[] = [];
   const empresas = new Set<number>();
 
@@ -1740,6 +1743,11 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
     if (jaRepresentadas.has(vendaId)) continue;
     const status = statusErpParaSales(venda.status);
     const existente = memoria.vendas.find((v) => v.id === salesId);
+    if (existente && Number(existente.empresa_id) !== empresaId) {
+      // Nunca reatribuir em memória um ID analítico já pertencente a outro tenant.
+      conflitosTenant += 1;
+      continue;
+    }
 
     if (status === null) {
       if (existente) {
@@ -1820,7 +1828,8 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
 
   if (idsProjetados.length) await memRepo.recalcularMargens(idsProjetados);
   if (itensRejeitados) console.warn(`⚠️  Motor 1. MEU NEGÓCIOS: ${itensRejeitados} item(ns) de venda ignorado(s) por referência de produto fora da empresa.`);
-  return { vendas: idsProjetados.length, itens: itensAfetados, itensRejeitados, canceladas, removidas, empresas: empresas.size, idsProjetados };
+  if (conflitosTenant) console.warn(`⚠️  Motor 1. MEU NEGÓCIOS: ${conflitosTenant} projeção(ões) ignorada(s) por conflito de ID entre empresas.`);
+  return { vendas: idsProjetados.length, itens: itensAfetados, itensRejeitados, conflitosTenant, canceladas, removidas, empresas: empresas.size, idsProjetados };
 }
 
 /**
