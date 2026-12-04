@@ -260,7 +260,7 @@ describe('Endpoint de administração — quem pode mudar o endereço', () => {
     await emProducao(async () => {
       await limparEndereco();
       const { registrarReautenticacao, limparReautenticacao } = await import('../src/auth');
-      registrarReautenticacao(1);
+      registrarReautenticacao(1, 'test-session-1');
       try {
         const { res } = resFake();
         await assert.rejects(
