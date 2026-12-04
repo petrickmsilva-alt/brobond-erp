@@ -34,7 +34,7 @@ import { HttpError } from './errors';
 import { getResource, type Resource } from './resources';
 import { checkAccess, getStore } from './services';
 import { currentUser, exigirReautenticacao, type AuthUser } from './auth';
-import { aplicarFiltroEmpresa, assertRegistroDaEmpresa, escopoDoAtor, empresaDoRegistroAudit, empresaExplicitaAudit, type EscopoEmpresa } from './empresa';
+import { aplicarFiltroEmpresa, assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, escopoDoAtor, empresaDoRegistroAudit, empresaExplicitaAudit, type EscopoEmpresa } from './empresa';
 import { round2, diaISO } from './utils';
 import { calcularLiquido, efetuarBaixa } from './financeiro';
 import { registrarEstornoComissao } from './comissoes';
@@ -707,16 +707,16 @@ export async function criarCobranca(req: Request, res: Response) {
   // Vínculos opcionais validados no escopo (evita cobrar título alheio).
   let lancamento: Row | null = null;
   if (body.lancamento_id) {
-    lancamento = assertRegistroDaEmpresa(getResourceLancamentos(), await s.get(getResourceLancamentos(), Number(body.lancamento_id)), escopo);
+    lancamento = assertRegistroDaEmpresaParaEscrita(getResourceLancamentos(), await s.get(getResourceLancamentos(), Number(body.lancamento_id)), escopo);
     if (!['pendente'].includes(String(lancamento.status))) throw new HttpError(409, 'Só se cria cobrança para lançamento pendente.');
   }
   let venda: Row | null = null;
   if (body.venda_id) {
-    venda = assertRegistroDaEmpresa(getResource('vendas')!, await s.get(getResource('vendas')!, Number(body.venda_id)), escopo);
+    venda = assertRegistroDaEmpresaParaEscrita(getResource('vendas')!, await s.get(getResource('vendas')!, Number(body.venda_id)), escopo);
   }
   const contaId: number | null = body.conta_id ? Number(body.conta_id) : lancamento?.conta_id ? Number(lancamento.conta_id) : null;
   if (body.conta_id) {
-    assertRegistroDaEmpresa(getResource('contas_financeiras')!, await s.get(getResource('contas_financeiras')!, Number(body.conta_id)), escopo);
+    assertRegistroDaEmpresaParaEscrita(getResource('contas_financeiras')!, await s.get(getResource('contas_financeiras')!, Number(body.conta_id)), escopo);
   }
 
   const idempotencyKey = body.idempotency_key
@@ -779,7 +779,7 @@ export async function cancelarCobranca(req: Request, res: Response) {
   checkAccess(getResourceLancamentos(), actor, 'update');
   const escopo = escopoDoAtor(actor as unknown as AuthUser);
   const s = getStore();
-  const row = assertRegistroDaEmpresa(R_GATEWAY_COBRANCAS, await s.get(R_GATEWAY_COBRANCAS, Number(req.params.id)), escopo);
+  const row = assertRegistroDaEmpresaParaEscrita(R_GATEWAY_COBRANCAS, await s.get(R_GATEWAY_COBRANCAS, Number(req.params.id)), escopo);
   const { R_INTENTS } = await import('../../modules/payments/infrastructure/resources');
   const intent = await s.findOneWhere(R_INTENTS,{empresa_id:escopo.empresaId,cobranca_id:Number(row.id)});
   if(intent){const {paymentEngine}=await import('../../modules/payments/orchestration/payment-orchestrator');res.json(await paymentEngine.mutate(escopo.empresaId,Number(intent.id),'cancel',String(req.get('Idempotency-Key')||'')));return;}
@@ -870,7 +870,7 @@ export async function estornarCobranca(req: Request, res: Response) {
   checkAccess(getResourceLancamentos(), actor, 'update');
   const escopo = escopoDoAtor(actor as unknown as AuthUser);
   const s = getStore();
-  const row = assertRegistroDaEmpresa(R_GATEWAY_COBRANCAS, await s.get(R_GATEWAY_COBRANCAS, Number(req.params.id)), escopo);
+  const row = assertRegistroDaEmpresaParaEscrita(R_GATEWAY_COBRANCAS, await s.get(R_GATEWAY_COBRANCAS, Number(req.params.id)), escopo);
   const { R_INTENTS } = await import('../../modules/payments/infrastructure/resources');
   const intent = await s.findOneWhere(R_INTENTS,{empresa_id:escopo.empresaId,cobranca_id:Number(row.id)});
   if(intent){const {paymentEngine}=await import('../../modules/payments/orchestration/payment-orchestrator');res.json(await paymentEngine.mutate(escopo.empresaId,Number(intent.id),'refund',String(req.get('Idempotency-Key')||''),req.body?.valor!=null?Math.round(Number(req.body.valor)*100):undefined));return;}
@@ -1518,7 +1518,7 @@ export async function reprocessarEvento(req: Request, res: Response) {
   checkAccess(getResourceLancamentos(), actor, 'update');
   const escopo = escopoDoAtor(actor as unknown as AuthUser);
   const s = getStore();
-  const evento = assertRegistroDaEmpresa(R_GATEWAY_WEBHOOK_EVENTS, await s.get(R_GATEWAY_WEBHOOK_EVENTS, Number(req.params.id)), escopo);
+  const evento = assertRegistroDaEmpresaParaEscrita(R_GATEWAY_WEBHOOK_EVENTS, await s.get(R_GATEWAY_WEBHOOK_EVENTS, Number(req.params.id)), escopo);
   if (['processado', 'ignorado'].includes(String(evento.status))) {
     throw new HttpError(409, `Evento já ${String(evento.status)} — nada para reprocessar.`);
   }
