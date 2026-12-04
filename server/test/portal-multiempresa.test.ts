@@ -108,7 +108,7 @@ before(async () => {
     exibir_site: true,
   });
   produtoA = Number(a.id);
-  const tamanho = await store.insert(RESOURCES.tamanhos, { codigo: `M-${Date.now()}`, descricao: 'Tamanho de teste', ordem: 1 });
+  const tamanho = await store.insert(RESOURCES.tamanhos, { codigo: `M${String(Date.now()).slice(-8)}`, descricao: 'Tamanho de teste', ordem: 1 });
   tamanhoId = Number(tamanho.id);
 
   const b = await store.insert(RESOURCES.produtos, {
