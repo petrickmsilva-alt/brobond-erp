@@ -138,15 +138,16 @@ export async function portalPedidoDetalhe(req: Request, res: Response) {
     empresa_id: empresaId,
   });
   if (!venda) throw new HttpError(404, 'Pedido não encontrado.');
-  const [itens, produtos, tamanhos, decisoes] = await Promise.all([
+  const [itens, tamanhos, decisoes] = await Promise.all([
     s.list(RESOURCES.itens_venda, { page: 1, pageSize: 500, filter: { venda_id: pedidoId, empresa_id: empresaId } }),
-    s.list(RESOURCES.produtos, { page: 1, pageSize: 2000, filter: { empresa_id: empresaId } }),
     s.list(RESOURCES.tamanhos, { page: 1, pageSize: 200 }),
     s.list(RESOURCES.cotacao_decisoes, { page: 1, pageSize: 100, filter: { venda_id: pedidoId }, sort: 'criado_em', dir: 'desc' }),
   ]);
-  await attachImages(RESOURCES.produtos, produtos.rows);
+  const produtoIds = [...new Set(itens.rows.map((item) => Number(item.produto_id)).filter((id) => Number.isSafeInteger(id) && id > 0))];
+  const produtos = await s.findManyByIds(RESOURCES.produtos, produtoIds, empresaId);
+  await attachImages(RESOURCES.produtos, produtos);
   const tam = new Map(tamanhos.rows.map((t) => [Number(t.id), String(t.codigo || '')]));
-  const prod = new Map(produtos.rows.map((p) => [Number(p.id), p]));
+  const prod = new Map(produtos.map((p) => [Number(p.id), p]));
   const linhas = itens.rows.map((it) => { const p = prod.get(Number(it.produto_id)); return { produto_id: Number(it.produto_id), produto: p ? labelOf(RESOURCES.produtos, p) : `#${it.produto_id}`, sku: p?.sku || '', tamanho_id: Number(it.tamanho_id), tamanho: tam.get(Number(it.tamanho_id)) || '', quantidade: Number(it.quantidade || 0), preco_unitario: Number(it.preco_unitario || 0), desconto_pct: Number(it.desconto_pct || 0), subtotal: Number(it.subtotal || 0), foto: p?.foto_url || null }; });
   res.json({ id: pedidoId, data: diaISO(venda.data), status: String(venda.status), status_label: statusLabels[String(venda.status)] || venda.status, total: Number(venda.total || 0), frete: Number(venda.frete || 0), desconto: Number(venda.desconto || 0), previsao_entrega: venda.previsao_entrega || null, condicao_pagamento: venda.condicao_pagamento || null, observacoes: venda.observacoes || null, pode_decidir: venda.status === 'cotacao', itens: linhas, documentos: [
     venda.nfe_numero ? { tipo: 'NF-e', referencia: String(venda.nfe_numero) } : null,
@@ -176,12 +177,9 @@ export async function decidirCotacao(req: Request, res: Response) {
       pageSize: 500,
       filter: { venda_id: id, empresa_id: empresaId },
     }, tx);
-    const produtos = await s.list(RESOURCES.produtos, {
-      page: 1,
-      pageSize: 5000,
-      filter: { empresa_id: empresaId },
-    }, tx);
-    const produtosPermitidos = new Set(produtos.rows.map((produto) => Number(produto.id)));
+    const produtoIds = [...new Set(itens.rows.map((item) => Number(item.produto_id)).filter((produtoId) => Number.isSafeInteger(produtoId) && produtoId > 0))];
+    const produtos = await s.findManyByIds(RESOURCES.produtos, produtoIds, empresaId, tx);
+    const produtosPermitidos = new Set(produtos.map((produto) => Number(produto.id)));
     if (itens.rows.some((item) => !produtosPermitidos.has(Number(item.produto_id)))) {
       throw new HttpError(409, 'Esta cotação contém produto fora da empresa vinculada ao seu acesso. Solicite a revisão do pedido.');
     }
@@ -256,12 +254,9 @@ export async function recomprarPedido(req: Request, res: Response) {
     filter: { venda_id: originalId, empresa_id: empresaId },
   });
   if (!itens.rows.length) throw new HttpError(409, 'O pedido não possui itens para recompra.');
-  const produtos = await s.list(RESOURCES.produtos, {
-    page: 1,
-    pageSize: 5000,
-    filter: { empresa_id: empresaId },
-  });
-  const porId = new Map(produtos.rows.map((p) => [Number(p.id), p]));
+  const produtoIds = [...new Set(itens.rows.map((item) => Number(item.produto_id)).filter((produtoId) => Number.isSafeInteger(produtoId) && produtoId > 0))];
+  const produtos = await s.findManyByIds(RESOURCES.produtos, produtoIds, empresaId);
+  const porId = new Map(produtos.map((p) => [Number(p.id), p]));
   const novo = await s.transaction(async (tx) => {
     const venda = await s.insert(RESOURCES.vendas, {
       empresa_id: empresaId,
