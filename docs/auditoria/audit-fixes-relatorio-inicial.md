@@ -242,3 +242,31 @@ Foi adicionado ao workflow um passo não bloqueante que executa `npm audit --jso
 | ID | Severidade | Evidência | Correção/estado |
 |---|---|---|---|
 | AUD-TENANT-001 | P1 — isolamento multiempresa no frontend | `client/src/lib/api.ts` coalescia GETs usando somente método+caminho. O CompanySwitcher troca o JWT (claim `emp`) ao mudar de empresa; uma leitura iniciada em A ainda em voo podia ser compartilhada com a mesma rota iniciada depois da troca para B | Chave de coalescing agora inclui o contexto Authorization efetivo e headers da requisição, além de método/caminho. Teste mantém duas requisições em voo com tokens A/B, verifica dois fetches e respostas isoladas. Ainda aguarda CI no head atual |
+
+
+### 9.14 Detalhamento do npm audit — lockfile raiz
+
+Execução do CI #1336 (commit `504bfde5ce128eabc1abefabe747c112c3c52a21`) confirmou **16 findings: 13 moderate, 2 high, 1 critical**. Pacotes/versões instalados no lockfile e caminhos reportados:
+
+| Pacote | Versão instalada | Severidade reportada | Origem/observação |
+|---|---:|---|---|
+| `cross-spawn` | 7.0.6 | Critical + High | Dependência do ESLint; advisories de command/argument injection em Windows; correção sem major disponível |
+| `ws` | 8.22.0 | High | Dependência de jsdom; DoS por respostas pong automáticas sem limite; correção sem major disponível |
+| `react-router` | 6.30.6 | High + Moderate | Transitivo de `react-router-dom`; open redirect, constructor injection em SSR hydration e ReDoS; npm propõe `react-router-dom@7.18.7` (major) |
+| `react-router-dom` | 6.30.6 | Moderate | Dependência direta do client; a remediação reportada acompanha a major 7 |
+| `@typescript-eslint/eslint-plugin` | 8.69.0 | Moderate | Dependência direta da raiz; advisories transitivos de type-utils/utils |
+| `@typescript-eslint/parser` | 8.69.0 | Moderate | Dependência direta da raiz; advisory via typescript-estree |
+| `@typescript-eslint/type-utils` | 8.69.0 | Moderate | Transitivo do plugin |
+| `@typescript-eslint/typescript-estree` | 8.69.0 | Moderate | Transitivo; depende de minimatch |
+| `@typescript-eslint/utils` | 8.69.0 | Moderate | Transitivo do plugin/parser |
+| `exceljs` | 4.4.0 | Moderate | Dependência direta do server; advisory via uuid; npm sugere downgrade para 3.4.0, não aprovado sem avaliar compatibilidade |
+| `uuid` | 8.3.2 | Moderate | Transitivo de exceljs; range vulnerável abaixo de 11.1.1 |
+| `glob` | 11.1.0 (Workbox) | Moderate | Transitivo de workbox-build; advisory requer versão corrigida 13.0.7 ou superior |
+| `minimatch` | 10.2.6 | Moderate | Transitivo de typescript-estree/Workbox; range vulnerável até 11.0.7 |
+| `terser` | 5.51.2 | Moderate | Transitivo de @rollup/plugin-terser; correção 5.51.3 |
+| `vite-plugin-pwa` | 1.3.0 | Moderate | Dependência direta do client; advisory herdado de workbox-build/glob; npm sugere downgrade para 1.1.0 |
+| `workbox-build` | 7.4.1 | Moderate | Transitivo de vite-plugin-pwa; depende de glob vulnerável |
+
+**Remediação segura em andamento:** adicionado passo no CI que executa `npm audit fix --package-lock-only --ignore-scripts` somente no runner descartável, depois dos testes, e publica o lockfile proposto como artefato de 3 dias. Isso não altera `package.json`, branch ou lockfile versionado. O artefato será revisado e só então aplicado manualmente; major upgrades e downgrades não serão aceitos sem testes.
+
+**Observação:** o relatório JSON foi coletado no commit 504bfde; a lista e as versões serão reavaliadas após o próximo CI, pois o lockfile pode mudar durante a remediação.
