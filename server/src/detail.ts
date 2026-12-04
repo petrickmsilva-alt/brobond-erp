@@ -70,9 +70,17 @@ export async function productDetail(req: Request, res: Response) {
     : tamanhos.rows
         .filter((t) => sizesUsed.has(Number(t.id)) || estoques.rows.length === 0)
         .map((t) => ({ id: Number(t.id), codigo: String(t.codigo) }));
+  // Indexa as células uma vez. A busca find() dentro de locais × tamanhos
+  // varria todo o estoque para cada célula (O(L×T×E)).
+  const estoquePorCelula = new Map<string, (typeof estoques.rows)[number]>();
+  for (const item of estoques.rows) {
+    const chave = `${String(item.local || 'loja')}\u0000${Number(item.tamanho_id)}`;
+    // Preserva o comportamento anterior de find(): primeira linha vence.
+    if (!estoquePorCelula.has(chave)) estoquePorCelula.set(chave, item);
+  }
   const grade = locais.map((local) => {
     const celulas = colunas.map((c) => {
-      const e = estoques.rows.find((x) => String(x.local || 'loja') === local && Number(x.tamanho_id) === c.id);
+      const e = estoquePorCelula.get(`${local}\u0000${c.id}`);
       return { tamanho_id: c.id, quantidade: e ? Number(e.quantidade) : 0, estoque_min: e ? Number(e.estoque_min || 0) : 0, estoque_id: e ? Number(e.id) : null };
     });
     return { local, celulas, total: celulas.reduce((a, c) => a + c.quantidade, 0) };
