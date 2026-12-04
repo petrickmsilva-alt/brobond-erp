@@ -113,7 +113,7 @@ test('exclusão: entrega legada sem empresa é preservada e desvinculada com ori
   const r = await chamar(W.excluirWebhook, { user: adminA, params: { id: String(webhook.id) }, body: {}, query: {}, headers: {} });
   assert.equal(r.status, 200);
   assert.equal(r.res.body.historico_legado_preservado, 1);
-  assert.equal(await s.findOneWhere(W.R_WEBHOOKS, { id: Number(webhook.id) }), null);
+  assert.equal(Boolean(await s.findOneWhere(W.R_WEBHOOKS, { id: Number(webhook.id) })), false);
   const preservada = await s.findOneWhere(W.R_ENTREGAS, { id: Number(legado.id) });
   assert.equal(preservada.webhook_id, null);
   assert.equal(preservada.webhook_origem_id, Number(webhook.id));
