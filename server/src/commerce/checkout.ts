@@ -26,7 +26,7 @@ import { escopoDeSistema } from '../empresa';
 import { resolverPrecoComercial } from './motorPrecos';
 import { getResource } from '../resources';
 import { paymentEngine } from '../../../modules/payments/orchestration/payment-orchestrator';
-import { availableMethods, candidates } from '../../../modules/payments/application/configuration';
+import { candidates } from '../../../modules/payments/application/configuration';
 import { METHODS, type PaymentMethod } from '../../../modules/payments/domain/payment';
 import { criarReservaInterna, liberarReservaInterna } from '../estoqueTransferencia';
 import { saldoVendavel } from '../estoqueCanonico';
