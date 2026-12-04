@@ -117,3 +117,30 @@ Esta rodada não alterou `main`, não executou deploy, não acessou o banco de p
 - A consulta de execuções do GitHub Actions para o head `05a46319e3edea3d28fe73b532282f0c967c95e5` retornou listas vazias para `push` e `pull_request`. Portanto, nenhum gate está comprovadamente verde nesta rodada.
 - O conector GitHub não fornece execução de comandos no terminal do projeto. `npm ci`, testes, lint, typecheck, build, `test:pg`, migrations e Docker continuam sem execução observada nesta sessão.
 - O inventário de performance e segurança permanece em andamento. Este documento é um relatório de continuidade, não a declaração de auditoria integral concluída.
+### 8.5 Finding crítico de retenção de histórico comercial
+
+| ID | Severidade | Evidência | Estado |
+|---|---|---|---|
+| AUD-DATA-001 | P0 — integridade/retenção de dados | `db/migrations/0014_drop_shopee_and_tiktok_connectors.sql` apaga `sale_items` e `sales` dos canais SHOPEE/TIKTOK antes de recriar `sale_channel`; também apaga eventos, estados OAuth e registros de conectores. A migration é aplicada pelo runner versionado no boot quando ainda não consta em `schema_migrations`. | **Não corrigido nesta branch.** Não editar migration histórica sem saber se já foi aplicada; não executar rollback nem alterar dados. Estado da produção e volume afetado não verificados. |
+
+**Interpretação:** a decisão de desativar os conectores Shopee/TikTok não demonstra, por si só, autorização para apagar vendas históricas e seus itens. A remoção de credenciais/conectores pode ser necessária; a exclusão de registros financeiros é uma operação diferente e potencialmente irreversível.
+
+**Próximo procedimento seguro (somente leitura até aprovação):**
+1. Consultar em produção se `0014_drop_shopee_and_tiktok_connectors.sql` consta em `schema_migrations` e registrar a data de aplicação.
+2. Se ainda não aplicada e os enums antigos existirem, bloquear a execução automática até decisão sobre preservação/mapeamento das vendas históricas.
+3. Se já aplicada, localizar backup/branch do banco anterior à migration e restaurá-lo em banco isolado para comparar `sales`, `sale_items` e trilhas dos conectores.
+4. Não restaurar backup diretamente sobre produção. Qualquer recuperação deve reconciliar IDs, referências, pagamentos e estoque, com plano de reversão e autorização expressa.
+
+**Consulta de verificação (somente leitura; não executar antes de confirmar o nome real da tabela de histórico de migrations):**
+
+```sql
+SELECT id FROM schema_migrations
+WHERE id = '0014_drop_shopee_and_tiktok_connectors.sql';
+
+SELECT channel::text AS canal, count(*) AS registros
+FROM sales
+GROUP BY channel::text
+ORDER BY channel::text;
+```
+
+Não foi consultado banco de produção, não foi executada esta consulta e nenhum dado foi alterado. A auditoria não pode ser considerada concluída enquanto AUD-DATA-001 não tiver evidência de estado e decisão formal.
