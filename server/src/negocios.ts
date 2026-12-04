@@ -1812,16 +1812,28 @@ async function projetarVendasErpMemoria(escopo: number[] | null): Promise<Projec
  * Sincroniza `vendas` → `sales` (idempotente; `ids` limita a vendas específicas).
  * Com PostgreSQL roda numa transação; o ciclo do motor chama sem `ids`.
  */
-export async function projetarVendasErp(ids?: number[]): Promise<ProjecaoErpResultado> {
+export async function projetarVendasErp(ids?: number[], empresaId?: number): Promise<ProjecaoErpResultado> {
   const escopo = ids && ids.length ? [...new Set(ids.filter((n) => Number.isInteger(n) && n > 0))] : null;
+  const tenantId = empresaId === undefined ? null : Number(empresaId);
+  if (tenantId !== null && (!Number.isSafeInteger(tenantId) || tenantId <= 0)) throw new HttpError(400, 'Empresa inválida para projeção.');
   if (!hasDatabaseUrl()) return projetarVendasErpMemoria(escopo);
 
-  const filtroVendas = escopo ? 'AND v.id = ANY($1::int[])' : '';
   const idsTexto = escopo ? escopo.map((id) => `${ERP_ID_PREFIXO_VENDA}${id}`) : null;
-  const filtroProjecao = idsTexto ? 'AND s.id = ANY($1::text[])' : '';
+  const filtrosVendas = [
+    escopo ? 'AND v.id = ANY($1::int[])' : '',
+    tenantId !== null ? `AND v.empresa_id = ${escopo ? 2 : 1}` : '',
+  ].filter(Boolean);
+  const filtroVendas = filtrosVendas.length ? filtrosVendas.join('\\n         ') : '';
+  const filtrosProjecao = [
+    idsTexto ? 'AND s.id = ANY($1::text[])' : '',
+    tenantId !== null ? `AND s.empresa_id = ${idsTexto ? 2 : 1}` : '',
+  ].filter(Boolean);
+  const filtroProjecao = filtrosProjecao.length ? filtrosProjecao.join('\\n         ') : '';
+  const paramsVendas: unknown[] = [...(escopo ? [escopo] : []), ...(tenantId !== null ? [tenantId] : [])];
+  const paramsProjecao: unknown[] = [...(idsTexto ? [idsTexto] : []), ...(tenantId !== null ? [tenantId] : [])];
 
   return withTransaction(async (tx) => {
-    const params: unknown[] = escopo ? [escopo] : [];
+    const params: unknown[] = paramsVendas;
 
     // 1) Vendas faturadas/entregues → linhas PAID do namespace `erp:`.
     //    O responsável (`usuario_id`, NOT NULL no schema do Commerce) é o
@@ -1927,7 +1939,7 @@ export async function projetarVendasErp(ids?: number[]): Promise<ProjecaoErpResu
             WHERE '${ERP_ID_PREFIXO_VENDA}' || v.id = s.id
               AND v.status = 'cancelada'
          )`,
-      idsTexto ? [idsTexto] : []
+      paramsProjecao
     );
 
     // 4) Projeção órfã (venda que deixou de ser venda) é removida.
@@ -1983,15 +1995,23 @@ export function agendarProjecaoVendasErp(vendaId: number, empresaId: number): vo
     vendasErpPendentes.clear();
     if (!pendentes.length) return;
     void (async () => {
-      try {
-        const repo = repoNegocios();
-        for (const [tenantId, saleIds] of pendentes) {
-          const projecao = await projetarVendasErp([...saleIds]);
+      const repo = repoNegocios();
+      for (const [tenantId, saleIds] of pendentes) {
+        try {
+          // O tenant entra também no SQL da projeção; não basta agrupar IDs
+          // antes do processamento, pois um evento malformado não pode
+          // materializar uma venda de outra empresa.
+          const projecao = await projetarVendasErp([...saleIds], tenantId);
           if (projecao.idsProjetados.length) await repo.recalcularMargens(projecao.idsProjetados, tenantId);
           await repo.recalcularCurvaABC(undefined, tenantId);
+        } catch (e) {
+          // Falha de uma empresa não interrompe as demais. Mantém seus IDs
+          // pendentes para a próxima notificação ou ciclo completo.
+          const retry = vendasErpPendentes.get(tenantId) ?? new Set<number>();
+          for (const id of saleIds) retry.add(id);
+          vendasErpPendentes.set(tenantId, retry);
+          console.warn(`⚠️  Motor 1. MEU NEGÓCIOS: projeção da Empresa ${tenantId} falhou —`, e instanceof Error ? e.message : e);
         }
-      } catch (e) {
-        console.warn('⚠️  Motor 1. MEU NEGÓCIOS: projeção da venda do ERP falhou —', e instanceof Error ? e.message : e);
       }
     })();
   }, 3_000);
@@ -2043,14 +2063,18 @@ export function agendarRecalculo(ids: string[], empresaId: number): void {
     vendasPendentes.clear();
     if (!pendentes.length) return;
     void (async () => {
-      try {
-        const repo = repoNegocios();
-        for (const [tenantId, saleIds] of pendentes) {
+      const repo = repoNegocios();
+      for (const [tenantId, saleIds] of pendentes) {
+        try {
           await repo.recalcularMargens([...saleIds], tenantId);
           await repo.recalcularCurvaABC(undefined, tenantId);
+        } catch (e) {
+          // A falha em um tenant não descarta nem bloqueia o lote dos demais.
+          const retry = vendasPendentes.get(tenantId) ?? new Set<string>();
+          for (const id of saleIds) retry.add(id);
+          vendasPendentes.set(tenantId, retry);
+          console.warn(`⚠️  Motor 1. MEU NEGÓCIOS: recálculo da Empresa ${tenantId} falhou —`, e instanceof Error ? e.message : e);
         }
-      } catch (e) {
-        console.warn('⚠️  Motor 1. MEU NEGÓCIOS: recálculo pós-ingestão falhou —', e instanceof Error ? e.message : e);
       }
     })();
   }, 5_000);
