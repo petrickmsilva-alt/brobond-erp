@@ -10115,6 +10115,7 @@ DECLARE
   incompatibilidades BIGINT;
 BEGIN
   LOCK TABLE sale_items IN SHARE ROW EXCLUSIVE MODE;
+  LOCK TABLE produtos IN SHARE ROW EXCLUSIVE MODE;
   SELECT COUNT(*) INTO incompatibilidades
     FROM sale_items si
     JOIN sales s ON s.id = si.sale_id
