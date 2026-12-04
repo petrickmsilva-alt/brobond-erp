@@ -11,7 +11,7 @@ import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { currentUser } from './auth';
 import { checkAccess, escopoDe, getStore, resolveLocal, validarTamanhoNaGrade } from './services';
-import { assertRegistroDaEmpresa, type EscopoEmpresa, empresaDoRegistroAudit } from './empresa';
+import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, type EscopoEmpresa, empresaDoRegistroAudit } from './empresa';
 import { getResource } from './resources';
 import { parseId } from './validate';
 import type { Row } from './store';
