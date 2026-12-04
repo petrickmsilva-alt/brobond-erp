@@ -186,3 +186,10 @@ Foi adicionado ao workflow um passo não bloqueante que executa `npm audit --jso
 - O PR CI #1270 divergiu e falhou apenas no teste de cifra descrito em AUD-TEST-001; PostgreSQL passou.
 - Foram adicionados commits posteriores para corrigir o fixture e enriquecer o diagnóstico de npm audit. A consulta por execuções para esses commits retornou listas vazias.
 - Portanto, o estado correto é: **baseline técnico forte aprovado no commit de referência; validação do head atual pendente**.
+
+
+### 9.6 Nova finding — HTML injection em relatórios agendados
+
+| ID | Severidade | Evidência | Correção/estado |
+|---|---|---|---|
+| AUD-XSS-002 | P2 — injeção HTML em e-mail | `server/src/scheduled.ts` interpolava nomes de produtos/insumos, locais de estoque e status em tabelas HTML enviadas por e-mail sem escapar os valores. Um usuário com permissão de cadastro poderia inserir markup que seria interpretado pelo cliente de e-mail | Adicionada `escaparHtmlRelatorio` e aplicada em todos os campos textuais originados dos cadastros nos relatórios de posição, alertas e vendas. Teste de regressão injeta `<img src=x onerror=alert(1)>` em nome/local e verifica saída escapada. Correção commitada; ainda aguarda execução no CI do head atual |
