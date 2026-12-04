@@ -6,6 +6,7 @@ DO $$
 DECLARE
   incompatibilidades BIGINT;
 BEGIN
+  LOCK TABLE sale_items IN SHARE ROW EXCLUSIVE MODE;
   SELECT COUNT(*) INTO incompatibilidades
     FROM sale_items si
     JOIN sales s ON s.id = si.sale_id
@@ -34,7 +35,7 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  SELECT empresa_id INTO empresa_produto FROM produtos WHERE id = NEW.product_id;
+  SELECT empresa_id INTO empresa_produto FROM produtos WHERE id = NEW.product_id FOR SHARE;
   IF FOUND AND empresa_venda IS DISTINCT FROM empresa_produto THEN
     RAISE SQLSTATE '23514'
       USING MESSAGE = 'Produto do item não pertence à empresa da venda.', CONSTRAINT = 'sale_items_product_tenant_check';
@@ -47,6 +48,26 @@ DROP TRIGGER IF EXISTS trg_sale_items_tenant_guard ON sale_items;
 CREATE TRIGGER trg_sale_items_tenant_guard
   BEFORE INSERT OR UPDATE OF sale_id, product_id ON sale_items
   FOR EACH ROW EXECUTE FUNCTION brobond_validar_sale_item_tenant();
+
+-- Impede mover um produto para outra empresa enquanto houver vendas
+-- analíticas que o referenciem. O FOR SHARE no trigger de sale_items e o lock
+-- exclusivo implícito do UPDATE serializam as duas direções da corrida.
+CREATE OR REPLACE FUNCTION brobond_validar_produto_sale_items_tenant_update() RETURNS trigger AS $
+BEGIN
+  IF NEW.empresa_id IS DISTINCT FROM OLD.empresa_id THEN
+    IF EXISTS (SELECT 1 FROM sale_items WHERE product_id = OLD.id) THEN
+      RAISE SQLSTATE '23514'
+        USING MESSAGE = 'O produto não pode mudar de empresa enquanto estiver referenciado por itens de venda.', CONSTRAINT = 'produtos_sale_items_tenant_update_check';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_produtos_sale_items_tenant_update_guard ON produtos;
+CREATE TRIGGER trg_produtos_sale_items_tenant_update_guard
+  BEFORE UPDATE OF empresa_id ON produtos
+  FOR EACH ROW EXECUTE FUNCTION brobond_validar_produto_sale_items_tenant_update();
 
 -- Impede reatribuir o cabeçalho de uma venda para outro tenant quando já
 -- existem itens cujo produto pertence à empresa original.
