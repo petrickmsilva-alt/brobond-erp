@@ -670,7 +670,7 @@ describe('Política de senha configurável (Onda 4)', () => {
     const { obterPoliticaSenha, salvarPoliticaSenha } = await import('../src/usuariosAdmin');
     const { POLITICA_SENHA_PADRAO, salvarPolitica } = await import('../src/politicaSenha');
     const admin = await criarComSenha('admin', 'PolAdm#1000x');
-    const ator = await reauthComo(admin.row, 'PolAdm#1000x');
+    const ator = { ...(await reauthComo(admin.row, 'PolAdm#1000x')), empresa_id: 1, empresa_sessao: 1, empresas: [1], pode_consolidar: true, consolidar: true } as any;
 
     const rGet = mockRes();
     await obterPoliticaSenha(mockReq(ator), rGet.res);
@@ -691,7 +691,7 @@ describe('Política de senha configurável (Onda 4)', () => {
     assert.equal(rPut.payload().politica.exigir_numero, true);
 
     const outro = await criarComSenha('admin', 'PolOutro#1000x');
-    const fresco = { id: Number(outro.row.id), name: String(outro.row.nome), perfil: 'admin' as const };
+    const fresco = { id: Number(outro.row.id), name: String(outro.row.nome), perfil: 'admin' as const, empresa_id: 1, empresa_sessao: 1, empresas: [1], pode_consolidar: true, consolidar: true };
     await assert.rejects(
       () => salvarPoliticaSenha(mockReq(fresco, { tamanho_minimo: 10 }), mockRes().res),
       (e: any) => e.code === 'reauth_necessaria',
