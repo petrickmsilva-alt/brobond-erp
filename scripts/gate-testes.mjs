@@ -24,6 +24,9 @@ import path from 'node:path';
 export const TESTES_OBRIGATORIOS_AUTORIZACAO = [
   'server/test/aud-01-alertas-transicoes-http.test.ts',
   'server/test/sec-01-carteira-customer-platform-http.test.ts',
+  'server/test/multiempresa-p1.test.ts',
+  'server/test/portal-multiempresa.test.ts',
+  'server/test/chat-multiempresa.test.ts',
 ];
 
 /** Resumo de uma execução do runner. */
