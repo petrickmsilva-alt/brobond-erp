@@ -49,9 +49,10 @@
  * Reconciliação futura (exige evidência de produção + autorização do Diretor):
  *   a. consulta READ-ONLY em produção: SELECT id FROM schema_migrations WHERE id LIKE '0121%';
  *   b. se '0121_perf_busca_trigram_e_listagens.sql' estiver registrada:
- *      migration aditiva que faz INSERT ... SELECT do id novo ('0122_...')
+ *      migration aditiva que faz INSERT ... SELECT do id novo ('0124_...')
  *      quando o id antigo existir (ON CONFLICT DO NOTHING), e SÓ ENTÃO o
- *      rename do arquivo na mesma release;
+ *      rename do arquivo na mesma release. Como 0122 e 0123 foram alocados
+ *      posteriormente, a reconciliação futura deverá usar 0124;
  *   c. se NÃO estiver registrada: rename simples é seguro (nunca aplicou);
  *   d. remover a entrada desta lista junto com o rename.
  * Enquanto (a) não for possível, a colisão permanece registrada aqui.
