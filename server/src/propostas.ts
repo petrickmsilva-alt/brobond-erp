@@ -338,7 +338,7 @@ export async function reescreverItens(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const proposta = assertRegistroDaEmpresa(R_PROPOSTA(), await s.get(R_PROPOSTA(), id, tx), escopo);
+      const proposta = assertRegistroDaEmpresaParaEscrita(R_PROPOSTA(), await s.get(R_PROPOSTA(), id, tx), escopo);
       if (String(proposta.status) !== 'rascunho') {
         throw new HttpError(409, 'Os itens só podem ser alterados enquanto a proposta está em rascunho.');
       }
