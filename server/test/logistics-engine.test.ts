@@ -190,13 +190,14 @@ test('contexto logístico: busca somente produtos da venda e valida cliente no t
     return findManyOriginal(recurso, ids, empresaId, tx);
   };
 
-  let contexto: Awaited<ReturnType<typeof montarContextoVenda>>;
-  try {
-    contexto = await montarContextoVenda(1, venda);
-  } finally {
-    s.list = listOriginal;
-    s.findManyByIds = findManyOriginal;
-  }
+  const contexto = await (async () => {
+    try {
+      return await montarContextoVenda(1, venda);
+    } finally {
+      s.list = listOriginal;
+      s.findManyByIds = findManyOriginal;
+    }
+  })();
 
   assert.equal(listouTodosProdutos, false, 'o motor não deve carregar o catálogo inteiro');
   assert.deepEqual(idsConsultados, [Number(produto.id)]);
