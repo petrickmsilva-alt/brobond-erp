@@ -502,10 +502,12 @@ test('Payment Engine: provider configuration preserves environment credentials o
   process.env.MERCADOPAGO_ACCESS_TOKEN = 'fixture-env-no-leak';
   process.env.MERCADOPAGO_WEBHOOK_SECRET = 'fixture-env-webhook';
   const actor = { id: 909, name: 'Admin save fixture', perfil: 'admin', empresa_id: 4 };
+  let currentSid: string | undefined;
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
     (req as any).user = actor;
+    if (currentSid) (req as any).sid = currentSid;
     next();
   });
   app.use('/payments', paymentsRouter);
@@ -513,7 +515,8 @@ test('Payment Engine: provider configuration preserves environment credentials o
   try {
     const body = { enabled: true, environment: 'teste' };
     await request(app).put('/payments/providers/MERCADO_PAGO').send(body).expect(403);
-    registrarReautenticacao(actor.id, 'test-session-' + actor.id);
+    currentSid = 'test-session-' + actor.id;
+    registrarReautenticacao(actor.id, currentSid);
     await request(app)
       .put('/payments/providers/MERCADO_PAGO')
       .send({ ...body, credentials: { pan: 'forbidden-card' } })
