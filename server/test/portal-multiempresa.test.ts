@@ -25,12 +25,13 @@ let empresaB = 0;
 let clienteB = 0;
 let produtoB = 0;
 let produtoA = 0;
+let tamanhoId = 0;
 let vendaB = 0;
 let vendaBComProdutoA = 0;
 let vendaDeOutraEmpresa = 0;
 let tokenB = '';
 
-async function criarVenda(empresaId: number, clienteId: number, produtoId: number, status = 'cotacao') {
+async function criarVenda(empresaId: number, clienteId: number, produtoId: number, tamanho: number, status = 'cotacao') {
   const venda = await store.insert(RESOURCES.vendas, {
     empresa_id: empresaId,
     cliente_id: clienteId,
@@ -47,7 +48,7 @@ async function criarVenda(empresaId: number, clienteId: number, produtoId: numbe
     empresa_id: empresaId,
     venda_id: Number(venda.id),
     produto_id: produtoId,
-    tamanho_id: null,
+    tamanho_id: tamanho,
     quantidade: 1,
     preco_unitario: 100,
     desconto_pct: 0,
@@ -107,6 +108,8 @@ before(async () => {
     exibir_site: true,
   });
   produtoA = Number(a.id);
+  const tamanho = await store.insert(RESOURCES.tamanhos, { codigo: `M-${Date.now()}`, descricao: 'Tamanho de teste', ordem: 1 });
+  tamanhoId = Number(tamanho.id);
 
   const b = await store.insert(RESOURCES.produtos, {
     empresa_id: empresaB,
@@ -118,11 +121,11 @@ before(async () => {
   });
   produtoB = Number(b.id);
 
-  vendaB = await criarVenda(empresaB, clienteB, produtoB, 'cotacao');
-  vendaBComProdutoA = await criarVenda(empresaB, clienteB, produtoA, 'cotacao');
+  vendaB = await criarVenda(empresaB, clienteB, produtoB, tamanhoId, 'cotacao');
+  vendaBComProdutoA = await criarVenda(empresaB, clienteB, produtoA, tamanhoId, 'cotacao');
   // Registro propositalmente inconsistente: cliente de B ligado a venda da A.
   // O token de B não pode enumerar, detalhar, decidir ou recomprar esta venda.
-  vendaDeOutraEmpresa = await criarVenda(1, clienteB, produtoA, 'cotacao');
+  vendaDeOutraEmpresa = await criarVenda(1, clienteB, produtoA, tamanhoId, 'cotacao');
 
   const acesso = await criarAcessoPortal(clienteB, 'https://portal.brobond.test', 30);
   tokenB = acesso.token;
