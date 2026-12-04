@@ -1819,16 +1819,18 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
   if (!hasDatabaseUrl()) return projetarVendasErpMemoria(escopo);
 
   const idsTexto = escopo ? escopo.map((id) => `${ERP_ID_PREFIXO_VENDA}${id}`) : null;
+  const placeholderEmpresaVendas = escopo ? '$2' : '$1';
+  const placeholderEmpresaProjecao = idsTexto ? '$2' : '$1';
   const filtrosVendas = [
     escopo ? 'AND v.id = ANY($1::int[])' : '',
-    tenantId !== null ? `AND v.empresa_id = ${escopo ? 2 : 1}` : '',
+    tenantId !== null ? `AND v.empresa_id = ${placeholderEmpresaVendas}` : '',
   ].filter(Boolean);
-  const filtroVendas = filtrosVendas.length ? filtrosVendas.join('\\n         ') : '';
+  const filtroVendas = filtrosVendas.length ? filtrosVendas.join('\n         ') : '';
   const filtrosProjecao = [
     idsTexto ? 'AND s.id = ANY($1::text[])' : '',
-    tenantId !== null ? `AND s.empresa_id = ${idsTexto ? 2 : 1}` : '',
+    tenantId !== null ? `AND s.empresa_id = ${placeholderEmpresaProjecao}` : '',
   ].filter(Boolean);
-  const filtroProjecao = filtrosProjecao.length ? filtrosProjecao.join('\\n         ') : '';
+  const filtroProjecao = filtrosProjecao.length ? filtrosProjecao.join('\n         ') : '';
   const paramsVendas: unknown[] = [...(escopo ? [escopo] : []), ...(tenantId !== null ? [tenantId] : [])];
   const paramsProjecao: unknown[] = [...(idsTexto ? [idsTexto] : []), ...(tenantId !== null ? [tenantId] : [])];
 
@@ -1953,7 +1955,7 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
             WHERE '${ERP_ID_PREFIXO_VENDA}' || v.id = s.id
               AND v.status IN ('faturada', 'entregue', 'cancelada')
          )`,
-      idsTexto ? [idsTexto] : []
+      paramsProjecao
     );
 
     const idsProjetados = projetadas.map((r: Row) => String(r.id));
