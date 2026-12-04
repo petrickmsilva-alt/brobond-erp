@@ -217,6 +217,8 @@ test('SEC-03/P1-02: /api/admin/* exige administrador (HTTP real + PostgreSQL)', 
     await cliente.query(`INSERT INTO usuario_empresas (usuario_id, empresa_id) SELECT id, 1 FROM usuarios WHERE email = $1 ON CONFLICT DO NOTHING`, [email]);
   }
 
+  // O teste representa um administrador global autorizado; a permissão é explícita no registro, e a query consolidado=1 ativa a visão para cada requisição.
+  await cliente.query(`UPDATE usuarios SET pode_consolidar = true WHERE email = $1`, [ADMIN_EMAIL_TESTE]);
   const adminToken = await loginAdmin(baseUrl, cliente, ADMIN_EMAIL_TESTE, ADMIN_SENHA_TESTE);
   // O admin de bootstrap nasce com senha provisória (só lê). Trocamos a senha
   // pela rota real para exercitar as escritas administrativas com um admin
