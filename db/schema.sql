@@ -9994,3 +9994,7 @@ CREATE TABLE IF NOT EXISTS wms_tarefas (
 CREATE UNIQUE INDEX IF NOT EXISTS wms_tarefas_empresa_idempotencia_uq ON wms_tarefas (empresa_id, idempotency_key);
 CREATE INDEX IF NOT EXISTS wms_tarefas_claim_idx ON wms_tarefas (empresa_id, tipo, status, criado_em, id);
 CREATE INDEX IF NOT EXISTS wms_tarefas_onda_idx ON wms_tarefas (empresa_id, onda_id, status);
+
+
+-- Mirror of migration 0134_auth_session_stepup.sql.
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS reauth_valid_until TIMESTAMPTZ;
