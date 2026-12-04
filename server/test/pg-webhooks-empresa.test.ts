@@ -188,6 +188,14 @@ test('PgStore: aparagem global mantém NULL e nunca remove entrega carimbada em 
     webhook_id: Number(webhook.id), evento: `empresa-A-${sufixo}`, payload: '{}',
     estado: 'ok', tentativas: 1, empresa_id: EMP_A,
   });
+  const desvinculada = await store.insert(W.R_ENTREGAS, {
+    webhook_id: null,
+    webhook_origem_id: Number(webhook.id),
+    webhook_origem_nome: String(webhook.nome),
+    evento: `legado-desvinculado-${sufixo}`,
+    payload: '{"historico":"não apagar"}',
+    estado: 'ok', tentativas: 1, empresa_id: null,
+  });
   await W.apararEntregas(webhook);
   const globais = await sql(
     'SELECT count(*)::int AS n FROM webhook_entregas WHERE webhook_id = $1 AND empresa_id IS NULL',
@@ -199,6 +207,14 @@ test('PgStore: aparagem global mantém NULL e nunca remove entrega carimbada em 
     [Number(estrangeira.id)],
   );
   assert.equal(preservada.length, 1, 'entrega de empresa A não é aparada pelo webhook global');
+  const historicoDesvinculado = await sql(
+    'SELECT webhook_id, webhook_origem_id, payload FROM webhook_entregas WHERE id = $1',
+    [Number(desvinculada.id)],
+  );
+  assert.equal(historicoDesvinculado.length, 1, 'retenção não apaga entrega legada desvinculada');
+  assert.equal(historicoDesvinculado[0].webhook_id, null);
+  assert.equal(Number(historicoDesvinculado[0].webhook_origem_id), Number(webhook.id));
+  assert.equal(historicoDesvinculado[0].payload, '{"historico":"não apagar"}');
 });
 
 test('PgStore: listagem de webhooks para admin de A não mostra B nem global', { skip }, async () => {
