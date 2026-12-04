@@ -28,7 +28,7 @@ import { obterPolitica, validarSenhaUsuario, vencimentoSenha } from './politicaS
 import { enviarArquivo, type ColunaExport } from './export';
 import { diaISO } from './utils';
 import { listarTodos } from './paginacaoCompleta';
-import { exigirUsuarioNoEscopo, filtrarUsuariosNoEscopo } from './usuarioTenant';
+import { exigirUsuarioNoEscopo, filtrarUsuariosNoEscopo, exigirPreservarUltimoAdminConsolidado } from './usuarioTenant';
 
 const CONVITE_TTL_HORAS = Number(process.env.INVITE_TTL_HOURS) || 48;
 
@@ -570,12 +570,16 @@ export async function desativarUsuario(req: Request, res: Response) {
   }
 
   const versao = Number(row.token_versao || 0) + 1;
-  await store.update(RESOURCES.usuarios, id, {
+  const patchDesativacao = {
     ativo: false,
     desativado_por: actor.name,
     desativado_em: new Date().toISOString(),
     desativado_motivo: motivo,
     token_versao: versao,
+  };
+  await store.transaction(async (tx) => {
+    await exigirPreservarUltimoAdminConsolidado(store, row, patchDesativacao, tx);
+    await store.update(RESOURCES.usuarios, id, patchDesativacao, tx);
   });
   const sessoes = await revogarTodas(id);
   await store.audit({
@@ -704,17 +708,20 @@ export async function bloquearUsuario(req: Request, res: Response) {
   const patch: Record<string, unknown> = { motivo_bloqueio: motivo };
   if (duracao === null) patch.bloqueio_manual = true;
   else patch.bloqueado_ate = new Date(Date.now() + duracao * 60_000).toISOString();
-  await store.update(RESOURCES.usuarios, id, patch);
   const prazo = duracao === null ? 'sem prazo (até desbloqueio manual)' : `por ${duracao >= 1440 ? `${Math.round(duracao / 1440)} dia(s)` : duracao >= 60 ? `${Math.round(duracao / 60)} hora(s)` : `${duracao} minuto(s)`}`;
-  await store.audit({
-    usuario_id: actor.id,
-    usuario: actor.name,
-    acao: 'bloqueio',
-    recurso: 'usuarios',
-    registro_id: id,
-    descricao: `${String(row.nome || row.email)} BLOQUEADO por ${actor.name} ${prazo} — motivo: ${motivo}`,
-    dados: { motivo, duracao_minutos: duracao, manual: duracao === null },
-    empresa_id: empresaDoAtorAudit(actor),
+  await store.transaction(async (tx) => {
+    await exigirPreservarUltimoAdminConsolidado(store, row, patch, tx);
+    await store.update(RESOURCES.usuarios, id, patch, tx);
+    await store.audit({
+      usuario_id: actor.id,
+      usuario: actor.name,
+      acao: 'bloqueio',
+      recurso: 'usuarios',
+      registro_id: id,
+      descricao: `${String(row.nome || row.email)} BLOQUEADO por ${actor.name} ${prazo} — motivo: ${motivo}`,
+      dados: { motivo, duracao_minutos: duracao, manual: duracao === null },
+      empresa_id: empresaDoAtorAudit(actor),
+    }, tx);
   });
   invalidateUserCache(id);
   notificar('usuario.bloqueado', dadosConta(row, actor, { motivo, manual: duracao === null, duracao_minutos: duracao }), actor);
