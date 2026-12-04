@@ -233,7 +233,12 @@ test('cifra: texto adulterado ou com chave trocada devolve null, sem lançar', a
   await comEnv({ JWT_SECRET: 'jwt-legado-0123456789abcdef0123', SEGREDOS_ENCRYPTION_KEY: undefined }, () => {
     cifrado = segredos.cifrarSegredo('abc')!;
     const [v, iv, tag, dados] = cifrado.split('.');
-    assert.equal(segredos.decifrarSegredo(`${v}.${iv}.${tag}.${dados.slice(0, -2)}AA`), null);
+    // Troca garantida do último caractere: anexar "AA" podia, por acaso,
+    // reconstruir o mesmo sufixo e tornar o teste um falso negativo.
+    const ultimoAdulterado = dados.endsWith('A') ? 'B' : 'A';
+    const dadosAdulterados = `${dados.slice(0, -1)}${ultimoAdulterado}`;
+    assert.notEqual(dadosAdulterados, dados);
+    assert.equal(segredos.decifrarSegredo(`${v}.${iv}.${tag}.${dadosAdulterados}`), null);
     assert.equal(segredos.decifrarSegredo('v9.x.y.z'), null);
   });
   await comEnv({ JWT_SECRET: 'jwt-diferente-9876543210fedcba', SEGREDOS_ENCRYPTION_KEY: undefined }, () => {
