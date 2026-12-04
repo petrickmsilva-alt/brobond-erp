@@ -467,7 +467,11 @@ describe('Reautenticação para ações sensíveis', () => {
     await reautenticar(mockReq(user, { senha: 'ReauthSenha1' }), r.res);
     assert.equal(r.code(), 200);
     assert.ok(r.payload().valido_ate);
-    exigirReautenticacao(mockReq(user)); // não lança
+    exigirReautenticacao(mockReq(user)); // a sessão que confirmou a senha está liberada
+    assert.throws(
+      () => exigirReautenticacao({ ...mockReq(user), sid: 'outra-sessao-do-mesmo-usuario' }),
+      (e: any) => e.code === 'reauth_necessaria' && e.status === 403
+    ); // outro dispositivo não herda o step-up
     limparReautenticacao(user.id);
     assert.throws(() => exigirReautenticacao(mockReq(user)), /Reautenticação necessária/);
   });
