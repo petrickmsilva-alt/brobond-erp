@@ -198,14 +198,27 @@ export function clientIp(req: Request): string {
  * A lista aceita somente IPs literais separados por vírgula (sem CIDR).
  * IPv4 mapeado em IPv6 é normalizado para comparação exata.
  */
+function ipCanonico(value: string): string {
+  const ip = value.trim().replace(/^::ffff:/i, '');
+  const version = isIP(ip);
+  if (!version) return '';
+  if (version === 4) return ip;
+  // URL usa a representação canônica IPv6 (compressão e caixa normalizadas).
+  try {
+    return new URL(`http://[${ip}]/`).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
 export function emergencyLoginPermitido(req: Request): boolean {
   if (String(process.env.EMERGENCY_ADMIN_LOGIN_ENABLED || '').trim().toLowerCase() !== 'true') return false;
-  const ip = clientIp(req).replace(/^::ffff:/i, '');
-  if (!ip || !isIP(ip)) return false;
+  const ip = ipCanonico(clientIp(req));
+  if (!ip) return false;
   const permitidos = String(process.env.EMERGENCY_ADMIN_ALLOWED_IPS || '')
     .split(',')
-    .map((value) => value.trim().replace(/^::ffff:/i, ''))
-    .filter((value) => isIP(value));
+    .map((value) => ipCanonico(value))
+    .filter(Boolean);
   return permitidos.includes(ip);
 }
 
