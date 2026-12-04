@@ -14,6 +14,9 @@ const {
   atividadeUsuario,
   desbloquearUsuario,
   forcarTrocaSenha,
+  certificacaoUsuarios,
+  obterPoliticaSenha,
+  salvarPoliticaSenha,
 } = await import('../src/usuariosAdmin');
 const {
   listarEmpresasDoUsuario,
@@ -135,6 +138,17 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
       () => updateRecord(RESOURCES.usuarios, Number(local.id), { pode_consolidar: true }, atorA as any),
       (erro: any) => erro?.status === 403,
     );
+
+    const certificacao = await call(certificacaoUsuarios, req(atorA));
+    assert.equal(certificacao.status, 200);
+    const idsCertificados = (certificacao.body.linhas || []).map((x: any) => Number(x.usuario_id));
+    assert.ok(!idsCertificados.includes(Number(foreign.id)), 'certificação local não lista usuário de B');
+    assert.ok(!idsCertificados.includes(Number(shared.id)), 'certificação local não lista identidade compartilhada');
+
+    const politicaGet = await call(obterPoliticaSenha, req(atorA));
+    assert.equal(politicaGet.status, 403, 'política de senha global não é consultável por admin local');
+    const politicaPut = await call(salvarPoliticaSenha, req(atorA, {}, { minimo: 14 }));
+    assert.equal(politicaPut.status, 403, 'política de senha global não é alterável por admin local');
 
     const resumo = await call(resumoUsuarios, req(atorA));
     assert.equal(resumo.status, 200);
