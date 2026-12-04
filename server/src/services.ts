@@ -680,8 +680,14 @@ async function anotarUsoVinculado(r: Resource, rows: Row[], escopo?: EscopoEmpre
 async function listUsuariosFiltrados(p: ListParams, escopo?: EscopoEmpresa) {
   const r = getResource('usuarios')!;
   const { status, mfa, parado30d, senha, acesso, empresa_id: _empresa, ...base } = p.filter || {};
-  const full = await getStore().list(r, { q: p.q, page: 1, pageSize: 5000, sort: p.sort, dir: p.dir, filter: base });
-  let rows = await filtrarUsuariosNoEscopo(getStore(), full.rows, escopo);
+  const store = getStore();
+  const todos: Row[] = [];
+  for (let page = 1; page <= 200; page += 1) {
+    const lote = await store.list(r, { q: p.q, page, pageSize: 1000, sort: p.sort, dir: p.dir, filter: base });
+    todos.push(...lote.rows);
+    if (lote.rows.length < 1000) break;
+  }
+  let rows = await filtrarUsuariosNoEscopo(store, todos, escopo);
   await attachImages(r, rows);
   anotarStatusSenha(r, rows);
   if (typeof status === 'string' && status) rows = rows.filter((row) => row.status_conta === status);
