@@ -115,6 +115,30 @@ jobs:
       # boot de produção (MODULE_NOT_FOUND), não no CI.
       - name: Build da API
         run: npm run build:server && test -s server/dist/index.js
+      # Proposta isolada: aplica somente atualizações compatíveis no lockfile
+      # do runner, depois de todas as validações. Não altera a branch nem o
+      # package.json; o artefato será revisado antes de qualquer commit.
+      - name: Gerar proposta de lockfile sem breaking changes
+        if: always()
+        run: |
+          mkdir -p /tmp/dependency-proposal
+          npm audit fix --package-lock-only --ignore-scripts || true
+          cp package-lock.json /tmp/dependency-proposal/package-lock.json
+          npm audit --json > /tmp/dependency-proposal/npm-audit-after.json || true
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const report = JSON.parse(fs.readFileSync('/tmp/dependency-proposal/npm-audit-after.json', 'utf8'));
+          console.log('NPM_AUDIT_AFTER_COMPAT_FIX', JSON.stringify(report.metadata?.vulnerabilities ?? {}));
+          NODE
+
+      - name: Publicar proposta de lockfile para revisão
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-lock-proposal
+          path: /tmp/dependency-proposal/
+          if-no-files-found: error
+          retention-days: 3
 
   # As regras de saldo e o runner de migração só podem ser provados contra um
   # Postgres de verdade (o modo demonstração não tem isolamento por transação).
