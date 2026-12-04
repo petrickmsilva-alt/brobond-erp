@@ -293,7 +293,7 @@ function exigirAdmin(actor: { perfil: string }, acao: string): void {
 }
 
 /** Dados e rotinas globais de usuários exigem administrador de grupo. */
-function exigirAdminGlobal(actor: { perfil: string; [key: string]: unknown }, acao: string): void {
+function exigirAdminGlobal(actor: { perfil: string }, acao: string): void {
   exigirAdmin(actor, acao);
   if (!escopoDoAtor(actor as any).consolidado) {
     throw new HttpError(403, 'Esta operação global exige privilégio de consolidação e ativação explícita da visão consolidada.');
@@ -307,7 +307,7 @@ function exigirAdminGlobal(actor: { perfil: string; [key: string]: unknown }, ac
  * explicitamente ativada e acesso autorizado a TODAS as empresas do usuário.
  * Isso protege sessões, MFA, credenciais e ciclo de vida compartilhados.
  */
-async function exigirAdminSobreUsuario(actor: { perfil: string; [key: string]: unknown }, row: Record<string, any>): Promise<void> {
+async function exigirAdminSobreUsuario(actor: { perfil: string }, row: Record<string, any>): Promise<void> {
   const empresaPadrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : 1;
   const empresas = await empresasDoUsuario(Number(row.id), empresaPadrao);
   const escopo = escopoDoAtor(actor as any);
