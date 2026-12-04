@@ -26,7 +26,7 @@ import { hasDatabaseUrl, isDbConnected } from './db';
 import { instagramConnectorService, saleIngestionService } from '../../modules/connectors/index';
 import { getStore } from './services';
 import { getResource } from './resources';
-import { aplicarFiltroEmpresa, type EscopoEmpresa } from './empresa';
+import { aplicarFiltroEmpresa, escopoDoAtor, type EscopoEmpresa } from './empresa';
 import { destinosPorEmpresa, type DestinoEmpresa } from './destinatariosEmpresa';
 import { labelOf } from './store';
 import { HttpError } from './errors';
@@ -66,6 +66,20 @@ function scheduleEmails(): string[] {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+/**
+ * Relatórios agendados e o motor de negócios operam em nível de grupo:
+ * enumeram empresas e podem enviar dados de várias empresas por e-mail.
+ * Portanto, não são autorizados apenas pelo perfil admin local.
+ */
+function exigirAdminGlobal(req: Request) {
+  const actor = currentUser(req);
+  if (actor.perfil !== 'admin') throw new HttpError(403, 'Apenas administradores.');
+  if (!escopoDoAtor(actor as any).consolidado) {
+    throw new HttpError(403, 'Esta operação global exige privilégio de consolidação e ativação explícita da visão consolidada.');
+  }
+  return actor;
 }
 
 function getSchedule(tipo: string): string {
@@ -736,8 +750,7 @@ export async function executarProcessoCron(
 
 /** GET /api/admin/scheduled/run — sessão de administrador. Executa SOMENTE relatórios e o motor de negócios. */
 export async function runScheduled(req: Request, res: Response) {
-  const actor = currentUser(req);
-  if (actor.perfil !== 'admin') throw new HttpError(403, 'Apenas administradores.');
+  exigirAdminGlobal(req);
 
   const relatorios = await executarProcessoCron('relatorios');
   const resultados = [...relatorios.detalhes];
@@ -809,7 +822,8 @@ export async function cronProcesso(req: Request, res: Response) {
 }
 
 /** GET /api/admin/scheduled/status — mostra config e próximo agendamento. */
-export async function scheduledStatus(_req: Request, res: Response) {
+export async function scheduledStatus(req: Request, res: Response) {
+  exigirAdminGlobal(req);
   res.json({
     smtp_configurado: smtpConfigurado(),
     destinatarios: scheduleEmails(),
