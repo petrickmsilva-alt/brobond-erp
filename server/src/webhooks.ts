@@ -218,6 +218,7 @@ export function enderecoInterno(endereco: string): boolean {
     // 6to4 e prefixo reservado para documentação.
     return (
       ipv6NoPrefixo(valor, '2001::', 23) ||
+      ipv6NoPrefixo(valor, '2001:db8::', 32) ||
       ipv6NoPrefixo(valor, '2002::', 16) ||
       ipv6NoPrefixo(valor, '3fff::', 20)
     );
