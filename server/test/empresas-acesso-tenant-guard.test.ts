@@ -47,6 +47,7 @@ test('administração de concessões respeita o tenant do administrador e exige 
     adminA
   );
   const usuarioAId = Number(usuarioA.id);
+  await s.update(RESOURCES.usuarios, usuarioAId, { empresa_id: 1 });
 
   const usuarioB = await createRecord(
     RESOURCES.usuarios,
@@ -77,7 +78,7 @@ test('administração de concessões respeita o tenant do administrador e exige 
     /consolidação autorizada/i
   );
   assert.equal(
-    await s.findOneWhere(RESOURCES.usuario_empresas, { usuario_id: usuarioAId, empresa_id: empresaBId }),
+    (await s.findOneWhere(RESOURCES.usuario_empresas, { usuario_id: usuarioAId, empresa_id: empresaBId })) ?? null,
     null,
     'a tentativa negada não cria vínculo cross-tenant'
   );
