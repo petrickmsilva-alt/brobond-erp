@@ -33,7 +33,7 @@ const s = getStore();
 const hoje = new Date().toISOString().slice(0, 10);
 
 before(async () => {
-  registrarReautenticacao(ADMIN.id);
+  registrarReautenticacao(ADMIN.id, 'test-session-' + ADMIN.id);
   await chamar(gateway.configurarGateway, reqDe({ provider: 'mock', ambiente: 'teste', credenciais: { fake: 'cred' } }));
 });
 
