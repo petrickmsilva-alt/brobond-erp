@@ -85,6 +85,23 @@ function habilitado(evento: Evento): boolean {
 /** Envio injetável (testes). Em produção, é o `enviarEmail` real. */
 export type EnviadorNotificacao = (opts: { to: string; assunto: string; html: string }) => Promise<unknown>;
 
+/** Escapa dados livres antes de interpolá-los nos templates HTML de e-mail. */
+export function escaparHtmlNotificacao(valor: unknown): string {
+  const entidades: Record<string, string> = {
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  };
+  return String(valor ?? '').replace(/[&<>"']/g, (caractere) => entidades[caractere] ?? caractere);
+}
+
+/** Remove CR/LF e limita assunto para impedir injeção de cabeçalhos. */
+function assuntoNotificacaoSeguro(valor: unknown): string {
+  return String(valor ?? '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 200);
+}
+
 /**
  * Envia notificação SOMENTE para os destinatários autorizados da empresa de `opts.empresaId`
  * (R-12, Fase 4.2). Sem empresa explícita, não envia: a lista global (NOTIFICAR_EMAILS) não
@@ -115,7 +132,7 @@ async function enviar(opts: NotifOpts, enviador: EnviadorNotificacao = enviarEma
   let enviados = 0;
   for (const email of destino.emails) {
     try {
-      await enviador({ to: email, assunto: opts.assunto, html: htmlBase });
+      await enviador({ to: email, assunto: assuntoNotificacaoSeguro(opts.assunto), html: htmlBase });
       enviados += 1;
     } catch {
       console.warn('⚠️  Falha ao preparar notificação de e-mail.');
@@ -144,11 +161,11 @@ export async function notificarEstoqueMinimo(produtoId: number, tamanhoId: numbe
     html: `
       <h3 style="color:#C53030;margin-top:0;">Estoque abaixo do mínimo</h3>
       <table style="width:100%;border-collapse:collapse;">
-        <tr><td style="padding:4px 0;color:#666;">Produto:</td><td style="padding:4px 0;font-weight:bold;">${nome}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Tamanho:</td><td style="padding:4px 0;">${tam || '—'}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Local:</td><td style="padding:4px 0;">${local}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Saldo atual:</td><td style="padding:4px 0;color:#C53030;font-weight:bold;">${quantidade}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Estoque mínimo:</td><td style="padding:4px 0;">${minimo}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Produto:</td><td style="padding:4px 0;font-weight:bold;">${escaparHtmlNotificacao(nome)}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Tamanho:</td><td style="padding:4px 0;">${escaparHtmlNotificacao(tam || '—')}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Local:</td><td style="padding:4px 0;">${escaparHtmlNotificacao(local)}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Saldo atual:</td><td style="padding:4px 0;color:#C53030;font-weight:bold;">${escaparHtmlNotificacao(quantidade)}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Estoque mínimo:</td><td style="padding:4px 0;">${escaparHtmlNotificacao(minimo)}</td></tr>
       </table>
       <p style="margin-top:16px;">Acesse o módulo <strong>Estoque Físico</strong> para regularizar.</p>`,
   }, enviador);
@@ -169,9 +186,9 @@ export async function notificarInsumoMinimo(insumoId: number, quantidade: number
     html: `
       <h3 style="color:#D97706;margin-top:0;">Insumo abaixo do mínimo</h3>
       <table style="width:100%;border-collapse:collapse;">
-        <tr><td style="padding:4px 0;color:#666;">Insumo:</td><td style="padding:4px 0;font-weight:bold;">${nome}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Saldo atual:</td><td style="padding:4px 0;color:#D97706;font-weight:bold;">${quantidade} ${un}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Mínimo:</td><td style="padding:4px 0;">${minimo} ${un}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Insumo:</td><td style="padding:4px 0;font-weight:bold;">${escaparHtmlNotificacao(nome)}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Saldo atual:</td><td style="padding:4px 0;color:#D97706;font-weight:bold;">${escaparHtmlNotificacao(quantidade)} ${escaparHtmlNotificacao(un)}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Mínimo:</td><td style="padding:4px 0;">${escaparHtmlNotificacao(minimo)} ${escaparHtmlNotificacao(un)}</td></tr>
       </table>
       <p style="margin-top:16px;">Verifique a necessidade de compra no módulo <strong>Compras</strong>.</p>`,
   }, enviador);
@@ -192,9 +209,9 @@ export async function notificarOPConcluida(ordemId: number, produtoId: number, t
       <h3 style="color:#059669;margin-top:0;">Ordem de Fabricação Concluída</h3>
       <table style="width:100%;border-collapse:collapse;">
         <tr><td style="padding:4px 0;color:#666;">OP:</td><td style="padding:4px 0;font-weight:bold;">#${ordemId}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Produto:</td><td style="padding:4px 0;">${nome}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Peças produzidas:</td><td style="padding:4px 0;font-weight:bold;">${totalPecas}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Concluída por:</td><td style="padding:4px 0;">${usuario}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Produto:</td><td style="padding:4px 0;">${escaparHtmlNotificacao(nome)}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Peças produzidas:</td><td style="padding:4px 0;font-weight:bold;">${escaparHtmlNotificacao(totalPecas)}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Concluída por:</td><td style="padding:4px 0;">${escaparHtmlNotificacao(usuario)}</td></tr>
       </table>
       <p style="margin-top:16px;">As peças já estão disponíveis no estoque (loja).</p>`,
   }, enviador);
@@ -216,9 +233,9 @@ export async function notificarVendaFaturada(vendaId: number, clienteId: number 
       <h3 style="color:#059669;margin-top:0;">Pedido de Venda Faturado</h3>
       <table style="width:100%;border-collapse:collapse;">
         <tr><td style="padding:4px 0;color:#666;">Pedido:</td><td style="padding:4px 0;font-weight:bold;">#${vendaId}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Cliente:</td><td style="padding:4px 0;">${nomeCliente}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Cliente:</td><td style="padding:4px 0;">${escaparHtmlNotificacao(nomeCliente)}</td></tr>
         <tr><td style="padding:4px 0;color:#666;">Total:</td><td style="padding:4px 0;font-weight:bold;font-size:16px;">R$ ${fmtMoney(total)}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Faturado por:</td><td style="padding:4px 0;">${usuario}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Faturado por:</td><td style="padding:4px 0;">${escaparHtmlNotificacao(usuario)}</td></tr>
       </table>
       <p style="margin-top:16px;">As peças saíram do estoque automaticamente.</p>`,
   }, enviador);
@@ -240,9 +257,9 @@ export async function notificarCompraRecebida(compraId: number, fornecedorId: nu
       <h3 style="color:#2563EB;margin-top:0;">Pedido de Compra Recebido</h3>
       <table style="width:100%;border-collapse:collapse;">
         <tr><td style="padding:4px 0;color:#666;">Compra:</td><td style="padding:4px 0;font-weight:bold;">#${compraId}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Fornecedor:</td><td style="padding:4px 0;">${nomeForn}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Fornecedor:</td><td style="padding:4px 0;">${escaparHtmlNotificacao(nomeForn)}</td></tr>
         <tr><td style="padding:4px 0;color:#666;">Total:</td><td style="padding:4px 0;font-weight:bold;font-size:16px;">R$ ${fmtMoney(total)}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Recebido por:</td><td style="padding:4px 0;">${usuario}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Recebido por:</td><td style="padding:4px 0;">${escaparHtmlNotificacao(usuario)}</td></tr>
       </table>
       <p style="margin-top:16px;">Os insumos entraram no estoque e o custo médio foi atualizado.</p>`,
   }, enviador);
@@ -286,11 +303,11 @@ export async function notificarLembreteCrm(params: {
     html: `
       <h3 style="color:#1B2A4A;margin-top:0;">Lembrete de atividade</h3>
       <table style="width:100%;border-collapse:collapse;">
-        <tr><td style="padding:4px 0;color:#666;">Atividade:</td><td style="padding:4px 0;font-weight:bold;">#${params.atividadeId} · ${params.tipo}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Vínculo:</td><td style="padding:4px 0;">${alvo}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Atividade:</td><td style="padding:4px 0;font-weight:bold;">#${params.atividadeId} · ${escaparHtmlNotificacao(params.tipo)}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Vínculo:</td><td style="padding:4px 0;">${escaparHtmlNotificacao(alvo)}</td></tr>
         <tr><td style="padding:4px 0;color:#666;">Quando:</td><td style="padding:4px 0;">${quandoTxt}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Prioridade:</td><td style="padding:4px 0;">${params.prioridade}</td></tr>
-        <tr><td style="padding:4px 0;color:#666;">Resumo:</td><td style="padding:4px 0;">${params.resumo || '—'}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Prioridade:</td><td style="padding:4px 0;">${escaparHtmlNotificacao(params.prioridade)}</td></tr>
+        <tr><td style="padding:4px 0;color:#666;">Resumo:</td><td style="padding:4px 0;">${escaparHtmlNotificacao(params.resumo || '—')}</td></tr>
       </table>
       <p style="margin-top:16px;">Abra <strong>CRM › Agenda</strong> para concluir ou remarcar.</p>`,
   }, enviador);
