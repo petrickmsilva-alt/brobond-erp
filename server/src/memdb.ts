@@ -1076,10 +1076,13 @@ export class MemStore implements Store {
   async revogarSessoes(usuarioId: number, exceto?: string): Promise<number> {
     let n = 0;
     for (const s of this.sessoes.values()) {
-      if (Number(s.usuario_id) === Number(usuarioId) && !s.revogada_em && s.id !== exceto) {
-        s.revogada_em = new Date().toISOString();
+      if (Number(s.usuario_id) === Number(usuarioId) && !s.revogada_em) {
+        // A sessão preservada pode continuar autenticada, mas perde o step-up.
         s.reauth_valid_until = null;
-        n++;
+        if (s.id !== exceto) {
+          s.revogada_em = new Date().toISOString();
+          n++;
+        }
       }
     }
     return n;
