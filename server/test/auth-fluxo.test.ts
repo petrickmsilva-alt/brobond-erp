@@ -494,13 +494,14 @@ describe('Rate limit persistente', () => {
   });
 
   test('falha fechada com HTTP 503 quando o armazenamento persistente fica indisponível', async () => {
-    const { exigirRateLimit, registrarFalha, loginRateLimit, type RateLimitBackend } = await import('../src/security');
+    const security = await import('../src/security');
+    const { exigirRateLimit, registrarFalha, loginRateLimit } = security;
     const { HttpError } = await import('../src/errors');
     const indisponivel = {
       rateLimitEstado: async () => { throw new Error('database unavailable'); },
       rateLimitHit: async () => { throw new Error('database unavailable'); },
       rateLimitReset: async () => {},
-    } as unknown as RateLimitBackend;
+    } as unknown as import('../src/security').RateLimitBackend;
 
     await assert.rejects(
       () => exigirRateLimit('mfa', 'usuario|ip', indisponivel),
