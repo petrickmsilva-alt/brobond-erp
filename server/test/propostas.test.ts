@@ -299,6 +299,36 @@ test('proposta: EMPRESA A não lê, não aprova e não converte proposta da EMPR
   await esperarErro(() => propostas.converterProposta(reqDe({}, { params: { id: criada.id } }), resFake().res), 404);
   await esperarErro(() => propostas.eventosProposta(reqDe({}, { params: { id: criada.id } }), resFake().res), 404);
 
+  // Consolidação permite consulta, mas nunca reescrita, transição ou conversão.
+  const gerenteA = await criarAtor(1, 'gerente');
+  const gerenteAConsolidado = {
+    ...gerenteA,
+    empresas: [1, 2],
+    empresa_sessao: 1,
+    consolidar: true,
+    pode_consolidar: true,
+  };
+  const detalheConsolidado = await chamar(propostas.detalharProposta, reqDe({}, { user: gerenteAConsolidado, params: { id: criada.id } }));
+  assert.equal(Number(detalheConsolidado.id), Number(criada.id));
+  await chamar(propostas.eventosProposta, reqDe({}, { user: gerenteAConsolidado, params: { id: criada.id } }));
+
+  const produtoA = await novoProduto({ preco_venda: 100 });
+  await esperarErro(
+    () => propostas.reescreverItens(reqDe({ itens: [{ produto_id: Number(produtoA.id), quantidade: 1 }] }, { user: gerenteAConsolidado, params: { id: criada.id } }), resFake().res),
+    404,
+  );
+  await esperarErro(
+    () => propostas.enviarProposta(reqDe({}, { user: gerenteAConsolidado, params: { id: criada.id } }), resFake().res),
+    404,
+  );
+
+  await s.update(RESOURCES.propostas, Number(criada.id), { status: 'aprovada', valida_ate: dia(5) });
+  await esperarErro(
+    () => propostas.converterProposta(reqDe({}, { user: gerenteAConsolidado, params: { id: criada.id } }), resFake().res),
+    404,
+  );
+  assert.equal((await s.get(RESOURCES.propostas, Number(criada.id)))?.status, 'aprovada');
+
   // E nenhuma venda foi criada na empresa A a partir dela.
   const vendas = await s.list(RESOURCES.vendas, { page: 1, pageSize: 100, filter: { proposta_id: Number(criada.id) } });
   assert.equal(vendas.rows.length, 0);
