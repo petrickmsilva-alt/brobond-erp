@@ -168,6 +168,13 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
     const politicaPut = await call(salvarPoliticaSenha, req(atorA, {}, { minimo: 14 }));
     assert.equal(politicaPut.status, 403, 'política de senha global não é alterável por admin local');
 
+    const reconciliacaoGlobal = await call(reconciliarWebhooksLegados, req(atorA, {}, {}));
+    assert.equal(reconciliacaoGlobal.status, 403, 'admin local não consulta nem executa reconciliação global de webhooks');
+    const retryGlobal = await call(cronWebhooks, req(atorA, {}, {}));
+    assert.equal(retryGlobal.status, 403, 'admin local não dispara retry global de webhooks');
+    const configGlobal = await call(obterEnderecoPublico, req(atorA));
+    assert.equal(configGlobal.status, 403, 'admin local não consulta configuração global e contagem global de convites');
+
     const resumo = await call(resumoUsuarios, req(atorA));
     assert.equal(resumo.status, 200);
     const idsAlerta = (resumo.body.alertas || []).map((x: any) => Number(x.usuario_id));
