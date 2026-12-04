@@ -9,11 +9,11 @@
 // (APP_URL do ambiente continua valendo e tem prioridade).
 //
 // Regras de segurança desta rota:
-//   • só administrador (403 para os demais perfis);
+//   • só administrador consolidado com visão consolidada explicitamente ativada;
 //   • exige reautenticação recente (5 min) para gravar/apagar;
 //   • o valor é validado: http(s), sem credenciais e, em produção, precisa ser
 //     um endereço público (localhost/IP privado são recusados);
-//   • tudo vai para a auditoria, com antes/depois.
+//   • tudo vai para a auditoria global (empresa_id NULL), com antes/depois.
 //
 // O endereço detectado na sessão (`sugerida`) é só sugestão exibida na tela:
 // nunca é gravado automaticamente. O cabeçalho Host é controlado por quem faz
