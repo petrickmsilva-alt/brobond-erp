@@ -552,7 +552,18 @@ describe('Rate limit persistente', () => {
     const resLogin = resposta();
     let loginNext = false;
     let loginError: unknown;
-    await criarLoginRateLimit(indisponivel)(reqLogin, resLogin, (erro?: unknown) => { loginNext = true; loginError = erro; });
+    const enabledAnterior = process.env.EMERGENCY_ADMIN_LOGIN_ENABLED;
+    const ipsAnteriores = process.env.EMERGENCY_ADMIN_ALLOWED_IPS;
+    process.env.EMERGENCY_ADMIN_LOGIN_ENABLED = 'true';
+    process.env.EMERGENCY_ADMIN_ALLOWED_IPS = '203.0.113.211';
+    try {
+      await criarLoginRateLimit(indisponivel)(reqLogin, resLogin, (erro?: unknown) => { loginNext = true; loginError = erro; });
+    } finally {
+      if (enabledAnterior === undefined) delete process.env.EMERGENCY_ADMIN_LOGIN_ENABLED;
+      else process.env.EMERGENCY_ADMIN_LOGIN_ENABLED = enabledAnterior;
+      if (ipsAnteriores === undefined) delete process.env.EMERGENCY_ADMIN_ALLOWED_IPS;
+      else process.env.EMERGENCY_ADMIN_ALLOWED_IPS = ipsAnteriores;
+    }
     assert.equal(loginNext, true, 'login administrativo permitido pelo fallback deve chegar ao handler');
     assert.equal(loginError, undefined, 'fallback permitido não deve encaminhar erro');
 
