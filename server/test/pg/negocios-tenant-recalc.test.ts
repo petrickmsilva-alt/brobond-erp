@@ -141,6 +141,22 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
     );
     assert.deepEqual(itensProjetadosA.rows.map((row: any) => Number(row.product_id)), [produtoA]);
 
+    // Simula uma referência legada alterada diretamente na origem depois da
+    // primeira projeção. A próxima execução precisa remover a linha analítica
+    // antiga, não apenas deixar de inserir a referência inválida.
+    await pool!.query(
+      `UPDATE itens_venda SET produto_id = $1 WHERE venda_id = $2`,
+      [produtoB, vendaOperacionalA]
+    );
+    const reprojecaoA = await projetarVendasErp([vendaOperacionalA], empresaA);
+    assert.equal(reprojecaoA.itensRejeitados, 2);
+    assert.equal(reprojecaoA.itens, 0);
+    const itensInvalidosPersistidos = await pool!.query(
+      `SELECT COUNT(*)::int AS n FROM sale_items WHERE sale_id = $1`,
+      [`erp:venda:${vendaOperacionalA}`]
+    );
+    assert.equal(Number(itensInvalidosPersistidos.rows[0].n), 0, 'reprojeção remove vínculo antigo que deixou de ser válido');
+
     const abc = await chamar(negociosABCRecalcular as any, mockReq(atorA));
     assert.equal(abc.status, 200);
     let sentinel = await pool!.query(
