@@ -13,7 +13,7 @@
 //   • exige reautenticação recente (5 min) para gravar/apagar;
 //   • o valor é validado: http(s), sem credenciais e, em produção, precisa ser
 //     um endereço público (localhost/IP privado são recusados);
-//   • tudo vai para a auditoria global (empresa_id NULL), com antes/depois.
+//   • tudo vai para a auditoria, vinculada à empresa ativa da sessão consolidada, com antes/depois.
 //
 // O endereço detectado na sessão (`sugerida`) é só sugestão exibida na tela:
 // nunca é gravado automaticamente. O cabeçalho Host é controlado por quem faz
@@ -22,7 +22,7 @@
 // ============================================================
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
-import { escopoDoAtor } from './empresa';
+import { empresaDoAtorAudit, escopoDoAtor } from './empresa';
 import { currentUser, exigirReautenticacao } from './auth';
 import { getStore } from './services';
 import { RESOURCES } from './resources';
@@ -39,7 +39,7 @@ async function contarConvitesPendentes(): Promise<number> {
   }
 }
 
-function exigirAdmin(actor: { id?: number; perfil?: string }, verbo: string): void {
+function exigirAdmin(actor: import('./auth').AuthUser, verbo: string): void {
   if (!Number.isSafeInteger(Number(actor.id)) || Number(actor.id) <= 0 || actor.perfil !== 'admin') {
     throw new HttpError(403, `Apenas administradores autenticados ${verbo}.`);
   }
@@ -82,7 +82,7 @@ export async function salvarEnderecoPublico(req: Request, res: Response) {
       registro_id: null,
       descricao: `Endereço público do ERP alterado para ${v.origem} (base dos links de e-mail, portal e QR)`,
       dados: { chave: CHAVE_APP_URL, antes, depois: v.origem },
-      empresa_id: null,
+      empresa_id: empresaDoAtorAudit(actor),
     })
     .catch(() => undefined);
 
