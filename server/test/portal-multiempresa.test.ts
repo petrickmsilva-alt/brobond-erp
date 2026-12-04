@@ -127,7 +127,7 @@ before(async () => {
 });
 
 test('portalPedidos lista somente vendas do mesmo tenant do cliente do token', async () => {
-  const { state } = await chamar(portalPedidos, req(tokenB));
+  const state = await chamar(portalPedidos, req(tokenB));
   assert.equal(state.status, 200);
   const ids = state.body.pedidos.map((p: any) => Number(p.id));
   assert.ok(ids.includes(vendaB));
@@ -143,7 +143,7 @@ test('portalPedidoDetalhe recusa venda associada ao cliente, mas pertencente a o
 });
 
 test('portalPedidoDetalhe não revela produto de outra empresa em item inconsistente', async () => {
-  const { state } = await chamar(portalPedidoDetalhe, req(tokenB, vendaBComProdutoA));
+  const state = await chamar(portalPedidoDetalhe, req(tokenB, vendaBComProdutoA));
   assert.equal(state.status, 200);
   assert.equal(state.body.itens.length, 1);
   assert.equal(state.body.itens[0].produto, `#${produtoA}`);
@@ -163,7 +163,7 @@ test('decidirCotacao não altera venda que não pertence ao tenant do cliente', 
 });
 
 test('recomprarPedido cria a nova venda e os itens explicitamente no tenant do cliente', async () => {
-  const { state } = await chamar(recomprarPedido, req(tokenB, vendaB));
+  const state = await chamar(recomprarPedido, req(tokenB, vendaB));
   assert.equal(state.status, 201);
   const novaVenda = await store.get(RESOURCES.vendas, Number(state.body.pedido_id));
   assert.equal(Number(novaVenda?.empresa_id), empresaB);
