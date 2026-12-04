@@ -54,12 +54,13 @@ test('administração de concessões respeita o tenant do administrador e exige 
     { ...ADMIN, empresa_id: empresaBId, empresas: [empresaBId] }
   );
   const usuarioBId = Number(usuarioB.id);
+  await s.update(RESOURCES.usuarios, usuarioBId, { empresa_id: empresaBId });
 
   // Admin local não pode nem inspecionar as concessões de um usuário de B.
   await esperarErro(
     () => chamar(listarEmpresasDoUsuario, reqDe({}, { params: { id: usuarioBId }, user: adminA })),
-    403,
-    /empresa ativa|consolidação autorizada/i
+    404,
+    /Usuário não encontrado/i
   );
 
   // A flag de consolidação sozinha não basta: a sessão também precisa ativá-la.
