@@ -64,7 +64,7 @@
 // ============================================================================
 import { HttpError } from './errors';
 import { listarTodos } from './paginacaoCompleta';
-import { assertRegistroDaEmpresa, empresaDoRegistroAudit, type EscopoEmpresa } from './empresa';
+import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, empresaDoRegistroAudit, type EscopoEmpresa } from './empresa';
 import { getResource } from './resources';
 import { getStore, resolveLocal, resolveLocalParaEstorno, validarTamanhoNaGrade } from './services';
 import { isDbConnected } from './db';
@@ -248,7 +248,7 @@ export async function aplicarEntradaDeCompra(args: AplicarEntradaArgs): Promise<
   const { compraId, empresaId, recebimentoId, linhas, freteTotal, impostosPorItem, actor, motivo, tx, escopo } = args;
 
   // 1) EMPRESA — a compra é desta empresa? 404, nunca 403.
-  const compra = assertRegistroDaEmpresa(R_COMPRAS(), await s.get(R_COMPRAS(), compraId, tx), escopo);
+  const compra = assertRegistroDaEmpresaParaEscrita(R_COMPRAS(), await s.get(R_COMPRAS(), compraId, tx), escopo);
   if (Number(empresaId) !== escopo.empresaId || Number(compra.empresa_id) !== escopo.empresaId) throw new HttpError(404, 'Compra não encontrada.');
   if (String(compra.status) === 'cancelado') {
     throw new HttpError(409, `A compra #${compraId} está cancelada — não pode receber estoque.`);
@@ -337,7 +337,7 @@ export async function aplicarEntradaDeCompra(args: AplicarEntradaArgs): Promise<
     if (ehProduto) {
       const produtoId = Number(linha.produto_id);
       // 1/2) EMPRESA + existência do produto. 404, nunca 403.
-      assertRegistroDaEmpresa(R_PRODUTOS(), await s.get(R_PRODUTOS(), produtoId, tx), escopo);
+      assertRegistroDaEmpresaParaEscrita(R_PRODUTOS(), await s.get(R_PRODUTOS(), produtoId, tx), escopo);
       // Tamanho é OPCIONAL: `estoques.tamanho_id` é nullable e o ERP mantém
       // saldo de produto sem variação. Exigir aqui seria mais rígido que o
       // modelo de dados (e que o recebimento parcial, que sempre aceitou).
@@ -410,7 +410,7 @@ export async function aplicarEntradaDeCompra(args: AplicarEntradaArgs): Promise<
 
     const insumoId = Number(linha.insumo_id);
     if (!insumoId) throw new HttpError(422, `O item #${linha.item_compra_id} não tem insumo nem produto.`);
-    assertRegistroDaEmpresa(R_INSUMOS(), await s.get(R_INSUMOS(), insumoId, tx), escopo);
+    assertRegistroDaEmpresaParaEscrita(R_INSUMOS(), await s.get(R_INSUMOS(), insumoId, tx), escopo);
     const custoEfetivo = custoUnitarioEfetivo(linha.preco_unitario, qtd, custoFrete, custoImpostos);
 
     await travarParaCusto('insumos', insumoId, tx);
@@ -510,7 +510,7 @@ export async function estornarEntradasDeCompra(args: {
 }): Promise<EstornarResultado> {
   const s = getStore();
   const { compraId, actor, motivo, tx, escopo } = args;
-  const compra = assertRegistroDaEmpresa(R_COMPRAS(), await s.get(R_COMPRAS(), compraId, tx), escopo);
+  const compra = assertRegistroDaEmpresaParaEscrita(R_COMPRAS(), await s.get(R_COMPRAS(), compraId, tx), escopo);
   const out: EstornarResultado = { insumos: 0, produtos: 0, custoRestaurado: [] };
 
   // ---- produtos acabados ---------------------------------------------------
@@ -522,7 +522,7 @@ export async function estornarEntradasDeCompra(args: {
     const tamanhoId = m.tamanho_id === null || m.tamanho_id === undefined ? null : Number(m.tamanho_id);
     const qtd = Math.trunc(Number(m.quantidade));
     if (!(qtd > 0)) continue;
-    assertRegistroDaEmpresa(R_PRODUTOS(), await s.get(R_PRODUTOS(), produtoId, tx), escopo);
+    assertRegistroDaEmpresaParaEscrita(R_PRODUTOS(), await s.get(R_PRODUTOS(), produtoId, tx), escopo);
     if (tamanhoId !== null) await validarTamanhoNaGrade(produtoId, tamanhoId, tx, escopo);
     if (m.recebimento_id !== null && m.recebimento_id !== undefined && !await s.findOneWhere(R_RECEBIMENTO(), { id: Number(m.recebimento_id), compra_id: compraId, empresa_id: escopo.empresaId }, tx)) {
       throw new HttpError(404, 'Recebimento não encontrado.');
@@ -597,7 +597,7 @@ export async function estornarEntradasDeCompra(args: {
     const insumoId = Number(m.insumo_id);
     const qtd = round3(Number(m.quantidade));
     if (!(qtd > 0)) continue;
-    assertRegistroDaEmpresa(R_INSUMOS(), await s.get(R_INSUMOS(), insumoId, tx), escopo);
+    assertRegistroDaEmpresaParaEscrita(R_INSUMOS(), await s.get(R_INSUMOS(), insumoId, tx), escopo);
     if (m.recebimento_id !== null && m.recebimento_id !== undefined && !await s.findOneWhere(R_RECEBIMENTO(), { id: Number(m.recebimento_id), compra_id: compraId, empresa_id: escopo.empresaId }, tx)) {
       throw new HttpError(404, 'Recebimento não encontrado.');
     }
