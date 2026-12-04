@@ -25,7 +25,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // ---------- helpers req/res ----------
 function mockReq(user: any, body: any = {}, params: any = {}, ip = '203.0.113.10', headers: any = {}): any {
-  return { user, body, params, headers, socket: { remoteAddress: ip } };
+  return { user, body, params, headers, sid: user?.id > 0 ? 'test-session-' + user.id : undefined, socket: { remoteAddress: ip } };
 }
 function mockRes() {
   let payload: any;
