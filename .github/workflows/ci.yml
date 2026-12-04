@@ -105,6 +105,10 @@ jobs:
       # se o Prisma mapear uma tabela que o ERP não cria.
       - name: Inventário arquitetural (ERP 3.0)
         run: npm run architecture:audit
+      # Gate consolidado: além dos testes gerais, executa as suítes obrigatórias
+      # de autorização/tenant e reprova falta de evidência, testes ignorados ou falhas.
+      - name: Gate final RBAC e multiempresa
+        run: npm run go-live:audit
       - name: Typecheck do domínio
         run: npm run typecheck:domain
       - name: Validar schema Prisma unificado (fusão commerce)
