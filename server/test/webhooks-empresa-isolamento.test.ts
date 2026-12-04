@@ -23,6 +23,7 @@ function resDe() {
   return r;
 }
 async function chamar(fn: (req: any, res: any) => unknown, req: any) {
+  req.sid ||= 'test-session-' + req.user?.id;
   const res = resDe();
   try { await fn(req, res); return { res, erro: null as any, status: res.statusCode }; }
   catch (e: any) { return { res, erro: e, status: e?.status ?? res.statusCode }; }
@@ -83,7 +84,7 @@ test('listar: admin de A vê só webhooks de A (nem globais, nem de B)', async (
 
 test('gerenciar: admin de A não altera, exclui, testa nem reenvia webhook de B (404)', async () => {
   await cenario();
-  registrarReautenticacao(adminA.id);
+  registrarReautenticacao(adminA.id, 'test-session-' + adminA.id);
   const up = await chamar(W.atualizarWebhook, { user: adminA, params: { id: String(wB.id) }, body: { nome: 'X' }, query: {}, headers: {} });
   assert.equal(up.status, 404, 'atualizar: 404');
   const del = await chamar(W.excluirWebhook, { user: adminA, params: { id: String(wB.id) }, body: {}, query: {}, headers: {} });
