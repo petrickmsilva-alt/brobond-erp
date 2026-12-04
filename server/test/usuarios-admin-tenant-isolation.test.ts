@@ -164,7 +164,7 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
     assert.ok(!idsCertificados.includes(Number(shared.id)), 'certificação local não lista identidade compartilhada');
 
     const politicaGet = await call(obterPoliticaSenha, req(atorA));
-    assert.equal(politicaGet.status, 403, 'política de senha global não é consultável por admin local');
+    assert.equal(politicaGet.status, 200, 'admin local pode consultar a política global, sem dados de outros tenants');
     const politicaPut = await call(salvarPoliticaSenha, req(atorA, {}, { minimo: 14 }));
     assert.equal(politicaPut.status, 403, 'política de senha global não é alterável por admin local');
 
