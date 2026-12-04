@@ -142,8 +142,11 @@ export async function montarDocumentoDaVenda(
   tx?: Tx
 ): Promise<MontagemFiscal> {
   const s = getStore();
-  const venda = await s.get(R_VENDA(), vendaId, tx);
-  if (!venda) throw new HttpError(404, 'Pedido não encontrado.');
+  if (!Number.isSafeInteger(Number(empresaId)) || Number(empresaId) <= 0) {
+    throw new HttpError(400, 'Empresa fiscal inválida.');
+  }
+  const venda = await s.findOneWhere(R_VENDA(), { id: vendaId, empresa_id: empresaId }, tx);
+  if (!venda) throw new HttpError(404, 'Pedido não encontrado nesta empresa.');
 
   const [empresa, config] = await Promise.all([empresaAtiva(empresaId, tx), configDaEmpresa(empresaId, tx)]);
   const pendencias: string[] = [];
@@ -157,7 +160,7 @@ export async function montarDocumentoDaVenda(
 
   // --- Destinatário ---------------------------------------------------------
   const cliente = venda.cliente_id
-    ? await s.findOneWhere(getResource('clientes')!, { id: Number(venda.cliente_id) }, tx)
+    ? await s.findOneWhere(getResource('clientes')!, { id: Number(venda.cliente_id), empresa_id: empresaId }, tx)
     : null;
   // NFC-e aceita venda sem identificação do consumidor; NF-e não.
   if (!cliente && modelo === '55') throw new HttpError(400, 'Informe o cliente do pedido antes de emitir a NF-e.');
@@ -176,7 +179,11 @@ export async function montarDocumentoDaVenda(
   }
 
   // --- Itens ----------------------------------------------------------------
-  const itens = await s.list(getResource('itens_venda')!, { page: 1, pageSize: 1000, filter: { venda_id: vendaId } }, tx);
+  const itens = await s.list(getResource('itens_venda')!, {
+    page: 1,
+    pageSize: 1000,
+    filter: { venda_id: vendaId, empresa_id: empresaId },
+  }, tx);
   if (!itens.rows.length) throw new HttpError(409, 'O pedido não tem itens.');
 
   const ufDestino = modelo === '65' ? String(empresa.uf || '') : String(cliente?.uf || '');
@@ -204,8 +211,14 @@ export async function montarDocumentoDaVenda(
   let totalIpi = 0;
 
   for (const [idx, it] of itens.rows.entries()) {
-    const produto = await s.findOneWhere(getResource('produtos')!, { id: Number(it.produto_id) }, tx);
-    if (!produto) throw new HttpError(409, `Produto #${it.produto_id} do pedido não existe mais.`);
+    const produto = await s.findOneWhere(getResource('produtos')!, {
+      id: Number(it.produto_id),
+      empresa_id: empresaId,
+    }, tx);
+    if (!produto) {
+      pendencias.push(`Produto #${it.produto_id} não pertence à empresa do documento fiscal ou não foi encontrado`);
+      continue;
+    }
     const tam = it.tamanho_id ? await s.findOneWhere(getResource('tamanhos')!, { id: Number(it.tamanho_id) }, tx) : null;
 
     const trib = resolverTributacao(produto, ctx, regras, padrao);
