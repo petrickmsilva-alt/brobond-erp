@@ -129,6 +129,16 @@ describe('Auditoria multiempresa de conectores', () => {
     assert.equal(tentativas, 2, 'somente a leitura do tenant é repetida');
   });
 
+  test('desconexão idempotente usa empresa explícita validada quando não existe linha de conexão', async () => {
+    const empresa = await resolverEmpresaAuditConector(
+      { connectorId: null, usuarioId: 42, empresaId: 33 },
+      async () => {
+        throw new Error('não deve consultar conexão inexistente');
+      },
+    );
+    assert.equal(empresa, 33);
+  });
+
   test('recusa inferir empresa sem connectorId ou quando a conexão não pertence ao usuário', async () => {
     let consultas = 0;
     await assert.rejects(
