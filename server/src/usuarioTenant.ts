@@ -98,15 +98,16 @@ export async function exigirPreservarUltimoAdminConsolidado(
 ): Promise<void> {
   const elegivel = (row: Record<string, any>) => {
     if (row.perfil !== 'admin' || row.ativo === false || row.pode_consolidar !== true || row.bloqueio_manual === true) return false;
-    const bloqueadoAte = row.bloqueado_ate ? new Date(String(row.bloqueado_ate)).getTime() : 0;
-    return !Number.isFinite(bloqueadoAte) || bloqueadoAte <= Date.now();
+    if (!row.bloqueado_ate) return true;
+    const bloqueadoAte = new Date(String(row.bloqueado_ate)).getTime();
+    return Number.isFinite(bloqueadoAte) && bloqueadoAte <= Date.now();
   };
   const depois = { ...before, ...patch };
   if (!elegivel(before) || elegivel(depois)) return;
 
   if (tx && typeof tx.query === 'function') {
     // Chave estável e exclusiva do guard de autoridade administrativa global.
-    await tx.query('SELECT pg_advisory_xact_lock($1)', [4_772_230_01]);
+    await tx.query('SELECT pg_advisory_xact_lock($1::bigint)', [477223001]);
   }
 
   const recurso = getResource('usuarios');
