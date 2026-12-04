@@ -99,6 +99,51 @@ test('exclusão: entrega de outra empresa bloqueia cascade destrutivo do webhook
   assert.ok(await s.findOneWhere(W.R_ENTREGAS, { id: Number(cruzada.id) }), 'entrega estrangeira não é removida');
 });
 
+test('exclusão: entrega legada sem empresa é preservada e desvinculada com origem auditável', async () => {
+  await cenario();
+  const webhook = await s.insert(W.R_WEBHOOKS, {
+    nome: `WH-LEGADO-A-${sufixo}`, url: 'https://legado-a.exemplo.test/h',
+    eventos: JSON.stringify([EVT]), ativo: false, segredo_cifrado: 'x', empresa_id: empA,
+  } as any);
+  const legado = await s.insert(W.R_ENTREGAS, {
+    webhook_id: Number(webhook.id), evento: `EV-LEGADO-A-${sufixo}`, payload: '{"dado":"preservar"}',
+    estado: 'ok', tentativas: 1, empresa_id: null,
+  } as any);
+  registrarReautenticacao(adminA.id, 'test-session-' + adminA.id);
+  const r = await chamar(W.excluirWebhook, { user: adminA, params: { id: String(webhook.id) }, body: {}, query: {}, headers: {} });
+  assert.equal(r.status, 200);
+  assert.equal(r.res.body.historico_legado_preservado, 1);
+  assert.equal(await s.findOneWhere(W.R_WEBHOOKS, { id: Number(webhook.id) }), null);
+  const preservada = await s.findOneWhere(W.R_ENTREGAS, { id: Number(legado.id) });
+  assert.equal(preservada.webhook_id, null);
+  assert.equal(preservada.webhook_origem_id, Number(webhook.id));
+  assert.equal(preservada.webhook_origem_nome, `WH-LEGADO-A-${sufixo}`);
+  assert.equal(preservada.empresa_id, null, 'titularidade desconhecida continua NULL');
+  assert.equal(preservada.payload, '{"dado":"preservar"}');
+});
+
+test('aparagem de webhook global preserva entregas carimbadas em empresas', async () => {
+  const webhook = await s.insert(W.R_WEBHOOKS, {
+    nome: `WH-GLOBAL-TRIM-${sufixo}`, url: 'https://global-trim.exemplo.test/h',
+    eventos: JSON.stringify([EVT]), ativo: true, segredo_cifrado: 'x',
+  } as any);
+  const estrangeira = await s.insert(W.R_ENTREGAS, {
+    webhook_id: Number(webhook.id), evento: `EV-EMPRESA-${sufixo}`, payload: '{}',
+    estado: 'ok', tentativas: 1, empresa_id: empA, concluida_em: new Date().toISOString(),
+  } as any);
+  for (let i = 0; i < 221; i++) {
+    await s.insert(W.R_ENTREGAS, {
+      webhook_id: Number(webhook.id), evento: `EV-GLOBAL-${i}-${sufixo}`, payload: '{}',
+      estado: 'ok', tentativas: 1, empresa_id: null, concluida_em: new Date(Date.now() + i).toISOString(),
+    } as any);
+  }
+  await W.apararEntregas(webhook);
+  const restantes = await s.list(W.R_ENTREGAS, { page: 1, pageSize: 500, filter: { webhook_id: Number(webhook.id) } });
+  const globais = restantes.rows.filter((e: any) => e.empresa_id === null || e.empresa_id === undefined);
+  assert.equal(globais.length, 200, 'mantém as 200 entregas globais mais recentes');
+  assert.ok(await s.findOneWhere(W.R_ENTREGAS, { id: Number(estrangeira.id) }), 'entrega de empresa permanece intacta');
+});
+
 test('gerenciar: admin de A não altera, exclui, testa nem reenvia webhook de B (404)', async () => {
   await cenario();
   registrarReautenticacao(adminA.id, 'test-session-' + adminA.id);
