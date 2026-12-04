@@ -12,6 +12,7 @@ import { aplicarFiltroEmpresa } from './empresa';
 import { checkAccess, escopoDe, getStore, validarReferenciasDeSaida } from './services';
 import { currentUser } from './auth';
 import { diaISO } from './utils';
+import { filtrarUsuariosNoEscopo } from './usuarioTenant';
 import type { Row } from './store';
 
 // ----------------------------------------------------------------------------
@@ -158,25 +159,46 @@ export async function exportarRecurso(req: Request, res: Response, resourceKey: 
   // MULTIEMPRESA (Etapa 2.1): a exportação usa o MESMO recorte da listagem —
   // sem isto, /api/auditoria/export (e qualquer recurso com escopo) vazava
   // dados de todas as empresas. Consolidação segue o privilégio existente.
+  // Usuários são identidades globais: export local só pode incluir contas
+  // exclusivas da empresa ativa. Conta compartilhada exige consolidação explícita.
+  if (r.key === 'usuarios') delete filter.empresa_id;
   const filtroEscopo = aplicarFiltroEmpresa(r, filter, escopo);
   const LIMITE_SEGURO = 30_000;
   let linhas: Row[] = [];
   let totalEsperado = 0;
-  for (let page = 1; ; page++) {
-    const resul = await s.list(r, { q, page, pageSize: 500, sort, dir, filter: filtroEscopo });
-    totalEsperado = resul.total;
-    // A exportação SEMPRE reflete o conjunto filtrado inteiro (não a página da
-    // tela), lido do servidor em blocos. Acima do limite seguro o arquivo não
-    // sai parcial: a resposta diz o tamanho real e como reduzir o recorte.
-    if (page === 1 && totalEsperado > LIMITE_SEGURO) {
-      throw new HttpError(
-        409,
-        `A exportação de ${r.label} tem ${totalEsperado} registros e excede o limite seguro de ${LIMITE_SEGURO}. Aplique filtros (categoria, coleção, cor, status, período) para reduzir o conjunto — nenhum arquivo parcial foi enviado.`
-      );
+  if (r.key === 'usuarios') {
+    const todos: Row[] = [];
+    let totalBruto = 0;
+    for (let page = 1; page <= 200; page += 1) {
+      const resul = await s.list(r, { q, page, pageSize: 500, sort, dir, filter: filtroEscopo });
+      totalBruto = resul.total;
+      todos.push(...resul.rows);
+      if (page * 500 >= resul.total) break;
     }
-    await validarReferenciasDeSaida(r, resul.rows, escopo);
-    linhas.push(...resul.rows);
-    if (page * 500 >= resul.total) break;
+    if (todos.length < totalBruto) throw new HttpError(409, 'A exportação de usuários excede o limite de leitura paginada. Aplique filtros; nenhum arquivo parcial foi enviado.');
+    linhas = await filtrarUsuariosNoEscopo(s, todos, escopo) as Row[];
+    totalEsperado = linhas.length;
+    await validarReferenciasDeSaida(r, linhas, escopo);
+    if (totalEsperado > LIMITE_SEGURO) {
+      throw new HttpError(409, `A exportação de ${r.label} tem ${totalEsperado} registros e excede o limite seguro de ${LIMITE_SEGURO}. Aplique filtros para reduzir o conjunto — nenhum arquivo parcial foi enviado.`);
+    }
+  } else {
+    for (let page = 1; ; page += 1) {
+      const resul = await s.list(r, { q, page, pageSize: 500, sort, dir, filter: filtroEscopo });
+      totalEsperado = resul.total;
+      // A exportação SEMPRE reflete o conjunto filtrado inteiro (não a página da
+      // tela), lido do servidor em blocos. Acima do limite seguro o arquivo não
+      // sai parcial: a resposta diz o tamanho real e como reduzir o recorte.
+      if (page === 1 && totalEsperado > LIMITE_SEGURO) {
+        throw new HttpError(
+          409,
+          `A exportação de ${r.label} tem ${totalEsperado} registros e excede o limite seguro de ${LIMITE_SEGURO}. Aplique filtros (categoria, coleção, cor, status, período) para reduzir o conjunto — nenhum arquivo parcial foi enviado.`
+        );
+      }
+      await validarReferenciasDeSaida(r, resul.rows, escopo);
+      linhas.push(...resul.rows);
+      if (page * 500 >= resul.total) break;
+    }
   }
   if (linhas.length < totalEsperado) throw new HttpError(409, 'A exportação ficou incompleta. Nenhum arquivo parcial foi enviado.');
   if (idsSel.size) linhas = linhas.filter((u) => idsSel.has(Number(u.id)));
