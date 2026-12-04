@@ -1,4 +1,3 @@
-import { resolveProviderBaseUrl } from '../../../connectors/core/provider-url';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { HttpError } from '../../../../server/src/errors';
 import { round2 } from '../../../../server/src/utils';
@@ -12,6 +11,7 @@ import type {
   PaymentProvider,
 } from '../../../../server/src/gateway';
 import { copiaColaPixValido, qrCodeBase64Valido, ticketUrlPixValida } from '../../domain/pix-instrument';
+import { resolveProviderBaseUrl } from '../../../connectors/core/provider-url';
 const hmacHex = (secret: string, data: string) => createHmac('sha256', secret).update(data).digest('hex');
 function compararConstante(a: string, b: string) {
   return a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
