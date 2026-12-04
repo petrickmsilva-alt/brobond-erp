@@ -477,23 +477,20 @@ export class PgStore implements Store {
     return res.rows.length > 0;
   }
 
-  async webhookDeliveryOwnershipPage(
-    webhookId: number, page: number, pageSize: number, tx?: Tx
-  ): Promise<{ rows: Array<{ id: number; empresa_id: number | null }>; total: number }> {
-    const total = await q(`SELECT COUNT(*)::int AS total FROM webhook_entregas WHERE webhook_id = $1`, [webhookId], tx);
+  async webhookDeliveryOwnershipRows(
+    webhookId: number, tx?: Tx
+  ): Promise<Array<{ id: number; empresa_id: number | null }>> {
+    if (!tx) throw new Error('webhookDeliveryOwnershipRows exige uma transação PostgreSQL ativa.');
     const rows = await q(
       `SELECT id, empresa_id FROM webhook_entregas
-        WHERE webhook_id = $1 ORDER BY id ASC LIMIT $2 OFFSET $3`,
-      [webhookId, pageSize, Math.max(0, page - 1) * pageSize],
+        WHERE webhook_id = $1 ORDER BY id ASC FOR UPDATE`,
+      [webhookId],
       tx
     );
-    return {
-      rows: rows.rows.map((row) => ({
-        id: Number(row.id),
-        empresa_id: row.empresa_id === null || row.empresa_id === undefined ? null : Number(row.empresa_id),
-      })),
-      total: Number(total.rows[0]?.total ?? 0),
-    };
+    return rows.rows.map((row) => ({
+      id: Number(row.id),
+      empresa_id: row.empresa_id === null || row.empresa_id === undefined ? null : Number(row.empresa_id),
+    }));
   }
 
   async webhookDeliveryRetentionBatch(
