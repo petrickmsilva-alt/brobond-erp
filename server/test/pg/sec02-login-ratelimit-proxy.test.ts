@@ -209,6 +209,15 @@ test('SEC-02/P1-04: sem proxy confiável, X-Forwarded-For NÃO permite trocar de
     const r = await login(semProxy.baseUrl, emailA, 'senha-errada', '1.1.1.1');
     assert.equal(r.status, 401, `A: tentativa ${i + 1} deve ser 401, veio ${r.status}`);
   }
+  // Verifica o estado persistido antes do sexto request: separa falha na
+  // gravação do contador de falha na leitura/chave do middleware.
+  const estadoA = await cliente.query(
+    `SELECT chave, count, bloqueado_ate FROM login_tentativas WHERE chave LIKE $1`,
+    [`login|%|${emailA.toLowerCase()}`],
+  );
+  assert.equal(estadoA.rows.length, 1, `A: deveria existir um bucket após cinco falhas; encontrados=${JSON.stringify(estadoA.rows)}`);
+  assert.equal(Number(estadoA.rows[0].count), 5, `A: contador persistido deveria ser 5; estado=${JSON.stringify(estadoA.rows[0])}`);
+  assert.ok(estadoA.rows[0].bloqueado_ate, `A: quinto hit deveria persistir bloqueio; estado=${JSON.stringify(estadoA.rows[0])}`);
   const r6 = await login(semProxy.baseUrl, emailA, 'senha-errada', '2.2.2.2');
   assert.ok(bloqueado(r6.status), `A: 6ª tentativa com XFF DIFERENTE deve seguir bloqueada (429/403), veio ${r6.status}: ${r6.texto}`);
   const bucketsA = await bucketsLogin(cliente, emailA);
