@@ -37,7 +37,7 @@ import { checkAccess, checkFluxo, getStore, escopoDe } from './services';
 import { currentUser } from './auth';
 import { parseId } from './validate';
 import { labelOf, type Row, type Tx } from './store';
-import { assertRegistroDaEmpresa, type EscopoEmpresa, empresaDoAtorAudit, empresaDoRegistroAudit } from './empresa';
+import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, type EscopoEmpresa, empresaDoAtorAudit, empresaDoRegistroAudit } from './empresa';
 import { aplicarRegrasPedido } from './itens';
 import { syncLancamentoVenda } from './financeiro';
 import { cifrarSegredo, decifrarSegredo, mascararSegredo, pareceCifrado, chaveFraca } from './segredos';
@@ -424,7 +424,7 @@ export async function emitirDocumento(req: Request, res: Response) {
 
   const venda = await s.get(R_VENDA(), vendaId);
   if (!venda) throw new HttpError(404, 'Pedido não encontrado.');
-  assertRegistroDaEmpresa(R_VENDA(), venda, escopo);
+  assertRegistroDaEmpresaParaEscrita(R_VENDA(), venda, escopo);
   if (String(venda.status) === 'cancelada') throw new HttpError(409, 'Pedido cancelado não emite documento fiscal.');
 
   // Outro documento vivo do mesmo modelo para esta venda? Não duplica nota.
@@ -537,7 +537,7 @@ async function aplicarResposta(
 ): Promise<Row> {
   const s = getStore();
   const gravado = await s.transaction(async (tx) => {
-    const doc = assertRegistroDaEmpresa(R_DOC(), await s.get(R_DOC(), docId, tx), escopo);
+    const doc = assertRegistroDaEmpresaParaEscrita(R_DOC(), await s.get(R_DOC(), docId, tx), escopo);
     const agora = new Date().toISOString();
 
     if (resposta.status === 'autorizado') {
@@ -624,11 +624,11 @@ async function aplicarResposta(
  */
 async function aplicarEfeitosDaAutorizacao(doc: Row, actor: { id: number | null; name: string }, tx: Tx, escopo: EscopoEmpresa): Promise<void> {
   const s = getStore();
-  assertRegistroDaEmpresa(R_DOC(), doc, escopo);
+  assertRegistroDaEmpresaParaEscrita(R_DOC(), doc, escopo);
   if (doc.estoque_baixado_em) return; // já aplicado — idempotente
   if (!doc.venda_id) return;
 
-  const venda = assertRegistroDaEmpresa(R_VENDA(), await s.get(R_VENDA(), Number(doc.venda_id), tx), escopo);
+  const venda = assertRegistroDaEmpresaParaEscrita(R_VENDA(), await s.get(R_VENDA(), Number(doc.venda_id), tx), escopo);
 
   const jaFaturada = ['faturada', 'entregue'].includes(String(venda.status));
   if (!jaFaturada) {
@@ -680,7 +680,9 @@ async function aplicarEfeitosDaAutorizacao(doc: Row, actor: { id: number | null;
 async function carregarDocumento(id: number, escopo: EscopoEmpresa): Promise<Row> {
   const doc = await getStore().get(R_DOC(), id);
   if (!doc) throw new HttpError(404, 'Documento fiscal não encontrado.');
-  assertRegistroDaEmpresa(R_DOC(), doc, escopo);
+  // Consulta ao provider e cancelamento alteram o estado fiscal; leitura
+  // consolidada não concede autoridade para executar esses comandos.
+  assertRegistroDaEmpresaParaEscrita(R_DOC(), doc, escopo);
   return doc;
 }
 
