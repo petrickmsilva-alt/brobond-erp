@@ -19,6 +19,7 @@ test('estorno de cobrança recusa título, conta ou venda pertencentes a outro t
   const contaA = await store.insert(RESOURCES.contas_financeiras, {
     empresa_id: 1,
     nome: 'Conta gateway A',
+    tipo: 'banco',
     ativo: true,
     saldo_inicial: 0,
   });
