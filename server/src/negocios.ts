@@ -1752,7 +1752,13 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
     if (status === 'CANCELLED' && !existente) continue; // nunca foi faturada — não é venda
 
     const empresaId = Number(venda.empresa_id ?? 1);
-    const quantidade = (itensPorVenda.get(vendaId) ?? []).reduce((n, i) => n + Number(i.quantidade || 0), 0);
+    const itensDaVenda = itensPorVenda.get(vendaId) ?? [];
+    const itensValidos = itensDaVenda.filter((item) => {
+      const produtoId = item.produto_id === null || item.produto_id === undefined ? null : Number(item.produto_id);
+      return produtoId === null || empresaPorProduto.get(produtoId) === empresaId;
+    });
+    itensRejeitados += itensDaVenda.length - itensValidos.length;
+    const quantidade = itensValidos.reduce((n, i) => n + Number(i.quantidade || 0), 0);
     const occurredAt = new Date(String(venda.faturada_em ?? venda.data ?? venda.criado_em ?? new Date().toISOString()));
     const canal = canalErpParaSales(venda.canal_venda);
     if (existente) {
@@ -1790,12 +1796,8 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
     }
 
     memoria.itens = memoria.itens.filter((i) => i.sale_id !== salesId);
-    for (const item of itensPorVenda.get(vendaId) ?? []) {
+    for (const item of itensValidos) {
       const produtoId = item.produto_id === null || item.produto_id === undefined ? null : Number(item.produto_id);
-      if (produtoId !== null && empresaPorProduto.get(produtoId) !== empresaId) {
-        itensRejeitados += 1;
-        continue;
-      }
       const preco = Number(item.preco_unitario || 0);
       const qtd = Number(item.quantidade || 0);
       const subtotal = Number(item.subtotal || 0);
@@ -1868,7 +1870,7 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
                          created_at, updated_at)
       SELECT '${ERP_ID_PREFIXO_VENDA}' || v.id,
              'ERP-' || v.empresa_id || '-' || v.id,
-             COALESCE((SELECT SUM(iv.quantidade)::int FROM itens_venda iv WHERE iv.venda_id = v.id), 0),
+             COALESCE((SELECT SUM(iv.quantidade)::int FROM itens_venda iv LEFT JOIN produtos p ON p.id = iv.produto_id WHERE iv.venda_id = v.id AND (iv.produto_id IS NULL OR p.empresa_id = v.empresa_id)), 0),
              ROUND(v.total * 100)::int,
              'BRL',
              'PAID'::sale_status,
