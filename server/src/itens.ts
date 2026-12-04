@@ -651,7 +651,7 @@ async function faturarVenda(pedido: Row, actor: { id: number | null; name: strin
   );
   // ERP-04 (ADR-001): o motor 1. MEU NEGÓCIOS mantém a projeção `vendas → sales`
   // fresca. O gancho só AGENDA trabalho em segundo plano — a venda não espera o BI.
-  notificarVendaErpAlterada({ vendaId: Number(pedido.id), usuarioId: actor.id ?? null, status: 'faturada' });
+  notificarVendaErpAlterada({ vendaId: Number(pedido.id), empresaId: Number(pedido.empresa_id || 1), usuarioId: actor.id ?? null, status: 'faturada' });
 }
 
 /**
@@ -791,7 +791,7 @@ async function estornarVenda(pedido: Row, actor: { id: number | null; name: stri
     tx
   );
   // ERP-04: o estorno também reescreve a projeção (a linha vira CANCELLED).
-  notificarVendaErpAlterada({ vendaId, usuarioId: actor.id ?? null, status: 'cancelada' });
+  notificarVendaErpAlterada({ vendaId, empresaId: Number(pedido.empresa_id || 1), usuarioId: actor.id ?? null, status: 'cancelada' });
 }
 
 // ----------------------------------------------------------------------------
