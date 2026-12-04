@@ -57,10 +57,22 @@ try {
     [`Rec ${marcador}`, `rec-${marcador}@brobond.test`, empresaId]);
 
   passo('gerando o SQL de backup (mesmo gerador do endpoint)');
-  const { gerarBackupSql } = await import('../server/src/backup.ts');
+  const { gerarBackupSql, TABELAS_EXCLUIDAS_BACKUP } = await import('../server/src/backup.ts');
+  const tabelasFonte = await fonte.query("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename");
+  const esperadas = tabelasFonte.rows
+    .map((r) => String(r.tablename))
+    .filter((t) => !TABELAS_EXCLUIDAS_BACKUP.has(t));
   const sql = await gerarBackupSql('recovery-check');
   if (!sql.includes(`Cliente ${marcador}`)) throw new Error('o backup não contém o marcador do cliente');
-  if (/\bsenha_hash\b|\bmfa_secret\b/.test(sql)) throw new Error('o backup vazou coluna secreta');
+  if (/\bsenha_hash\b|\bmfa_secret\b|\baccess_token\b|\bclient_secret\b|\bcredenciais_cifradas\b/.test(sql)) {
+    throw new Error('o backup vazou coluna de credencial');
+  }
+  const inventario = new Set([...sql.matchAll(/^-- ([a-z_][a-z_0-9]*): \d+ registro\(s\)$/gm)].map((m) => m[1]));
+  const ausentes = esperadas.filter((t) => !inventario.has(t));
+  if (ausentes.length) throw new Error(`backup incompleto: tabelas públicas não incluídas: ${ausentes.join(', ')}`);
+  for (const obrigatoria of ['payment_attempts', 'fin_extrato_transacoes', 'async_jobs', 'wms_tarefas', 'webhook_entregas', 'cron_work_items']) {
+    if (!inventario.has(obrigatoria)) throw new Error(`backup omitiu tabela operacional/financeira ${obrigatoria}`);
+  }
 
   passo('migrando banco-alvo vazio');
   const migrarAlvo = spawnSync(process.execPath, ['--import', 'tsx', 'server/src/recoveryMigrate.ts'], {
@@ -68,9 +80,14 @@ try {
   });
   if (migrarAlvo.status !== 0) throw new Error(`migração do alvo falhou: ${migrarAlvo.stderr || migrarAlvo.stdout}`);
 
-  passo('aplicando o backup no alvo');
+  passo('preparando estado obsoleto no alvo para provar limpeza integral');
   await alvo.connect();
+  await alvo.query("INSERT INTO configuracoes (chave, valor) VALUES ('recovery-stale-marker', 'must-be-cleared')");
+
+  passo('aplicando o backup no alvo');
   await alvo.query(sql);
+  const stale = await alvo.query("SELECT count(*)::int n FROM configuracoes WHERE chave='recovery-stale-marker'");
+  if (Number(stale.rows[0].n) !== 0) throw new Error('restore manteve configuração obsoleta de destino');
 
   passo('conferindo a restauração');
   // Counts from the actual snapshot, including zero-row tables. Checking only
