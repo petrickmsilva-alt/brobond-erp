@@ -157,11 +157,8 @@ export interface Store {
   get(r: Resource, id: number, tx?: Tx): Promise<Row | null>;
   /** Bloqueia a linha pai durante uma operação multi-etapa (PostgreSQL: SELECT FOR UPDATE). */
   lockRow(r: Resource, id: number, tx?: Tx): Promise<boolean>;
-  /** Página leve de IDs/tenant das entregas de um webhook, sem carregar payloads. */
-  webhookDeliveryOwnershipPage(webhookId: number, page: number, pageSize: number, tx?: Tx): Promise<{
-    rows: Array<{ id: number; empresa_id: number | null }>;
-    total: number;
-  }>;
+  /** IDs/tenant das entregas de um webhook, com lock de linha e sem carregar payloads. */
+  webhookDeliveryOwnershipRows(webhookId: number, tx?: Tx): Promise<Array<{ id: number; empresa_id: number | null }>>;
   /** Lote limitado de IDs elegíveis à retenção; empresaId null é comparado com IS NULL. */
   webhookDeliveryRetentionBatch(webhookId: number, empresaId: number | null, limit: number): Promise<{
     ids: number[];
