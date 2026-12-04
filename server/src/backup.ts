@@ -4,9 +4,10 @@
 //   GET /api/admin/backup  (admin) → baixa um "pg_dump-like" em SQL com todas
 //   as tabelas do sistema (sem os bytes das fotos — colunas dados/thumb).
 //
-// O Postgres grátis da Neon guarda 24 h de histórico; este download cobre o
-// resto. Rode semanalmente no computador do proprietário com o script
-// scripts/backup.mjs (documentado em docs/CONFIGURACAO-GRATUITA.md).
+// A retenção PITR da Neon varia por plano e configuração. No projeto de
+// produção auditado em 2026-12-04, o valor observado foi 6 horas. Este download
+// não substitui um pg_dump completo, criptografado e armazenado fora da Neon;
+// a política operacional deve manter cópias externas diárias e testes de restore.
 // ============================================================
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
