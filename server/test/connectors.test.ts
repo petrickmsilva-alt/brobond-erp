@@ -206,6 +206,30 @@ describe('Conectores — callback OAuth no host unificado da Render', () => {
       assert.equal(resolveMercadoLivreRedirectUri(), REDIRECT_ML);
     });
   });
+  test('em produção, redirect estático inválido não substitui o callback canônico de APP_URL', () => {
+    return comEnv({
+      NODE_ENV: 'production',
+      APP_URL: HOST_UNIFICADO,
+      MERCADOLIVRE_REDIRECT_URI: 'http://attacker.example.com/api/connectors/mercadolivre/callback',
+      NUVEMSHOP_REDIRECT_URI: 'https://attacker.example.com/outra-rota',
+    }, () => {
+      assert.equal(resolveMercadoLivreRedirectUri(), REDIRECT_ML);
+      assert.equal(resolveNuvemshopRedirectUri(), `${HOST_UNIFICADO}/api/connectors/nuvemshop/callback`);
+    });
+  });
+
+  test('redirect estático em produção recusa IP privado, query e fragmento', () => {
+    return comEnv({
+      NODE_ENV: 'production',
+      APP_URL: HOST_UNIFICADO,
+      MERCADOLIVRE_REDIRECT_URI: 'https://169.254.169.254/api/connectors/mercadolivre/callback',
+    }, () => {
+      assert.equal(resolveMercadoLivreRedirectUri(), REDIRECT_ML);
+      return comEnv({
+        MERCADOLIVRE_REDIRECT_URI: `${REDIRECT_ML}?next=https://attacker.example.com`,
+      }, () => assert.equal(resolveMercadoLivreRedirectUri(), REDIRECT_ML));
+    });
+  });
 
   test('webhook público do Mercado Pago também é montado no host unificado', () => {
     return comEnv({ APP_URL: HOST_UNIFICADO }, () => {
@@ -254,6 +278,10 @@ describe('Conectores — redirect_uri dinâmico lido da Render', () => {
       assert.equal(resolveDynamicCallbackUri('http://localhost:5173', 'mercadolivre'), null);
       assert.equal(resolveDynamicCallbackUri('http://10.0.0.7:10000', 'mercadolivre'), null);
       assert.equal(resolveDynamicCallbackUri('https://localhost', 'mercadolivre'), null);
+      assert.equal(resolveDynamicCallbackUri('https://10.0.0.7', 'mercadolivre'), null);
+      assert.equal(resolveDynamicCallbackUri('https://169.254.169.254', 'mercadolivre'), null);
+      assert.equal(resolveDynamicCallbackUri('https://[fd00::1]', 'mercadolivre'), null);
+      assert.equal(resolveDynamicCallbackUri('https://servico.internal', 'mercadolivre'), null);
     });
   });
 
