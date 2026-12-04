@@ -81,6 +81,30 @@ before(async () => {
   await createRecord(RESOURCES.movimentacoes, { tipo: 'entrada', produto_id: produtoId, quantidade: 10, local_id: origemId }, admin);
 });
 
+test('WMS: identificadores opcionais inválidos não são convertidos em reserva global ou sem tamanho', async () => {
+  await assert.rejects(
+    () => chamar(criarReserva, {
+      actor: atorGerente,
+      body: { produto_id: produtoId, local_id: 'local-invalido', quantidade: 1, tipo: 'reserva' },
+    }),
+    (erro: any) => Number(erro.status ?? erro.statusCode) === 400
+  );
+  await assert.rejects(
+    () => chamar(criarReserva, {
+      actor: atorGerente,
+      body: { produto_id: produtoId, local_id: origemId, tamanho_id: 'tamanho-invalido', quantidade: 1, tipo: 'reserva' },
+    }),
+    (erro: any) => Number(erro.status ?? erro.statusCode) === 400
+  );
+  await assert.rejects(
+    () => chamar(criarTransferencia, {
+      actor: atorGerente,
+      body: { origem_local_id: origemId, destino_local_id: destinoId, itens: [{ produto_id: produtoId, tamanho_id: 'tamanho-invalido', quantidade: 1 }] },
+    }),
+    (erro: any) => Number(erro.status ?? erro.statusCode) === 400
+  );
+});
+
 test('WMS tenant: transferência A recusa produto pertencente à empresa B', async () => {
   await assert.rejects(
     () => chamar(criarTransferencia, {
