@@ -27,8 +27,14 @@ import { hostInterno } from './urlPublica';
 
 const require = createRequire(import.meta.url);
 
+/**
+ * SMTP_PORT é opcional: Nodemailer usa 587 por padrão (ou 465 quando
+ * explicitamente configurado). A detecção precisa refletir o mesmo contrato
+ * do transporte, caso contrário uma instalação válida sem SMTP_PORT é tratada
+ * como se não tivesse e-mail configurado.
+ */
 export function smtpConfigurado(): boolean {
-  return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS && process.env.SMTP_PORT);
+  return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
 }
 /** Provedor HTTP configurado (API compatível com a Resend: {from,to,subject,html,text}). */
 export function mailHttpConfigurado(): boolean {
