@@ -184,6 +184,13 @@ export function securityHeaders(req: Request, res: Response, next: NextFunction)
 // no modo demonstração). Buckets por finalidade: login, reset, mfa, convite.
 // ----------------------------------------------------------------------------
 export type RateBucket = 'login' | 'reset' | 'mfa' | 'convite' | 'reauth' | 'pairing';
+export type RateLimitBackend = Pick<ReturnType<typeof getStore>, 'rateLimitEstado' | 'rateLimitHit' | 'rateLimitReset'>;
+
+const ERRO_RATE_LIMIT = 'Proteção contra tentativas indisponível. Tente novamente em instantes.';
+
+function erroRateLimitIndisponivel(): HttpError {
+  return new HttpError(503, ERRO_RATE_LIMIT, undefined, 'rate_limit_unavailable');
+}
 
 const WINDOW_MS = Number(process.env.LOGIN_WINDOW_MS) || 15 * 60_000; // 15 min
 const MAX_ATTEMPTS = Number(process.env.LOGIN_MAX_ATTEMPTS) || 5;
@@ -216,38 +223,49 @@ export function loginBucketKey(req: Request): string {
 }
 
 /** Verifica se o bucket está bloqueado (lança 429). Uso em handlers wrap()-ados. */
-export async function exigirRateLimit(bucket: RateBucket, chave: string): Promise<void> {
+export async function exigirRateLimit(
+  bucket: RateBucket,
+  chave: string,
+  backend: RateLimitBackend = getStore()
+): Promise<void> {
   try {
-    const estado = await getStore().rateLimitEstado(rateKey(bucket, chave), WINDOW_MS);
+    const estado = await backend.rateLimitEstado(rateKey(bucket, chave), WINDOW_MS);
     if (estado?.bloqueado_ate && new Date(estado.bloqueado_ate).getTime() > Date.now()) {
       const seg = Math.ceil((new Date(estado.bloqueado_ate).getTime() - Date.now()) / 1000);
       throw new HttpError(429, `Muitas tentativas. Tente novamente em ${seg} segundo${seg === 1 ? '' : 's'}.`);
     }
   } catch (e) {
     if (e instanceof HttpError) throw e;
-    // Banco de rate limit indisponível: segue (fail-open) — o login continua
-    // exigindo credenciais válidas; o problema é registrado no log.
-    console.warn('⚠️  Rate limit indisponível (fail-open):', (e as any)?.message || e);
+    console.error('⚠️  Rate limit indisponível; requisição bloqueada:', e instanceof Error ? e.name : 'erro desconhecido');
+    throw erroRateLimitIndisponivel();
   }
 }
 
 /** Registra uma falha. Retorna quantas tentativas restam (0 = bloqueado agora). */
-export async function registrarFalha(bucket: RateBucket, chave: string): Promise<number> {
+export async function registrarFalha(
+  bucket: RateBucket,
+  chave: string,
+  backend: RateLimitBackend = getStore()
+): Promise<number> {
   try {
-    const { restantes } = await getStore().rateLimitHit(rateKey(bucket, chave), WINDOW_MS, MAX_ATTEMPTS);
+    const { restantes } = await backend.rateLimitHit(rateKey(bucket, chave), WINDOW_MS, MAX_ATTEMPTS);
     return restantes;
   } catch (e) {
-    console.warn('⚠️  Rate limit indisponível ao registrar falha (fail-open):', (e as any)?.message || e);
-    return MAX_ATTEMPTS - 1;
+    console.error('⚠️  Não foi possível persistir falha de autenticação; operação bloqueada:', e instanceof Error ? e.name : 'erro desconhecido');
+    throw erroRateLimitIndisponivel();
   }
 }
 
 /** Limpa o contador após sucesso. */
-export async function registrarSucesso(bucket: RateBucket, chave: string): Promise<void> {
+export async function registrarSucesso(
+  bucket: RateBucket,
+  chave: string,
+  backend: RateLimitBackend = getStore()
+): Promise<void> {
   try {
-    await getStore().rateLimitReset(rateKey(bucket, chave));
+    await backend.rateLimitReset(rateKey(bucket, chave));
   } catch {
-    // indiferente: bucket sujo expira sozinho na janela
+    // O bucket antigo permanece protegendo até expirar; falha não libera tentativas.
   }
 }
 
@@ -256,9 +274,14 @@ export async function registrarSucesso(bucket: RateBucket, chave: string): Promi
 // ----------------------------------------------------------------------------
 
 /** Middleware de login: bloqueia após MAX_ATTEMPTS falhas dentro da janela. */
-export async function loginRateLimit(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function loginRateLimit(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+  backend: RateLimitBackend = getStore()
+): Promise<void> {
   try {
-    const estado = await getStore().rateLimitEstado(loginBucketKey(req), WINDOW_MS);
+    const estado = await backend.rateLimitEstado(loginBucketKey(req), WINDOW_MS);
     if (estado?.bloqueado_ate && new Date(estado.bloqueado_ate).getTime() > Date.now()) {
       const min = Math.ceil((new Date(estado.bloqueado_ate).getTime() - Date.now()) / 60_000);
       res.setHeader('Retry-After', String(Math.ceil((new Date(estado.bloqueado_ate).getTime() - Date.now()) / 1000)));
@@ -266,9 +289,8 @@ export async function loginRateLimit(req: Request, res: Response, next: NextFunc
     }
     next();
   } catch (e) {
-    // fail-open: sem banco de rate limit o login segue (credenciais ainda obrigatórias)
-    console.warn('⚠️  Rate limit indisponível (fail-open):', (e as any)?.message || e);
-    next();
+    console.error('⚠️  Rate limit de login indisponível; login bloqueado:', e instanceof Error ? e.name : 'erro desconhecido');
+    next(erroRateLimitIndisponivel());
   }
 }
 

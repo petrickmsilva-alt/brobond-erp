@@ -492,6 +492,37 @@ describe('Rate limit persistente', () => {
     await registrarSucesso('login', 'teste-persistente|x@t.com');
     await exigirRateLimit('login', 'teste-persistente|x@t.com'); // não lança
   });
+
+  test('falha fechada com HTTP 503 quando o armazenamento persistente fica indisponível', async () => {
+    const security = await import('../src/security');
+    const { exigirRateLimit, registrarFalha, loginRateLimit } = security;
+    const { HttpError } = await import('../src/errors');
+    const indisponivel = {
+      rateLimitEstado: async () => { throw new Error('database unavailable'); },
+      rateLimitHit: async () => { throw new Error('database unavailable'); },
+      rateLimitReset: async () => {},
+    } as unknown as import('../src/security').RateLimitBackend;
+
+    await assert.rejects(
+      () => exigirRateLimit('mfa', 'usuario|ip', indisponivel),
+      (e: unknown) => e instanceof HttpError && e.status === 503 && e.code === 'rate_limit_unavailable'
+    );
+    await assert.rejects(
+      () => registrarFalha('login', 'ip|usuario@teste.com', indisponivel),
+      (e: unknown) => e instanceof HttpError && e.status === 503 && e.code === 'rate_limit_unavailable'
+    );
+
+    let erroMiddleware: unknown;
+    await loginRateLimit(
+      mockReq(null, { email: 'usuario@teste.com' }),
+      mockRes().res,
+      (e?: unknown) => { erroMiddleware = e; },
+      indisponivel
+    );
+    assert.ok(erroMiddleware instanceof HttpError);
+    assert.equal((erroMiddleware as HttpError).status, 503);
+    assert.equal((erroMiddleware as HttpError).code, 'rate_limit_unavailable');
+  });
 });
 
 // ---------- 10) Auditoria segura (cadeia de hashes) ----------
