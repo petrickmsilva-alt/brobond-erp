@@ -631,7 +631,7 @@ export async function criarDevolucao(req: Request, res: Response) {
       const vendaId = parseId(body.venda_id);
       // Lock ANTES de ler saldo: a segunda devolução concorrente espera aqui.
       await travarVendaParaDevolucao(vendaId, escopo.empresaId, tx);
-      const venda = assertRegistroDaEmpresa(getResource('vendas')!, await s.get(getResource('vendas')!, vendaId, tx), escopo);
+      const venda = assertRegistroDaEmpresaParaEscrita(getResource('vendas')!, await s.get(getResource('vendas')!, vendaId, tx), escopo);
       if (!['faturada', 'entregue'].includes(String(venda.status))) {
         throw new HttpError(409, 'Só se devolve mercadoria de um pedido faturado ou entregue.');
       }
