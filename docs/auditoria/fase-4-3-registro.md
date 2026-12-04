@@ -115,6 +115,8 @@ apenas relatórios rodarão. Ver seção G.
 - **Webhooks legados** (`empresa_id` NULL) **deixam de receber eventos de empresa** e não aparecem para
   administradores de empresa. Associação só por decisão operacional explícita: confirmar a empresa dona
   (fora do payload e da URL) e então atualizar `webhooks.empresa_id` por operação auditada. Não há automação.
+- **Recuperação de histórico legado (migration 0121):** ao excluir webhook de empresa, entregas antigas com `empresa_id IS NULL` não são atribuídas à empresa nem descartadas. A aplicação grava `webhook_origem_id` e `webhook_origem_nome`, define `webhook_id = NULL` e preserva payload/resposta/estado; a linha continua com titularidade desconhecida. A FK passou a `ON DELETE SET NULL` como segunda proteção. A exclusão continua bloqueada (409) se houver entrega com `empresa_id` de outra empresa. Para localizar histórico desvinculado: `SELECT id, webhook_origem_id, webhook_origem_nome, evento, estado, criada_em FROM webhook_entregas WHERE webhook_id IS NULL AND webhook_origem_id IS NOT NULL ORDER BY id DESC;` Não preencher `empresa_id` sem evidência inequívoca.
+- **Aparagem de histórico global:** a retenção compara explicitamente `empresa_id` de cada entrega com o escopo do webhook; não usa filtro comum com `NULL`, pois o Store ignora valores nulos. Entregas carimbadas em empresa nunca são removidas pela retenção de webhook global.
 - **Rollback (manual, documentado; não há script de descida na pasta de migrações):**
   1. Desativar os webhooks que dependem de escopo (`UPDATE webhooks SET ativo = false ...`) se necessário.
   2. `ALTER TABLE webhook_entregas DROP COLUMN IF EXISTS empresa_id;`
