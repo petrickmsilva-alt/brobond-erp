@@ -49,14 +49,15 @@ services:
     # installs the server runtime before the start command.
     rootDir: .
     plan: free
-    # `--include=dev` é necessário para o Vite (front) e para o esbuild (API);
+    # `npm ci --include=dev` instala exatamente o lockfile versionado. É necessário
+    # manter devDependencies durante os builds (Vite no front e esbuild na API);
     # `npm prune --omit=dev` remove as devDependencies da imagem final. (O Vite
     # ainda escapa do prune porque o `client` o declara em `dependencies`.)
     #
     # `npm run build:server` é OBRIGATÓRIO e vem ANTES do prune: o startCommand
     # é `node dist/index.js` e, sem o bundle em `server/dist`, o processo morre
     # no boot com MODULE_NOT_FOUND. `npm run build` compila só o front.
-    buildCommand: npm install --include=dev && npm run build && npm run build:server && npm prune --omit=dev
+    buildCommand: npm ci --include=dev && npm run build && npm run build:server && npm prune --omit=dev
     startCommand: npm --workspace server start
     # Liveness (processo + porta), não prontidão do banco: durante uma migração
     # longa o processo está saudável e não deve ser reiniciado. A prontidão do
