@@ -148,10 +148,12 @@ async function emitirPosicaoEstoque(destino: DestinoEmpresa, enviar: EnviadorRel
   let valorTotal = 0;
   let pecasTotal = 0;
   const porProduto = new Map<number, { nome: string; pecas: number; valor: number }>();
+  // Indexa uma vez: find() dentro do loop de estoque tornava o relatório O(N×M).
+  const produtosPorId = new Map(produtos.rows.map((produto) => [Number(produto.id), produto]));
 
   for (const e of estoques.rows) {
     const pid = Number(e.produto_id);
-    const p = produtos.rows.find((x) => Number(x.id) === pid);
+    const p = produtosPorId.get(pid);
     const qtd = Number(e.quantidade || 0);
     const custo = Number(p?.custo || 0);
     valorTotal += qtd * custo;
@@ -265,17 +267,21 @@ async function emitirAlertas(destino: DestinoEmpresa, enviar: EnviadorRelatorio)
     listarDaEmpresa('insumos', destino.empresaId, 2000),
   ]);
 
+  // Índices O(1) evitam varrer o catálogo inteiro para cada linha de estoque.
+  const produtosPorId = new Map(produtos.rows.map((produto) => [Number(produto.id), produto]));
+  const insumosPorId = new Map(insumos.rows.map((insumo) => [Number(insumo.id), insumo]));
+
   const alertasProd = estoques.rows
     .filter((e) => Number(e.estoque_min) > 0 && Number(e.quantidade) <= Number(e.estoque_min))
     .map((e) => {
-      const p = produtos.rows.find((x) => Number(x.id) === Number(e.produto_id));
+      const p = produtosPorId.get(Number(e.produto_id));
       return { nome: p ? labelOf(getResource('produtos')!, p) : `#${e.produto_id}`, qtd: Number(e.quantidade), min: Number(e.estoque_min), local: e.local };
     });
 
   const alertasIns = insumosEst.rows
     .filter((ei) => Number(ei.estoque_min) > 0 && Number(ei.quantidade) <= Number(ei.estoque_min))
     .map((ei) => {
-      const ins = insumos.rows.find((x) => Number(x.id) === Number(ei.insumo_id));
+      const ins = insumosPorId.get(Number(ei.insumo_id));
       return { nome: ins ? labelOf(getResource('insumos')!, ins) : `#${ei.insumo_id}`, qtd: Number(ei.quantidade), min: Number(ei.estoque_min) };
     });
 
