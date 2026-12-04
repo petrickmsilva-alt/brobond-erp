@@ -1,10 +1,11 @@
 // P2-01 — anti-SSRF em webhooks de saída. LOCAL: DNS e HTTP substituídos por dublês.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 process.env.NODE_ENV = 'test';
 delete process.env.DATABASE_URL;
 
-const { enderecoInterno, hostnameInterno, destinoInterno, validarUrlWebhook, postar } = await import(
+const { enderecoInterno, hostnameInterno, destinoInterno, validarUrlWebhook, postar, conectarWebhookIpFixo } = await import(
   '../src/webhooks'
 );
 
@@ -85,6 +86,74 @@ test('produção: conexão usa o IP validado e preserva o hostname original', as
   assert.equal(destino?.hostname, 'hooks.exemplo.com');
   assert.equal(init?.method, 'POST');
   assert.equal(init?.redirect, 'manual');
+});
+
+test('transporte real conecta ao IP fixado e preserva Host e caminho originais', async () => {
+  let hostRecebido = '';
+  let enderecoRemoto = '';
+  let caminhoRecebido = '';
+  const server = createServer((req, res) => {
+    hostRecebido = String(req.headers.host || '');
+    enderecoRemoto = String(req.socket.remoteAddress || '');
+    caminhoRecebido = String(req.url || '');
+    res.end('ok');
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const port = address.port;
+    const resposta = await conectarWebhookIpFixo(
+      new URL(`http://hooks.example.test:${port}/evento?origem=erp`),
+      '127.0.0.1',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"evento":"teste"}',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(1000),
+      }
+    );
+    assert.equal(resposta.status, 200);
+    assert.equal(resposta.corpo, 'ok');
+    assert.equal(hostRecebido, `hooks.example.test:${port}`);
+    assert.ok(enderecoRemoto.endsWith('127.0.0.1'), enderecoRemoto);
+    assert.equal(caminhoRecebido, '/evento?origem=erp');
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('transporte IP-pinned respeita AbortSignal e encerra requisição pendente', async () => {
+  const server = createServer(() => {
+    // Mantém a resposta pendente para verificar o cancelamento do cliente.
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const pending = conectarWebhookIpFixo(
+      new URL(`http://hooks.example.test:${address.port}/pendente`),
+      '127.0.0.1',
+      {
+        method: 'POST',
+        headers: {},
+        body: '{}',
+        signal: AbortSignal.timeout(50),
+      }
+    );
+    await assert.rejects(pending, /abort/i);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
 
 test('produção: recusa HTTP e nunca tenta resolver ou conectar', async () => {
