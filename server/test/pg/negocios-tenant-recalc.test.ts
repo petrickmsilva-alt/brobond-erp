@@ -29,7 +29,7 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
   await migrate();
   const { RESOURCES } = await import('../../src/resources');
   const { createRecord } = await import('../../src/services');
-  const { negociosABCRecalcular, negociosMargensRecalcular, negociosVendaManual } = await import('../../src/negocios');
+  const { negociosABCRecalcular, negociosMargensRecalcular, negociosVendaManual, projetarVendasErp } = await import('../../src/negocios');
 
   const sufixo = `tenant-bi-${process.pid}-${Date.now() % 1e9}`;
   const usuarioAResult = await pool!.query(
@@ -48,6 +48,7 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
   let empresaB = 0;
   let produtoA = 0;
   let produtoB = 0;
+  let vendaOperacionalA = 0;
   const vendaB = `bi-tenant-b-${sufixo}`;
   const itemB = `bi-tenant-item-b-${sufixo}`;
   const calculadoAntigo = '2000-01-01T00:00:00.000Z';
@@ -104,11 +105,27 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
       [empresaB, produtoB, calculadoAntigo]
     );
 
-    const abcNegado = await chamar(
-      negociosABCRecalcular as any,
-      mockReq(atorA, { empresa_id: String(empresaB) })
+    await assert.rejects(
+      () => negociosABCRecalcular( mockReq(atorA, { empresa_id: String(empresaB) }) as any, mockRes().res ),
+      (erro: any) => erro?.status === 403,
+      'mesmo um usuário consolidado não pode direcionar escrita para outra empresa'
     );
-    assert.equal(abcNegado.status, 403, 'mesmo um usuário consolidado não pode direcionar escrita para outra empresa');
+
+    const opA = await pool!.query(
+      `INSERT INTO vendas (empresa_id, data, status, total)
+       VALUES ($1, CURRENT_DATE, 'faturada', 23.50) RETURNING id`,
+      [empresaA]
+    );
+    vendaOperacionalA = Number(opA.rows[0].id);
+    const tentativaOutroTenant = await projetarVendasErp([vendaOperacionalA], empresaB);
+    assert.equal(tentativaOutroTenant.vendas, 0, 'a projeção direcionada para B não pode materializar uma venda de A');
+    const inexistenteEmB = await pool!.query(
+      `SELECT id FROM sales WHERE id = $1`,
+      [`erp:venda:${vendaOperacionalA}`]
+    );
+    assert.equal(inexistenteEmB.rows.length, 0);
+    const projecaoA = await projetarVendasErp([vendaOperacionalA], empresaA);
+    assert.equal(projecaoA.vendas, 1, 'a mesma venda deve ser projetada quando o tenant correto é informado');
 
     const abc = await chamar(negociosABCRecalcular as any, mockReq(atorA));
     assert.equal(abc.status, 200);
@@ -149,6 +166,7 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
   } finally {
     if (empresaA || empresaB) {
       await pool!.query(`DELETE FROM sales WHERE empresa_id = ANY($1::int[])`, [[empresaA, empresaB]]).catch(() => undefined);
+      if (vendaOperacionalA) await pool!.query(`DELETE FROM vendas WHERE id = $1`, [vendaOperacionalA]).catch(() => undefined);
       await pool!.query(`DELETE FROM produto_abc WHERE empresa_id = ANY($1::int[])`, [[empresaA, empresaB]]).catch(() => undefined);
     }
     if (produtoA || produtoB) {
