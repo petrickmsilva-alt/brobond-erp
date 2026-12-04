@@ -104,7 +104,20 @@ async function http(baseUrl: string, method: string, route: string, token?: stri
   if (token) headers.authorization = `Bearer ${token}`;
   const init: RequestInit = { method, headers };
   if (body !== undefined) { headers['content-type'] = 'application/json'; init.body = JSON.stringify(body); }
-  const r = await fetch(`${baseUrl}/api${route}`, init);
+  // Diagnóstico HTTP: limita a espera e identifica a rota que não envia headers.
+  // Não registra token, corpo, senha ou dados de resposta.
+  const inicio = Date.now();
+  console.log(`[PROD-DB-01.3] HTTP START ${method} ${route}`);
+  let r: Response;
+  try {
+    r = await fetch(`${baseUrl}/api${route}`, {
+      ...init,
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (erro: any) {
+    throw new Error(`[PROD-DB-01.3] HTTP ${method} ${route} sem resposta em 15s: ${erro?.cause?.code || erro?.name || 'erro'}`);
+  }
+  console.log(`[PROD-DB-01.3] HTTP DONE ${method} ${route} status=${r.status} ms=${Date.now() - inicio}`);
   const text = await r.text();
   let parsed: any = null;
   try { parsed = text ? JSON.parse(text) : null; } catch { /* ignore */ }
