@@ -118,16 +118,32 @@ export async function exigirPreservarUltimoAdminConsolidado(
 
   const recurso = getResource('usuarios');
   if (!recurso) throw new HttpError(503, 'Não foi possível validar a continuidade da administração global.');
-  const lote = await store.list(
-    recurso,
-    { page: 1, pageSize: 50_000, filter: { perfil: 'admin', ativo: true, pode_consolidar: true } },
-    tx,
-  );
-  if (Number(lote.total) > lote.rows.length) {
-    throw new HttpError(503, 'Não foi possível validar todos os administradores consolidados. Tente novamente.');
+  let totalEsperado = 0;
+  for (let page = 1; page <= 200; page += 1) {
+    const lote = await store.list(
+      recurso,
+      { page, pageSize: 1000, filter: { perfil: 'admin', ativo: true, pode_consolidar: true } },
+      tx,
+    );
+    if (page === 1) {
+      totalEsperado = Number(lote.total);
+      if (!Number.isSafeInteger(totalEsperado) || totalEsperado < 0 || totalEsperado < lote.rows.length) {
+        throw new HttpError(503, 'Não foi possível confirmar a lista de administradores consolidados. Tente novamente.');
+      }
+    } else if (Number(lote.total) !== totalEsperado) {
+      throw new HttpError(503, 'A lista de administradores consolidados mudou durante a validação. Tente novamente.');
+    }
+    const outroElegivel = lote.rows.some((row: Record<string, any>) => Number(row.id) !== Number(before.id) && elegivel(row));
+    if (outroElegivel) return;
+    const lidos = (page - 1) * 1000 + lote.rows.length;
+    if (lidos >= totalEsperado) break;
+    if (!lote.rows.length) {
+      throw new HttpError(503, 'Não foi possível validar todos os administradores consolidados. Tente novamente.');
+    }
   }
-  const outros = lote.rows.filter((row: Record<string, any>) => Number(row.id) !== Number(before.id) && elegivel(row));
-  if (!outros.length) {
-    throw new HttpError(409, 'Não é possível remover, desativar ou bloquear o último administrador consolidado ativo do ERP.');
+  const lidos = Math.min(totalEsperado, 200_000);
+  if (totalEsperado > lidos) {
+    throw new HttpError(503, 'A validação excedeu o limite seguro de administradores consolidados. Tente novamente.');
   }
+  throw new HttpError(409, 'Não é possível remover, desativar ou bloquear o último administrador consolidado ativo do ERP.');
 }
