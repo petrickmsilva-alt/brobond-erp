@@ -516,6 +516,33 @@ test('http: destino interno é recusado (SSRF)', () => {
   assert.doesNotThrow(() => validarDestinoExterno('https://api.exemplo.com.br/quote'));
 });
 
+test('http: exige HTTPS para chamadas de transportadora em produção', () => {
+  const anterior = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    assert.throws(
+      () => validarDestinoExterno('http://api.exemplo.com.br/quote'),
+      (erro: unknown) => erro instanceof HttpExternaError && /HTTPS em produção/.test(erro.message),
+    );
+    assert.doesNotThrow(() => validarDestinoExterno('https://api.exemplo.com.br/quote'));
+  } finally {
+    if (anterior === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = anterior;
+  }
+});
+
+test('http: não segue redirects que poderiam contornar o SSRF guard', async () => {
+  let redirects: RequestRedirect | undefined;
+  const fetchFake = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    redirects = init?.redirect;
+    return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/admin' } });
+  }) as unknown as typeof fetch;
+  const resposta = await httpExterno('https://api.exemplo.com.br/quote', { fetchImpl: fetchFake, retries: 0 });
+  assert.equal(redirects, 'manual');
+  assert.equal(resposta.status, 302);
+  assert.equal(resposta.ok, false);
+});
+
 test('http: 4xx é recusa definitiva (sem retry, devolve ok=false); 5xx faz retry e esgota', async () => {
   let chamadas = 0;
   const fetchFake = (async () => {
