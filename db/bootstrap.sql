@@ -1652,33 +1652,24 @@ CREATE INDEX IF NOT EXISTS sales_empresa_status_occurred_idx
 -- A FK simples product_id -> produtos(id) não impede misturar o produto de
 -- uma empresa com a venda de outra. Este trigger fecha o caminho SQL direto,
 -- inclusive conectores e rotinas internas que não passam pela API.
-CREATE OR REPLACE FUNCTION brobond_validar_sale_item_tenant() RETURNS trigger AS $
+CREATE OR REPLACE FUNCTION brobond_validar_sale_item_tenant() RETURNS trigger AS $$
 DECLARE
   empresa_venda INTEGER;
-
-empresa_produto INTEGER;
-
+  empresa_produto INTEGER;
 BEGIN
   SELECT empresa_id INTO empresa_venda FROM sales WHERE id = NEW.sale_id;
-
-IF NOT FOUND OR NEW.product_id IS NULL THEN
+  IF NOT FOUND OR NEW.product_id IS NULL THEN
     RETURN NEW;
+  END IF;
 
-END IF;
-
-SELECT empresa_id INTO empresa_produto FROM produtos WHERE id = NEW.product_id;
-
-IF FOUND AND empresa_venda IS DISTINCT FROM empresa_produto THEN
+  SELECT empresa_id INTO empresa_produto FROM produtos WHERE id = NEW.product_id;
+  IF FOUND AND empresa_venda IS DISTINCT FROM empresa_produto THEN
     RAISE SQLSTATE '23514'
       USING MESSAGE = 'Produto do item não pertence à empresa da venda.', CONSTRAINT = 'sale_items_product_tenant_check';
-
-END IF;
-
-RETURN NEW;
-
+  END IF;
+  RETURN NEW;
 END;
-
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS trg_sale_items_tenant_guard ON sale_items;
 
@@ -1688,7 +1679,7 @@ CREATE TRIGGER trg_sale_items_tenant_guard
 
 -- Impede reatribuir o cabeçalho de uma venda para outro tenant quando já
 -- existem itens cujo produto pertence à empresa original.
-CREATE OR REPLACE FUNCTION brobond_validar_sales_tenant_update() RETURNS trigger AS $
+CREATE OR REPLACE FUNCTION brobond_validar_sales_tenant_update() RETURNS trigger AS $$
 BEGIN
   IF NEW.empresa_id IS DISTINCT FROM OLD.empresa_id
      AND EXISTS (
@@ -1700,20 +1691,18 @@ BEGIN
      ) THEN
     RAISE SQLSTATE '23514'
       USING MESSAGE = 'A venda não pode mudar de empresa enquanto houver produtos de outro tenant.', CONSTRAINT = 'sales_items_tenant_update_check';
-
-END IF;
-
-RETURN NEW;
-
+  END IF;
+  RETURN NEW;
 END;
-
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS trg_sales_tenant_update_guard ON sales;
 
 CREATE TRIGGER trg_sales_tenant_update_guard
   BEFORE UPDATE OF empresa_id ON sales
   FOR EACH ROW EXECUTE FUNCTION brobond_validar_sales_tenant_update();
+
+
 
 
 
