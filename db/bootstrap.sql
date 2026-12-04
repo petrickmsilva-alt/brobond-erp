@@ -1702,11 +1702,6 @@ CREATE TRIGGER trg_sales_tenant_update_guard
   BEFORE UPDATE OF empresa_id ON sales
   FOR EACH ROW EXECUTE FUNCTION brobond_validar_sales_tenant_update();
 
-
-
-
-
-
 -- CURVA ABC — classificação contínua por produto/empresa
 CREATE TABLE IF NOT EXISTS produto_abc (
   empresa_id INTEGER NOT NULL DEFAULT 1 REFERENCES empresas(id),
