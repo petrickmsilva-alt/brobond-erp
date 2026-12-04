@@ -11,7 +11,7 @@ const { invalidarCacheEmpresas } = await import('../src/empresasAcesso');
 const { reconciliarWebhooksLegados } = await import('../src/webhookReconciliacao');
 const { cronWebhooks } = await import('../src/gateway');
 const { obterEnderecoPublico } = await import('../src/configSistema');
-const { listRecords, getRecord, createRecord, updateRecord, deleteRecord, optionsFor } = await import('../src/services');
+const { listRecords, getRecord, createRecord, updateRecord, deleteRecord, optionsFor, diagnosticarDependencias } = await import('../src/services');
 const {
   resumoUsuarios,
   atividadeUsuario,
@@ -125,6 +125,16 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
     await assert.rejects(
       () => getRecord(RESOURCES.usuarios, Number(shared.id), atorA as any),
       (erro: any) => erro?.status === 403,
+    );
+    await assert.rejects(
+      () => diagnosticarDependencias(RESOURCES.usuarios, Number(foreign.id), atorA as any),
+      (erro: any) => erro?.status === 404,
+      'diagnóstico não revela e-mail nem dependências de usuário de outra empresa'
+    );
+    await assert.rejects(
+      () => diagnosticarDependencias(RESOURCES.usuarios, Number(globalAdminA.id), atorA as any),
+      (erro: any) => erro?.status === 403,
+      'diagnóstico local não revela identidade com privilégio de consolidação'
     );
     await assert.rejects(
       () => getRecord(RESOURCES.usuarios, Number(globalAdminA.id), atorA as any),
