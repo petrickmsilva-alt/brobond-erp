@@ -32,6 +32,7 @@ import { getResource } from './resources';
 import { getStore } from './services';
 import { instagramWebhookRouter } from './modules/connectors/instagram/instagram.controller';
 import { criarRouterWebhookStatusWhatsApp } from './commerce/whatsappStatus';
+import { renderOAuthCallbackPage } from './oauthCallbackHtml';
 import { converterOrdemDoAtor } from './marketplaceOperacional';
 import {
   appUrl,
@@ -350,20 +351,6 @@ function headerRecord(req: Request): Record<string, string | undefined> {
   return out;
 }
 
-/** Página mínima de retorno do OAuth (o provedor abre isso no navegador). */
-function callbackPage(title: string, message: string, ok: boolean): string {
-  const cor = ok ? '#047857' : '#b91c1c';
-  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title}</title></head>
-<body style="font-family:system-ui,sans-serif;background:#f8fafc;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center">
-<main style="background:#fff;border-radius:12px;padding:32px;max-width:460px;box-shadow:0 10px 30px rgba(15,23,42,.08);text-align:center">
-<h1 style="color:${cor};font-size:20px;margin:0 0 12px">${title}</h1>
-<p style="color:#334155;line-height:1.5;margin:0 0 20px">${message}</p>
-<a href="${appUrl('/conectores')}" style="display:inline-block;background:#0f172a;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px">Voltar ao ERP</a>
-</main></body></html>`;
-}
-
 // Retorno do consentimento OAuth. Responde HTML porque quem é
 // redirecionado para cá é o NAVEGADOR do operador.
 publicConnectorsRouter.all('/api/connectors/:provider/callback', rawBody, (req: Request, res: Response, next: NextFunction) => {
@@ -397,10 +384,11 @@ publicConnectorsRouter.all('/api/connectors/:provider/callback', rawBody, (req: 
         .status(200)
         .type('html')
         .send(
-          callbackPage(
+          renderOAuthCallbackPage(
             `${CONNECTOR_PROVIDER_LABELS[provider]} conectado`,
             'A conta foi vinculada ao seu usuário. Já pode fechar esta janela e voltar ao painel de conectores.',
-            true
+            true,
+            appUrl('/conectores')
           )
         );
     } catch (error) {
@@ -409,7 +397,7 @@ publicConnectorsRouter.all('/api/connectors/:provider/callback', rawBody, (req: 
       res
         .status(400)
         .type('html')
-        .send(callbackPage(`Não foi possível conectar ${CONNECTOR_PROVIDER_LABELS[provider]}`, mensagem, false));
+        .send(renderOAuthCallbackPage(`Não foi possível conectar ${CONNECTOR_PROVIDER_LABELS[provider]}`, mensagem, false, appUrl('/conectores')));
     }
   })();
 });
