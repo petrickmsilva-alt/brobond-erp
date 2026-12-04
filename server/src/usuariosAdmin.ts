@@ -856,7 +856,7 @@ export async function politicaSenhaPublica(_req: Request, res: Response) {
 
 /** GET /api/usuarios/politica-senha — política completa (admin). */
 export async function obterPoliticaSenha(req: Request, res: Response) {
-  exigirAdminConsolidado(currentUser(req), 'veem a política de senha.');
+  exigirAdmin(currentUser(req), 'veem a política de senha.');
   const { LIMITES_POLITICA } = await import('./politicaSenha');
   res.json({ politica: await obterPolitica(), limites: LIMITES_POLITICA });
 }
