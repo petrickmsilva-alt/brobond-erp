@@ -30,7 +30,6 @@ export const TABELAS_EXCLUIDAS_BACKUP = new Set([
   'oauth_authorization_codes',
   'oauth_tokens',
   'sessoes',
-  'cron_job_locks',
 ]);
 
 /** Colunas com bytes de imagem ou material de autenticação que não é exportado. */
@@ -228,6 +227,12 @@ export async function montarBackupSql(pool: any, tabelas: string[], usuario: str
       const copia = { ...row };
       // Credenciais removidas exigem reconfiguração explícita após restore.
       if (tabela === 'connectors' && colunas.includes('status')) copia.status = 'DISCONNECTED';
+      if (tabela === 'cron_job_locks') {
+        if (colunas.includes('state')) copia.state = 'RELEASED';
+        if (colunas.includes('released_at')) copia.released_at = new Date();
+        if (colunas.includes('expires_at')) copia.expires_at = new Date();
+        if (colunas.includes('heartbeat_at')) copia.heartbeat_at = new Date();
+      }
       if (tabela === 'gateway_configs' && colunas.includes('ativo')) copia.ativo = false;
       if (tabela === 'webhooks' && colunas.includes('ativo')) copia.ativo = false;
       if (tabela === 'empresa_fiscal_config' && colunas.includes('habilitado')) copia.habilitado = false;
