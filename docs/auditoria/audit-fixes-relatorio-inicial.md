@@ -235,3 +235,10 @@ Foi adicionado ao workflow um passo não bloqueante que executa `npm audit --jso
 | ID | Severidade | Evidência | Correção/estado |
 |---|---|---|---|
 | AUD-PERF-006 | P3 — CPU em modo demonstração/testes | `cmvUnitarioMemoria` buscava produto com `find`, reordenava todas as fichas e filtrava todos os itens da ficha para cada produto, embora calculasse o catálogo inteiro na primeira chamada | Índices de produto, ficha mais recente por produto e itens por ficha são montados uma vez e reutilizados. A regra de selecionar a ficha de maior ID foi preservada. Execução no head atual pendente |
+
+
+### 9.13 Nova finding — coalescing GET podia cruzar a troca de empresa ativa
+
+| ID | Severidade | Evidência | Correção/estado |
+|---|---|---|---|
+| AUD-TENANT-001 | P1 — isolamento multiempresa no frontend | `client/src/lib/api.ts` coalescia GETs usando somente método+caminho. O CompanySwitcher troca o JWT (claim `emp`) ao mudar de empresa; uma leitura iniciada em A ainda em voo podia ser compartilhada com a mesma rota iniciada depois da troca para B | Chave de coalescing agora inclui o contexto Authorization efetivo e headers da requisição, além de método/caminho. Teste mantém duas requisições em voo com tokens A/B, verifica dois fetches e respostas isoladas. Ainda aguarda CI no head atual |
