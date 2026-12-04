@@ -129,7 +129,9 @@ function ipv4Interno(host: string): boolean {
     (a === 100 && b >= 64 && b <= 127) ||
     (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && (b === 0 || b === 168)) ||
+    (a === 192 && (b === 0 || b === 2 || b === 168)) ||
+    (a === 198 && b === 51) ||
+    (a === 203 && b === 0 && partes[2] === 113) ||
     (a === 198 && (b === 18 || b === 19)) ||
     a >= 224
   );
@@ -176,6 +178,7 @@ export function parseDynamicCallbackBase(value: string | null | undefined, env: 
     return null;
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  if (url.username || url.password || url.search || url.hash) return null;
   const hostname = url.hostname.toLowerCase();
   if (url.protocol !== 'https:') {
     // http só é aceitável em desenvolvimento local (nunca atrás de proxy).
