@@ -290,7 +290,7 @@ function statusConta(row: Record<string, any>): { status_conta: string; convite_
 }
 
 function exigirAdmin(actor: { id?: number; perfil: string }, acao: string): void {
-  if (Number(actor.id) <= 0 || actor.perfil !== 'admin') throw new HttpError(403, `Apenas administradores autenticados ${acao}.`);
+  if (!Number.isSafeInteger(Number(actor.id)) || Number(actor.id) <= 0 || actor.perfil !== 'admin') throw new HttpError(403, `Apenas administradores autenticados ${acao}.`);
 }
 
 
