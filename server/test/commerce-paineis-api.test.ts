@@ -20,14 +20,14 @@ import assert from 'node:assert/strict';
 process.env.NODE_ENV = 'test';
 delete process.env.DATABASE_URL;
 
-const { RESOURCES } = await import('../src/resources');
+const { RESOURCES, getResource } = await import('../src/resources');
 const { getStore } = await import('../src/services');
 const { HttpError } = await import('../src/errors');
 const { listarOfertasCommerce, obterOfertaCommerce, obterPublicacaoCommerce, atualizarProdutoCommerce } = await import(
   '../src/commerce/catalogo'
 );
-const { listarErrosCommerce } = await import('../src/commerce/pedidos');
-const { R_GATEWAY_WEBHOOK_EVENTS } = await import('../src/gateway');
+const { listarErrosCommerce, montarVisaoDaSale } = await import('../src/commerce/pedidos');
+const { R_GATEWAY_WEBHOOK_EVENTS, R_GATEWAY_COBRANCAS } = await import('../src/gateway');
 
 type ReqAny = {
   params: Record<string, unknown>;
@@ -418,5 +418,52 @@ describe('commerce — edição da vitrine (regressão: id da projeção × id d
 
     const decoy = await s.findOneWhere(RESOURCES.commerce_produtos, { id: Number(projecaoDecoy.id) });
     assert.equal(decoy!.resumo, 'Resumo decoy', 'a projeção DECOY não foi tocada');
+  });
+});
+
+
+describe('commerce — visão do pedido (isolamento da cobrança vinculada)', () => {
+  test('pedido da empresa A não expõe dados de cobrança pertencente à empresa B', async () => {
+    const s = getStore();
+    const saleId = `TENANT-VIEW-A-${Date.now()}`;
+    const sale = await s.insert(getResource('sales')!, {
+      id: saleId,
+      reference: saleId,
+      empresa_id: 1,
+      usuario_id: 1,
+      quantity: 1,
+      status: 'PENDING',
+      amount_cents: 9900,
+      currency: 'BRL',
+      channel: 'BROBOND',
+      external_order_id: saleId,
+      occurred_at: new Date().toISOString(),
+    });
+    const cobrancaB = await s.insert(R_GATEWAY_COBRANCAS, {
+      empresa_id: 2,
+      provider: 'mercadopago',
+      metodo: 'pix',
+      valor: 777.77,
+      status: 'pendente',
+      provider_ref: 'ref-privada-tenant-b',
+      copia_cola: '000201-CONTEUDO-PRIVADO-B',
+      qr_code_base64: 'cGktaW1hZ2VtLXByaXZhZGEtQg==',
+    });
+    await s.insert(RESOURCES.commerce_pedidos, {
+      empresa_id: 1,
+      canal: 'BROBOND',
+      sale_id: saleId,
+      pedido_externo: saleId,
+      estado: 'AGUARDANDO_PAGAMENTO',
+      total: 99,
+      cobranca_id: Number(cobrancaB.id),
+    });
+
+    const visao = await montarVisaoDaSale(1, sale as any, { publico: true });
+    const pagamento = visao.pagamento as Record<string, unknown>;
+    assert.equal(pagamento.provider, null, 'provedor de outra empresa não pode ser exposto');
+    assert.equal(pagamento.valor, null, 'valor da cobrança estrangeira não pode ser exposto');
+    assert.equal(pagamento.copia_cola, null, 'instrumento PIX de outra empresa não pode ser exposto');
+    assert.equal(pagamento.qr_code_base64, null, 'QR de outra empresa não pode ser exposto');
   });
 });
