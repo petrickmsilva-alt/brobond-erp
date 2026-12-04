@@ -269,6 +269,20 @@ export class MemStore implements Store {
     };
   }
 
+  /**
+   * Leitura interna do chat. Não usa decorate(): ele remove `dados` da
+   * auditoria por segurança. Este método devolve somente os campos mínimos,
+   * já filtrados por empresa e recurso, para os handlers internos do chat.
+   */
+  async listChatMessages(empresaId: number, limit = 5000): Promise<Row[]> {
+    const limite = Math.max(1, Math.min(5000, Math.trunc(Number(limit) || 5000)));
+    return [...this.table('auditoria').rows.values()]
+      .filter((row) => row.recurso === 'chat' && Number(row.empresa_id ?? EMPRESA_PADRAO) === empresaId)
+      .sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')) || Number(b.id) - Number(a.id))
+      .slice(0, limite)
+      .map((row) => ({ id: row.id, data: row.data, dados: row.dados, empresa_id: row.empresa_id }));
+  }
+
   async get(r: Resource, id: number): Promise<Row | null> {
     const t = this.table(r.table);
     const row = t.rows.get(id) ?? this.linhaPorIdTexto(t.rows, id);
