@@ -139,34 +139,90 @@ export function lerEventos(v: unknown): string[] {
  * CGNAT, link-local (inclui metadados de nuvem 169.254.169.254), reservados,
  * multicast e equivalentes IPv6 (inclusive IPv4 mapeado: ::ffff:10.0.0.1).
  */
+/**
+ * Converte IPv6 válido em inteiro de 128 bits para comparar prefixos CIDR
+ * sem depender de formas textuais (comprimida, expandida ou IPv4 embutido).
+ */
+function ipv6ParaBigInt(endereco: string): bigint | null {
+  let ip = endereco.toLowerCase();
+  if (ip.includes('.')) {
+    const separador = ip.lastIndexOf(':');
+    const ipv4 = ip.slice(separador + 1);
+    const octetos = ipv4.split('.').map(Number);
+    if (octetos.length !== 4 || octetos.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const alto = ((octetos[0] << 8) | octetos[1]).toString(16);
+    const baixo = ((octetos[2] << 8) | octetos[3]).toString(16);
+    ip = `${ip.slice(0, separador + 1)}${alto}:${baixo}`;
+  }
+  const lados = ip.split('::');
+  if (lados.length > 2) return null;
+  const esquerda = lados[0] ? lados[0].split(':') : [];
+  const direita = lados.length === 2 && lados[1] ? lados[1].split(':') : [];
+  const zeros = lados.length === 2 ? 8 - esquerda.length - direita.length : 0;
+  if ((lados.length === 1 && esquerda.length !== 8) || zeros < 0 || (lados.length === 2 && zeros < 1)) return null;
+  const grupos = lados.length === 2
+    ? [...esquerda, ...Array(zeros).fill('0'), ...direita]
+    : esquerda;
+  if (grupos.length !== 8 || grupos.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+  return grupos.reduce((valor, grupo) => (valor << 16n) | BigInt(parseInt(grupo, 16)), 0n);
+}
+
+function ipv6NoPrefixo(valor: bigint, prefixo: string, bits: number): boolean {
+  const base = ipv6ParaBigInt(prefixo);
+  if (base === null) return false;
+  const deslocamento = 128n - BigInt(bits);
+  return (valor >> deslocamento) === (base >> deslocamento);
+}
+
+/**
+ * Endereço não globalmente roteável ou reservado. A classificação é
+ * deliberadamente conservadora: bloqueia faixas especiais/documentação,
+ * túneis e tradutores que poderiam encapsular destinos privados.
+ */
 export function enderecoInterno(endereco: string): boolean {
   const a = String(endereco).toLowerCase().replace(/^\[|\]$/g, '');
   const mapeado = a.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
   if (mapeado) return enderecoInterno(mapeado[1]);
-  // O WHATWG URL normaliza ::ffff:a.b.c.d para a forma hexadecimal ::ffff:xxxx:yyyy.
+  // O WHATWG URL também normaliza IPv4 mapeado para dois grupos hexadecimais.
   const mapeadoHex = a.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
   if (mapeadoHex) {
     const hi = parseInt(mapeadoHex[1], 16);
     const lo = parseInt(mapeadoHex[2], 16);
     return enderecoInterno(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
   }
+
   const versao = isIP(a);
   if (versao === 4) {
-    const [p1, p2] = a.split('.').map(Number);
+    const [p1, p2, p3] = a.split('.').map(Number);
     return (
       p1 === 0 || p1 === 10 || p1 === 127 ||
       (p1 === 100 && p2 >= 64 && p2 <= 127) ||
       (p1 === 169 && p2 === 254) ||
       (p1 === 172 && p2 >= 16 && p2 <= 31) ||
-      (p1 === 192 && (p2 === 168 || p2 === 0)) ||
-      (p1 === 198 && (p2 === 18 || p2 === 19)) ||
+      (p1 === 192 && (p2 === 0 || p2 === 168)) ||
+      (p1 === 192 && p2 === 88 && p3 === 99) ||
+      (p1 === 192 && p2 === 175 && p3 === 48) ||
+      (p1 === 198 && (p2 === 18 || p2 === 19 || (p2 === 51 && p3 === 100))) ||
+      (p1 === 203 && p2 === 0 && p3 === 113) ||
       p1 >= 224
     );
   }
   if (versao === 6) {
-    return a === '::' || a === '::1' || /^f[cd]/.test(a) || /^fe[89ab]/.test(a) || a.startsWith('ff');
+    const valor = ipv6ParaBigInt(a);
+    if (valor === null) return true;
+    // Só 2000::/3 é espaço global unicast. Fora dele ficam loopback,
+    // unspecified, ULA, link-local, multicast, IPv4-compatible, NAT64 local etc.
+    const globalUnicast = ipv6NoPrefixo(valor, '2000::', 3);
+    if (!globalUnicast) return true;
+    // IETF protocol assignments (inclui Teredo/ORCHID/documentação),
+    // 6to4 e prefixo reservado para documentação.
+    return (
+      ipv6NoPrefixo(valor, '2001::', 23) ||
+      ipv6NoPrefixo(valor, '2002::', 16) ||
+      ipv6NoPrefixo(valor, '3fff::', 20)
+    );
   }
-  return false;
+  return true;
 }
 
 /** Nome de host que aponta para a rede interna por convenção (sem resolver DNS). */
