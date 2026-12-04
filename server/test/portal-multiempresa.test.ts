@@ -164,6 +164,18 @@ test('decidirCotacao não altera venda que não pertence ao tenant do cliente', 
   assert.equal(String(venda?.status), 'cotacao');
 });
 
+test('decidirCotacao recusa proposta com produto de outra empresa', async () => {
+  await assert.rejects(
+    () => chamar(decidirCotacao, req(tokenB, vendaBComProdutoA, {
+      decisao: 'aceitar',
+      responsavel: 'Cliente B',
+    })),
+    (e: any) => e?.status === 409,
+  );
+  const venda = await store.get(RESOURCES.vendas, vendaBComProdutoA);
+  assert.equal(String(venda?.status), 'cotacao', 'a proposta inconsistente não pode ser aceita');
+});
+
 test('recomprarPedido cria a nova venda e os itens explicitamente no tenant do cliente', async () => {
   const state = await chamar(recomprarPedido, req(tokenB, vendaB));
   assert.equal(state.status, 201);
