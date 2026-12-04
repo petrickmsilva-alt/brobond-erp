@@ -1,4 +1,9 @@
-# BROBOND ERP 3.0 — MATRIZ DE GAPS
+# BROBOND ERP 3.0 — MATRIZ DE GAPS (fotografia histórica de 2026-10-27)
+
+> **ATENÇÃO — DOCUMENTO HISTÓRICO:** esta matriz registra o estado e as prioridades da rodada de 27/10/2026, executada na branch histórica indicada abaixo. Os números de gaps e os estados "aberto/fechado" não representam o backlog atual da main. Não reabra nem encerre itens com base apenas neste documento.
+>
+> Para o estado estrutural mais recente disponível, consulte [ERP-3.0-ARCHITECTURE-INVENTORY.json](ERP-3.0-ARCHITECTURE-INVENTORY.json), gerado em 03/12/2026, e execute `npm run architecture:audit` antes de atualizar qualquer classificação.
+
 
 **Gerado em:** 2026-10-27 · **Branch:** `arena/72895db5-brobond-erp` · **Baseline de comparação:** **`main`**
 **Última atualização:** rodada *PR #92 — CORREÇÃO FINAL* (migration 0057) — ver §9
