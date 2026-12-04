@@ -21,7 +21,7 @@ import { HttpError } from './errors';
 import { getResource, type Resource } from './resources';
 import { checkAccess, escopoDe, getDefaultLocalInfo, getStore, podeEditarPrecoTabela, resolveLocal, resolveLocalParaEstorno, toHttpError, validarTamanhoNaGrade, type Actor } from './services';
 import { currentUser } from './auth';
-import { assertRegistroDaEmpresa, validarReferenciasDaEmpresa, type EscopoEmpresa, empresaDoRegistroAudit } from './empresa';
+import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, validarReferenciasDaEmpresa, type EscopoEmpresa, empresaDoRegistroAudit } from './empresa';
 import { aplicarEntradaDeCompra, estornarEntradasDeCompra } from './custoRecebimento';
 import type { Row, Tx } from './store';
 import { parseId, validatePayload } from './validate';
@@ -77,6 +77,13 @@ async function getPedido(tipo: TipoPedido, id: number, escopo?: EscopoEmpresa, t
   return assertRegistroDaEmpresa(parent, row, escopo);
 }
 
+/** Comandos de item nunca podem alterar um pedido de outra empresa em modo consolidado. */
+async function getPedidoParaEscrita(tipo: TipoPedido, id: number, escopo: EscopoEmpresa, tx?: Tx): Promise<Row> {
+  const { parent } = pedidoConfig(tipo);
+  const row = await getStore().findOneWhere(parent, { id }, tx);
+  return assertRegistroDaEmpresaParaEscrita(parent, row, escopo);
+}
+
 function assertPedidoAberto(tipo: TipoPedido, pedido: Row) {
   const { statusFechado } = pedidoConfig(tipo);
   if (tipo === 'compra' && String(pedido.status) !== 'pendente')
@@ -120,7 +127,7 @@ export async function createItem(req: Request, res: Response) {
   try {
     let alteracaoTabela: AlteracaoTabela | null = null;
     const full = await s.transaction(async (tx) => {
-      const pedido = await getPedido(tipo, id, escopo, tx);
+      const pedido = await getPedidoParaEscrita(tipo, id, escopo, tx);
       assertPedidoAberto(tipo, pedido);
       const data = validatePayload(cfg.itens, req.body, 'create');
       // MULTIEMPRESA: a empresa é carimbada pelo servidor e as referências
@@ -169,7 +176,7 @@ export async function updateItem(req: Request, res: Response) {
   try {
     let alteracaoTabela: AlteracaoTabela | null = null;
     const full = await s.transaction(async (tx) => {
-      const pedido = await getPedido(tipo, id, escopo, tx);
+      const pedido = await getPedidoParaEscrita(tipo, id, escopo, tx);
       assertPedidoAberto(tipo, pedido);
       const before = await s.findOneWhere(cfg.itens, { id: itemId, [cfg.parentCol]: id, empresa_id: escopo.empresaId }, tx);
       if (!before) throw new HttpError(404, 'Item não encontrado neste pedido.');
@@ -227,7 +234,7 @@ export async function deleteItem(req: Request, res: Response) {
   const s = getStore();
   try {
     await s.transaction(async (tx) => {
-      const pedido = await getPedido(tipo, id, escopo, tx);
+      const pedido = await getPedidoParaEscrita(tipo, id, escopo, tx);
       assertPedidoAberto(tipo, pedido);
       const before = await s.findOneWhere(cfg.itens, { id: itemId, [cfg.parentCol]: id, empresa_id: escopo.empresaId }, tx);
       if (!before) throw new HttpError(404, 'Item não encontrado neste pedido.');
@@ -915,8 +922,8 @@ export async function aplicarRegrasPedido(
   contextoTransicao: { motivo?: string | null; referenciaExterna?: string | null } = {}
 ): Promise<void> {
   const pai = pedidoConfig(tipo).parent;
-  assertRegistroDaEmpresa(pai, after, escopo);
-  if (before) assertRegistroDaEmpresa(pai, before, escopo);
+  assertRegistroDaEmpresaParaEscrita(pai, after, escopo);
+  if (before) assertRegistroDaEmpresaParaEscrita(pai, before, escopo);
   // Recalcula o total quando desconto/frete mudam (os itens recalcam sozinhos).
   if (tipo === 'venda' && (data.desconto !== undefined || data.frete !== undefined)) {
     await recalcularTotal('venda', Number(after.id), tx);
