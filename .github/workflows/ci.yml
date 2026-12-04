@@ -328,8 +328,9 @@ jobs:
           const client = JSON.parse(fs.readFileSync('client/package.json', 'utf8'));
           const ready =
             client.dependencies?.['react-router-dom'] === '^7.18.7' &&
-            client.devDependencies?.['vite-plugin-pwa'] === '~1.1.0' &&
-            root.overrides?.exceljs?.uuid === '11.1.1';
+            client.devDependencies?.['vite-plugin-pwa'] === '^1.3.0' &&
+            root.overrides?.exceljs?.uuid === '11.1.1' &&
+            root.overrides?.['workbox-build']?.glob === '14.0.6';
           fs.appendFileSync(process.env.GITHUB_OUTPUT, 'ready=' + String(ready) + '\n');
           NODE
       - name: Baixar lockfile aprovado pelos testes
