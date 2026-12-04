@@ -207,6 +207,8 @@ POST JSON `{ evento, ocorrido_em, dados }` com headers `X-Brobond-Event` e `X-Br
 | `ARGON2_MEMORY_KIB` / `ARGON2_TIME_COST` / `ARGON2_PARALLELISM` | `19456` / `2` / `1` | parâmetros Argon2id |
 | `LOGIN_WINDOW_MS` / `LOGIN_MAX_ATTEMPTS` | `900000` / `5` | rate limit |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_FORCE_PASSWORD` | — | bootstrap do admin (como antes) |
+| `EMERGENCY_ADMIN_LOGIN_ENABLED` | `false` | opt-in para login de diagnóstico com banco indisponível |
+| `EMERGENCY_ADMIN_ALLOWED_IPS` | vazio | allowlist obrigatória de IPs literais separados por vírgula; sem CIDR |
 | ~~`VAULT_KEY`~~ | — | **removida** — não é mais usada nem verificada |
 
 ## 14. Migração e operação
@@ -228,7 +230,7 @@ Consequências para usuários existentes:
 
 - **Admin perdeu a senha**: outro admin gera senha temporária; ou defina `ADMIN_FORCE_PASSWORD=true` com `ADMIN_PASSWORD` nova (o boot reaplica a senha padrão) e volte para `false`.
 - **Admin perdeu o app autenticador**: outro admin usa `POST /api/usuarios/:id/resetar-mfa` (com reautenticação); o usuário refaz o cadastro no próximo login. Único admin? Use `ADMIN_FORCE_PASSWORD` para reentrar — o fluxo de primeiro login pedirá o cadastro do MFA de novo.
-- **Banco fora do ar**: o acesso de emergência por `ADMIN_EMAIL`/`ADMIN_PASSWORD` continua existindo (token de 1 h, id 0), agora sem burlar o rate limit persistente quando disponível.
+- **Banco fora do ar**: o login emergencial é **desabilitado por padrão**. Para habilitá-lo temporariamente, configure `EMERGENCY_ADMIN_LOGIN_ENABLED=true` e `EMERGENCY_ADMIN_ALLOWED_IPS` com IPs públicos fixos e confiáveis (separados por vírgula, sem CIDR). Sem opt-in ou sem correspondência exata do IP do cliente, a resposta permanece 503. Quando habilitado, o token de 1 h continua limitado às rotas de diagnóstico; o fallback de rate limit é por processo, portanto a allowlist é obrigatória e a habilitação deve ser temporária. Desabilite novamente após a recuperação.
 - **`JWT_SECRET`/`MFA_ENCRYPTION_KEY` trocados**: todos os tokens caem (esperado); segredos TOTP ficam indecifráveis → resetar MFA por usuário.
 
 ## 16. Testes
