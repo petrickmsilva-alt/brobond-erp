@@ -31,6 +31,7 @@ export const TESTES_OBRIGATORIOS_AUTORIZACAO = [
   'server/test/fiscal.test.ts',
   'server/test/logistica-woo-tenant.test.ts',
   'server/test/gateway-tenant.test.ts',
+  'server/test/commerce-paineis-api.test.ts',
 ];
 
 /** Resumo de uma execução do runner. */
