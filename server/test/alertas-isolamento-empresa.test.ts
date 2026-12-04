@@ -173,3 +173,28 @@ test('relatórios por e-mail escapam nomes e locais cadastrados antes de gerar H
   assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'), 'valores são escapados para HTML');
   assert.ok(!html.includes(payload), 'markup vindo do cadastro não é interpolado como HTML ativo');
 });
+
+
+test('notificação CRM escapa conteúdo livre e remove CR/LF do assunto do e-mail', async () => {
+  const c = await cenario();
+  process.env.NOTIFICAR_EMAILS = c.ana;
+  process.env.NOTIFICAR_CRM_LEMBRETE = 'true';
+  const N = await import('../src/notifications');
+  const payload = '<img src=x onerror=alert(1)>';
+  const { envios, enviar } = capturar();
+  await N.notificarLembreteCrm({
+    empresaId: c.empA,
+    atividadeId: 1,
+    tipo: payload + '\\r\\nBcc: atacante@example.com',
+    resumo: payload,
+    quando: null,
+    prioridade: payload,
+    lead: payload,
+    oportunidade: null,
+  }, enviar as any);
+  assert.equal(envios.length, 1, 'destinatário autorizado recebe a notificação');
+  assert.ok(envios[0].html.includes('&lt;img src=x onerror=alert(1)&gt;'), 'campos livres são escapados no HTML');
+  assert.ok(!envios[0].html.includes(payload), 'markup não é enviado como HTML ativo');
+  assert.ok(!/[\\r\\n]/.test(envios[0].assunto), 'assunto não aceita quebra de linha/cabeçalho adicional');
+  assert.ok(envios[0].assunto.length <= 200, 'assunto tem tamanho máximo');
+});
