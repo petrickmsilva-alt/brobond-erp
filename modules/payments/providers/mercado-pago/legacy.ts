@@ -15,7 +15,7 @@ const hmacHex = (secret: string, data: string) => createHmac('sha256', secret).u
 function compararConstante(a: string, b: string) {
   return a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 }
-const MP_API_BASE = () => process.env.GATEWAY_MP_API_BASE_URL?.trim() || 'https://api.mercadopago.com';
+const MP_API_BASE = () => resolveProviderBaseUrl('GATEWAY_MP_API_BASE_URL', 'https://api.mercadopago.com', 'MERCADOPAGO', ['api.mercadopago.com']);
 
 function mpToken(ctx: GatewayContext): string {
   const token = ctx.credenciais?.access_token || ctx.credenciais?.accessToken || '';
