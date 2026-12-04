@@ -1934,6 +1934,24 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
     );
     const itensRejeitados = Number(invalidos.rows[0]?.n ?? 0);
 
+    // Recria somente as linhas analíticas ERP do escopo projetado. Isso
+    // também remove uma linha antiga que tenha se tornado inválida na origem;
+    // sem esta limpeza, o filtro abaixo deixaria o vínculo cruzado persistido.
+    await tx.query(
+      `DELETE FROM sale_items si
+        USING sales s
+       WHERE si.sale_id = s.id
+         AND si.id LIKE '${ERP_ID_PREFIXO_ITEM}%'
+         AND s.id LIKE '${ERP_ID_PREFIXO_VENDA}%'
+         ${filtroProjecao}
+         AND EXISTS (
+           SELECT 1 FROM vendas v
+            WHERE s.id = '${ERP_ID_PREFIXO_VENDA}' || v.id
+              AND s.empresa_id = v.empresa_id
+         )`,
+      paramsProjecao
+    );
+
     // 2) Itens da venda → linhas do namespace `erp:item:`.
     const { rowCount: itensProjetados } = await tx.query(
       `
