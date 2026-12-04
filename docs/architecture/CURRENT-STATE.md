@@ -1,14 +1,8 @@
-# CURRENT-STATE — auditoria do estado atual (Fase 0)
+# CURRENT-STATE — fotografia histórica da Fase 0 (2026-11-14)
 
-> **ATUALIZAÇÃO 2026-11-14 (Etapa 03).** Este documento é a fotografia da
-> **Fase 0** (2026-11-07) e foi preservado como histórico. O estado atual
-> verificável está em
-> [`RECONCILIATION-2026-11-14.md`](RECONCILIATION-2026-11-14.md) +
-> [`../ERP-3.0-ARCHITECTURE-INVENTORY.json`](../ERP-3.0-ARCHITECTURE-INVENTORY.json)
-> (regenerado: 122 migrations, 199 recursos, 152 módulos, 509 rotas).
-> Correção factual: o cliente é **Vite 6 + React 18.3.1** — a linha
-> "React 19" abaixo era imprecisa (`client/package.json`: `react ^18.3.1`).
-
+> **DOCUMENTO HISTÓRICO — NÃO É O ESTADO ATUAL.** Este arquivo preserva a auditoria da Fase 0 e os números observados até 14/11/2026. O inventário estrutural mais recente disponível no repositório foi gerado em 03/12/2026: [`../ERP-3.0-ARCHITECTURE-INVENTORY.json`](../ERP-3.0-ARCHITECTURE-INVENTORY.json). Naquela geração, o inventário registrou 134 migrations SQL, 243 tabelas, 686 índices, 503 constraints, 199 recursos e 519 rotas. Não use os números, conclusões ou gaps do corpo deste arquivo como descrição da `main` atual; regenere com `npm run architecture:audit` para obter um novo snapshot.
+>
+> Correção factual preservada: o cliente é **Vite 6 + React 18.3.1**; a linha "React 19" abaixo era imprecisa (`client/package.json`).
 **Data:** 2026-11-07 · **Branch:** `architecture/fase-0-blueprint` · **Base:** `main`
 **Método:** leitura direta do código + execução dos gates do repositório.
 **Fonte dos números:** `npm run architecture:audit`, `npm run audit:menu`,
