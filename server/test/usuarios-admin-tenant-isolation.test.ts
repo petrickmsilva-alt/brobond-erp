@@ -115,6 +115,31 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
     assert.ok(idsCrud.includes(Number(admin.id)));
     assert.ok(idsCrud.includes(Number(local.id)));
     assert.ok(!idsCrud.includes(Number(globalAdminA.id)), 'CRUD local não lista conta com privilégio de consolidação');
+
+    const atorConsolidadoSintetico = {
+      id: 999_991, name: 'Admin global de teste', perfil: 'admin',
+      empresa_id: empresaA, empresa_sessao: empresaA, empresas: [empresaA, empresaB],
+      pode_consolidar: true, consolidar: true,
+    };
+    await assert.rejects(
+      () => updateRecord(RESOURCES.usuarios, Number(globalAdminA.id), { ativo: false }, atorConsolidadoSintetico as any),
+      (erro: any) => erro?.status === 409,
+      'um administrador local não substitui o último administrador com autoridade consolidada'
+    );
+
+    const globalAdminB = await store.insert(RESOURCES.usuarios, {
+      nome: 'Admin consolidado Tenant B', email: `global-admin-b-${suffix}@teste.local`, perfil: 'admin',
+      ativo: true, empresa_id: empresaB, pode_consolidar: true,
+    });
+    idsUsuarios.push(Number(globalAdminB.id));
+    const atorConsolidadoB = {
+      id: Number(globalAdminB.id), name: 'Admin consolidado B', perfil: 'admin',
+      empresa_id: empresaB, empresa_sessao: empresaA, empresas: [empresaA, empresaB],
+      pode_consolidar: true, consolidar: true,
+    };
+    await updateRecord(RESOURCES.usuarios, Number(globalAdminA.id), { ativo: false }, atorConsolidadoB as any);
+    const globalAdminApos = await store.findOneWhere(RESOURCES.usuarios, { id: Number(globalAdminA.id) });
+    assert.equal(globalAdminApos?.ativo, false, 'a desativação é permitida quando outro admin consolidado ativo permanece');
     assert.ok(!idsCrud.includes(Number(foreign.id)), 'GET /api/usuarios não lista contas exclusivas de B');
     assert.ok(!idsCrud.includes(Number(shared.id)), 'GET /api/usuarios não lista contas compartilhadas para admin local');
 
