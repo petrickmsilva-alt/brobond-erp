@@ -547,13 +547,13 @@ export async function criarReservaInterna(escopo: EscopoEmpresa, payload: Reserv
     throw new HttpError(400, 'A quantidade deve ser um inteiro maior que zero.', { quantidade: 'Maior que zero' });
   }
   if (!['reserva', 'empenho', 'bloqueio'].includes(tipo)) throw new HttpError(400, 'Tipo de reserva inválido.', { tipo: 'reserva, empenho ou bloqueio' });
-  const localRaw = payload.local_id;
+  const localRaw: unknown = payload.local_id;
   const localId = localRaw === undefined || localRaw === null || localRaw === '' ? null : n(localRaw);
   if (localRaw !== undefined && localRaw !== null && localRaw !== '' &&
       (!localId || !Number.isSafeInteger(localId) || localId <= 0)) {
     throw new HttpError(400, 'Local inválido.', { local_id: 'Informe um local válido' });
   }
-  const tamanhoRaw = payload.tamanho_id;
+  const tamanhoRaw: unknown = payload.tamanho_id;
   let tamanhoId = tamanhoRaw === undefined || tamanhoRaw === null || tamanhoRaw === '' ? null : n(tamanhoRaw);
   if (tamanhoRaw !== undefined && tamanhoRaw !== null && tamanhoRaw !== '' &&
       (!tamanhoId || !Number.isSafeInteger(tamanhoId) || tamanhoId <= 0)) {
