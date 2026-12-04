@@ -146,17 +146,19 @@ test('listagens e contagem do chat não misturam mensagens de outra empresa', as
     empresa_id: empresaB,
   });
 
-  const brutas = await store.list(RESOURCES.auditoria, {
+  const publicas = await store.list(RESOURCES.auditoria, {
     page: 1,
     pageSize: 100,
     filter: { recurso: 'chat', empresa_id: empresaA },
   });
-  const pares = brutas.rows.filter((m: any) => {
+  assert.ok(publicas.rows.every((m: any) => !('dados' in m)), 'listagem pública da auditoria continua ocultando payloads');
+  const brutas = await store.listChatMessages(empresaA, 100);
+  const pares = brutas.filter((m: any) => {
     const d = m.dados || {};
     return (Number(d.de_id) === atorA.id && Number(d.para_id) === colegaA.id)
       || (Number(d.de_id) === colegaA.id && Number(d.para_id) === atorA.id);
   });
-  assert.equal(pares.length, 2, `auditoria bruta do tenant A: ${JSON.stringify({ empresaA, ator: atorA.id, colega: colegaA.id, rows: brutas.rows.map((m: any) => ({ empresa_id: m.empresa_id, recurso: m.recurso, dados: m.dados })) })}`);
+  assert.equal(pares.length, 2, `auditoria bruta do tenant A: ${JSON.stringify({ empresaA, ator: atorA.id, colega: colegaA.id, rows: brutas.map((m: any) => ({ empresa_id: m.empresa_id, recurso: m.recurso, dados: m.dados })) })}`);
   const mensagens = await chamar(listMensagens, req(atorA, colegaA.id));
   assert.equal(mensagens.body.length, 2, 'uma mensagem enviada em A e uma recebida em A');
   assert.ok(mensagens.body.every((m: any) => m.texto !== 'somente B'));
