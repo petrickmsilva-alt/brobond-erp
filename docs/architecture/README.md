@@ -20,7 +20,7 @@ digitado à mão.
 
 | Camada | Documento | Pergunta que responde |
 |---|---|---|
-| **Estado atual** | [`CURRENT-STATE.md`](CURRENT-STATE.md) | O que o código é hoje, com números e evidências? |
+| **Snapshot histórico** | [`CURRENT-STATE.md`](CURRENT-STATE.md) | O que foi observado na auditoria de 14/11/2026? |\n| **Último inventário disponível** | [`../ERP-3.0-ARCHITECTURE-INVENTORY.json`](../ERP-3.0-ARCHITECTURE-INVENTORY.json) | Qual era a estrutura na geração de 03/12/2026? Regenere para obter novo snapshot. |
 | **Domínios** | [`DOMAIN-MAP.md`](DOMAIN-MAP.md) | Quais domínios existem, qual o estado de cada um e quais dependem de quem? |
 | **Dependências** | [`DEPENDENCY-MAP.md`](DEPENDENCY-MAP.md) | Quem importa quem? Onde há acoplamento ou risco de ciclo? |
 | **Fonte da verdade** | [`SOURCE-OF-TRUTH.md`](SOURCE-OF-TRUTH.md) | Onde mora cada dado crítico, quem pode escrever e quem pode ler? |
@@ -154,4 +154,4 @@ externas, alteração de DNS e qualquer operação destrutiva em produção.
 
 ---
 
-*Gerado na Fase 0 do programa ERP 3.0. Próximo documento sugerido: [`CURRENT-STATE.md`](CURRENT-STATE.md).*
+*Gerado na Fase 0 do programa ERP 3.0. Próxima referência estrutural: [`../ERP-3.0-ARCHITECTURE-INVENTORY.json`](../ERP-3.0-ARCHITECTURE-INVENTORY.json).*
