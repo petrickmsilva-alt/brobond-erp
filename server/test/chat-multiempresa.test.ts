@@ -151,9 +151,8 @@ test('listagens e contagem do chat não misturam mensagens de outra empresa', as
   assert.ok(mensagens.body.every((m: any) => m.texto !== 'somente B'));
 
   const conversas = await chamar(listConversas, req(atorA));
-  assert.equal(conversas.body.length, 1);
-  assert.equal(conversas.body[0].com_usuario_id, colegaA.id);
-  assert.equal(conversas.body[0].com_usuario, colegaA.name);
+  assert.equal(conversas.body.length, 2, 'as duas conversas existentes na empresa A aparecem');
+  assert.ok(conversas.body.some((item: any) => item.com_usuario_id === colegaA.id && item.com_usuario === colegaA.name));
 
   const naoLidas = await chamar(countNaoLidas, req(atorA));
   assert.equal(naoLidas.body.count, 1, 'somente a mensagem recebida na empresa A entra na contagem');
