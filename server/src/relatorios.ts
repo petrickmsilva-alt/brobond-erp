@@ -60,6 +60,23 @@ async function resolverLocalFiltro(req: Request, escopo: EscopoEmpresa): Promise
 /** Confere referências que podem produzir rótulos no JSON/CSV/XLSX sem confiar apenas na FK global. */
 async function validarReferenciasRelatorio(r: Resource, rows: Row[]): Promise<void> {
   const s = getStore();
+  type Grupo = { alvo: Resource; empresaId?: number; ids: Set<number>; labels: Map<number, string> };
+  const grupos = new Map<string, Grupo>();
+
+  const adicionar = (alvo: Resource, id: number, empresaId: number | undefined, label: string) => {
+    const chave = `${alvo.key}:${empresaId ?? 0}`;
+    let grupo = grupos.get(chave);
+    if (!grupo) {
+      grupo = { alvo, empresaId, ids: new Set<number>(), labels: new Map<number, string>() };
+      grupos.set(chave, grupo);
+    }
+    grupo.ids.add(id);
+    if (!grupo.labels.has(id)) grupo.labels.set(id, label);
+  };
+
+  // Coleta IDs por tabela/tenant. O comportamento anterior fazia um SELECT
+  // sequencial por referência de cada linha, criando um N+1 severo em relatórios
+  // com milhares de registros e várias FKs.
   for (const row of rows) {
     const dono = Number(row.empresa_id ?? 1);
     for (const field of r.fields) {
@@ -69,16 +86,24 @@ async function validarReferenciasRelatorio(r: Resource, rows: Row[]): Promise<vo
       const id = Number(valor);
       const alvo = getResource(field.ref);
       if (!alvo || !Number.isInteger(id) || id <= 0) throw new HttpError(404, `${field.label} não encontrado(a).`);
-      const filtro = alvo.empresa === true ? { id, empresa_id: dono } : { id };
-      const relacionado = await s.findOneWhere(alvo, filtro);
-      if (!relacionado || (alvo.empresa === true && Number(relacionado.empresa_id ?? 1) !== dono)) {
-        throw new HttpError(404, `${field.label} não encontrado(a).`);
-      }
+      adicionar(alvo, id, alvo.empresa === true ? dono : undefined, field.label);
     }
     if (r.key === 'movimentacoes' && row.compra_id !== null && row.compra_id !== undefined && row.compra_id !== '') {
       const id = Number(row.compra_id);
-      const compra = Number.isInteger(id) && id > 0 ? await s.findOneWhere(RESOURCES.compras, { id, empresa_id: dono }) : null;
-      if (!compra || Number(compra.empresa_id ?? 1) !== dono) throw new HttpError(404, 'Compra não encontrada.');
+      if (!Number.isInteger(id) || id <= 0) throw new HttpError(404, 'Compra não encontrada.');
+      adicionar(RESOURCES.compras, id, dono, 'Compra');
+    }
+  }
+
+  const verificacoes = await Promise.all([...grupos.values()].map(async (grupo) => {
+    const encontrados = await s.findManyByIds(grupo.alvo, [...grupo.ids], grupo.empresaId);
+    return { grupo, idsEncontrados: new Set(encontrados.map((linha) => Number(linha.id))) };
+  }));
+  for (const { grupo, idsEncontrados } of verificacoes) {
+    for (const id of grupo.ids) {
+      if (!idsEncontrados.has(id)) {
+        throw new HttpError(404, `${grupo.labels.get(id) || 'Registro'} não encontrado(a).`);
+      }
     }
   }
 }
