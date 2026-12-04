@@ -237,7 +237,8 @@ test('SEC-03/P1-02: /api/admin/* exige administrador (HTTP real + PostgreSQL)', 
   // A) ADMIN → cada endpoint alcança o handler (comportamento legítimo).
   // ------------------------------------------------------------------------
   for (const { metodo, rota } of ROTAS_ADMIN) {
-    const r = await req(baseUrl, metodo, rota, metodo === 'GET' ? undefined : {}, adminToken);
+    const rotaAdmin = `${rota}?consolidado=1`; // a prova usa o admin global com a visão consolidada explicitamente ativada.
+    const r = await req(baseUrl, metodo, rotaAdmin, metodo === 'GET' ? undefined : {}, adminToken);
     // Legítimo = o guard deixou passar. Handlers podem responder 200/409/400/
     // 403-de-reauth (config) — o que NÃO pode é 401/403 de autorização do guard.
     assert.notEqual(r.status, 401, `ADMIN ${metodo} ${rota} não pode ser 401: ${r.texto}`);
