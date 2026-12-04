@@ -15,7 +15,13 @@ async function listarVinculosUsuario(store: any, filtro?: Record<string, unknown
   let totalEsperado = 0;
   for (let page = 1; page <= 200; page += 1) {
     const lote = await store.list(recurso, { page, pageSize: 1000, ...(filtro ? { filter: filtro } : {}) }, tx);
-    if (page === 1) totalEsperado = Number(lote.total) || 0;
+    if (page === 1) {
+      const total = Number(lote.total);
+      if (!Number.isSafeInteger(total) || total < 0 || total < lote.rows.length) {
+        throw new HttpError(503, 'Não foi possível confirmar a leitura completa dos vínculos entre empresas. Tente novamente.');
+      }
+      totalEsperado = total;
+    }
     linhas.push(...lote.rows);
     if (linhas.length >= totalEsperado) return linhas;
     if (!lote.rows.length) {
@@ -105,7 +111,7 @@ export async function exigirPreservarUltimoAdminConsolidado(
   const depois = { ...before, ...patch };
   if (!elegivel(before) || elegivel(depois)) return;
 
-  if (tx && typeof tx.query === 'function') {
+  if (store.kind === 'postgres' && tx && typeof tx.query === 'function') {
     // Chave estável e exclusiva do guard de autoridade administrativa global.
     await tx.query('SELECT pg_advisory_xact_lock($1::bigint)', [477223001]);
   }
