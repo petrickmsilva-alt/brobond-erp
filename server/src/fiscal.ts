@@ -597,7 +597,7 @@ async function aplicarResposta(
   // e a reaplicação pode ser feita depois sem emitir nada de novo.
   try {
     await s.transaction(async (tx) => {
-      const doc = assertRegistroDaEmpresa(R_DOC(), await s.get(R_DOC(), docId, tx), escopo);
+      const doc = assertRegistroDaEmpresaParaEscrita(R_DOC(), await s.get(R_DOC(), docId, tx), escopo);
       await aplicarEfeitosDaAutorizacao(doc, actor, tx, escopo);
     });
   } catch (e: any) {
@@ -605,13 +605,13 @@ async function aplicarResposta(
       `NOTA AUTORIZADA na SEFAZ, mas os efeitos no ERP não puderam ser aplicados: ${e?.message || e} ` +
       'O documento fiscal é válido; o estoque e o financeiro deste pedido precisam de ajuste manual.';
     await s.transaction(async (tx) => {
-      const doc = assertRegistroDaEmpresa(R_DOC(), await s.get(R_DOC(), docId, tx), escopo);
+      const doc = assertRegistroDaEmpresaParaEscrita(R_DOC(), await s.get(R_DOC(), docId, tx), escopo);
       await registrarEvento(doc, 'autorizado', 'erro', motivo, null, actor, tx);
       await s.update(R_DOC(), docId, { motivo }, tx);
     });
   }
 
-  return assertRegistroDaEmpresa(R_DOC(), await s.get(R_DOC(), docId), escopo);
+  return assertRegistroDaEmpresaParaEscrita(R_DOC(), await s.get(R_DOC(), docId), escopo);
 }
 
 /**
