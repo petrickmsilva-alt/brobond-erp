@@ -180,12 +180,14 @@ describe('Conectores — callback OAuth no host unificado da Render', () => {
     assert.equal(connectorCallbackPath('mercadolivre'), '/api/connectors/mercadolivre/callback');
     assert.equal(connectorCallbackPath('mercadopago'), '/api/connectors/mercadopago/callback');
     assert.equal(connectorCallbackPath('nuvemshop'), '/api/connectors/nuvemshop/callback');
+    assert.equal(connectorCallbackPath('instagram'), '/api/connectors/instagram/callback');
   });
 
   test('com APP_URL da Render, o redirect de cada provedor aponta estritamente para o host unificado', () => {
     return comEnv({ APP_URL: HOST_UNIFICADO, MERCADOLIVRE_REDIRECT_URI: undefined }, () => {
       assert.equal(resolveMercadoLivreRedirectUri(), REDIRECT_ML);
       assert.equal(resolveNuvemshopRedirectUri(), `${HOST_UNIFICADO}/api/connectors/nuvemshop/callback`);
+      assert.equal(resolveInstagramRedirectUri(), `${HOST_UNIFICADO}/api/connectors/instagram/callback`);
     });
   });
 
@@ -253,6 +255,7 @@ describe('Conectores — redirect_uri dinâmico lido da Render', () => {
       // barra final e callback pronto também normalizam para o MESMO valor
       assert.equal(resolveDynamicCallbackUri(`${HOST_UNIFICADO}/`, 'mercadolivre'), REDIRECT_ML);
       assert.equal(resolveDynamicCallbackUri(REDIRECT_ML, 'mercadolivre'), REDIRECT_ML);
+      assert.equal(resolveDynamicCallbackUri(HOST_UNIFICADO, 'instagram'), `${HOST_UNIFICADO}/api/connectors/instagram/callback`);
       // dev local continua funcionando
       assert.equal(
         resolveDynamicCallbackUri('http://localhost:5173', 'mercadolivre'),
