@@ -438,6 +438,24 @@ export class PgStore implements Store {
     return { rows, total, page: p.page, pageSize: p.pageSize };
   }
 
+  /**
+   * Leitura interna do chat: retorna apenas os campos necessários, sem passar
+   * pela projeção pública que remove `auditoria.dados`. O tenant e o recurso
+   * são filtros obrigatórios no SQL.
+   */
+  async listChatMessages(empresaId: number, limit = 5000): Promise<Row[]> {
+    const limite = Math.max(1, Math.min(5000, Math.trunc(Number(limit) || 5000)));
+    const res = await q(
+      `SELECT id, data, dados, empresa_id
+         FROM auditoria
+        WHERE empresa_id = $1 AND recurso = 'chat'
+        ORDER BY data DESC, id DESC
+        LIMIT $2`,
+      [empresaId, limite]
+    );
+    return res.rows as Row[];
+  }
+
   async get(r: Resource, id: number, tx?: Tx): Promise<Row | null> {
     const { selects, joins } = refJoins(r);
     const cols = columnsOf(r)
