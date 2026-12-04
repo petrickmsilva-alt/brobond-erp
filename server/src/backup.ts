@@ -1,8 +1,9 @@
 // ============================================================
 // Fase 6 — Backup administrativo.
 //
-//   GET /api/admin/backup  (admin) → baixa um "pg_dump-like" em SQL com todas
-//   as tabelas do sistema (sem os bytes das fotos — colunas dados/thumb).
+//   GET /api/admin/backup (admin) → SQL de todas as tabelas públicas de negócio,
+//   exceto ledger de migrations, sessões/tokens temporários e configurações livres.
+//   Segredos são omitidos/invalidados; bytes de fotos (dados/thumb) ficam fora.
 //
 // A retenção PITR da Neon varia por plano e configuração. No projeto de
 // produção auditado em 2026-12-04, o valor observado foi 6 horas. Este download
@@ -77,10 +78,10 @@ async function colunasDaTabela(pool: any, tabela: string): Promise<string[]> {
 export async function gerarBackupSql(usuario: string): Promise<string> {
   const { pool } = await import('./db');
   if (!pool) throw new HttpError(503, 'Banco indisponível.');
-  const tabelas = await listarTabelasBackup(pool);
   const client = await pool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const tabelas = await listarTabelasBackup(client);
     const sql = await montarBackupSql(client, tabelas, usuario);
     await client.query('COMMIT');
     return sql;
