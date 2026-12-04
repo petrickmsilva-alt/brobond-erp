@@ -330,8 +330,15 @@ test('GOLIVE-03: item casado com produto de OUTRA empresa rejeita a conversao (v
     await query(`ALTER TABLE sale_items ENABLE TRIGGER trg_sale_items_tenant_guard`);
   }
 
-  await assert.rejects(() => converter(saleId, a.ator), (e: any) => (e?.status ?? e?.statusCode) === 409);
-  assert.equal(await contar('vendas', 'pedido_externo_canal = $1 AND pedido_externo_id = $2', ['MERCADOLIVRE', pedidoExterno]), 0);
+  try {
+    await assert.rejects(() => converter(saleId, a.ator), (e: any) => (e?.status ?? e?.statusCode) === 409);
+    assert.equal(await contar('vendas', 'pedido_externo_canal = $1 AND pedido_externo_id = $2', ['MERCADOLIVRE', pedidoExterno]), 0);
+  } finally {
+    // Não deixar a fixture legada inválida contaminar replay de migrations
+    // nem o teste de recuperação de backup que roda depois.
+    await query('DELETE FROM sale_items WHERE sale_id = $1', [saleId]).catch(() => undefined);
+    await query('DELETE FROM sales WHERE id = $1', [saleId]).catch(() => undefined);
+  }
 });
 
 // ---------------------------------------------------------------------------
