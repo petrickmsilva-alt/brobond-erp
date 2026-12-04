@@ -137,11 +137,29 @@ test('aparagem de webhook global preserva entregas carimbadas em empresas', asyn
       estado: 'ok', tentativas: 1, empresa_id: null, concluida_em: new Date(Date.now() + i).toISOString(),
     } as any);
   }
+  // Uma entrega legada já desvinculada não participa da retenção do webhook
+  // global: sua titularidade continua desconhecida e precisa ser preservada.
+  const desvinculada = await s.insert(W.R_ENTREGAS, {
+    webhook_id: null,
+    webhook_origem_id: Number(webhook.id),
+    webhook_origem_nome: String(webhook.nome),
+    evento: `LEGADO-DETACHED-${sufixo}`,
+    payload: '{"historico":"não apagar"}',
+    estado: 'ok',
+    tentativas: 1,
+    empresa_id: null,
+    concluida_em: new Date().toISOString(),
+  } as any);
   await W.apararEntregas(webhook);
   const restantes = await s.list(W.R_ENTREGAS, { page: 1, pageSize: 500, filter: { webhook_id: Number(webhook.id) } });
   const globais = restantes.rows.filter((e: any) => e.empresa_id === null || e.empresa_id === undefined);
   assert.equal(globais.length, 200, 'mantém as 200 entregas globais mais recentes');
   assert.ok(await s.findOneWhere(W.R_ENTREGAS, { id: Number(estrangeira.id) }), 'entrega de empresa permanece intacta');
+  const legadoPreservado = await s.findOneWhere(W.R_ENTREGAS, { id: Number(desvinculada.id) });
+  assert.ok(legadoPreservado, 'retenção não apaga entrega desvinculada com tenant desconhecido');
+  assert.equal(legadoPreservado.webhook_id, null);
+  assert.equal(legadoPreservado.webhook_origem_id, Number(webhook.id));
+  assert.equal(legadoPreservado.payload, '{"historico":"não apagar"}');
 });
 
 test('gerenciar: admin de A não altera, exclui, testa nem reenvia webhook de B (404)', async () => {
