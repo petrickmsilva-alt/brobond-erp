@@ -48,13 +48,14 @@ import {
 
 /** Escapa valores vindos do cadastro antes de compor HTML de e-mail. */
 export function escaparHtmlRelatorio(valor: unknown): string {
-  return String(valor ?? '').replace(/[&<>"']/g, (caractere) => ({
+  const entidades: Record<string, string> = {
     '&': '&amp;',
     '<': '&lt;',
     '>': '&gt;',
     '"': '&quot;',
     "'": '&#39;',
-  })[caractere]!);
+  };
+  return String(valor ?? '').replace(/[&<>"']/g, (caractere) => entidades[caractere] ?? caractere);
 }
 
 const fmtMoney = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
