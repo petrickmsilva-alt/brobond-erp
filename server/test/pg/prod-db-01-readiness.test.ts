@@ -74,7 +74,7 @@ async function stopServer(child: Child): Promise<void> {
 async function startServer(port: number, env: NodeJS.ProcessEnv): Promise<{ child: Child; baseUrl: string; logs: () => string }> {
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
     cwd: SERVER_DIR,
-    env: { ...process.env, NODE_ENV: 'test', PORT: String(port), JWT_SECRET: randomUUID(), ADMIN_PASSWORD, ...env },
+    env: { ...process.env, NODE_ENV: 'test', PORT: String(port), JWT_SECRET: randomUUID(), ADMIN_PASSWORD, EMERGENCY_ADMIN_LOGIN_ENABLED: 'true', EMERGENCY_ADMIN_ALLOWED_IPS: '127.0.0.1', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
