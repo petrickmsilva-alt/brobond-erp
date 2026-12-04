@@ -1664,8 +1664,8 @@ BEGIN
 
   SELECT empresa_id INTO empresa_produto FROM produtos WHERE id = NEW.product_id;
   IF FOUND AND empresa_venda IS DISTINCT FROM empresa_produto THEN
-    RAISE EXCEPTION 'Produto do item não pertence à empresa da venda.'
-      USING ERRCODE = '23514', CONSTRAINT = 'sale_items_product_tenant_check';
+    RAISE SQLSTATE '23514'
+      USING MESSAGE = 'Produto do item não pertence à empresa da venda.', CONSTRAINT = 'sale_items_product_tenant_check';
   END IF;
   RETURN NEW;
 END;
@@ -1688,8 +1688,8 @@ BEGIN
         WHERE si.sale_id = OLD.id
           AND p.empresa_id IS DISTINCT FROM NEW.empresa_id
      ) THEN
-    RAISE EXCEPTION 'A venda não pode mudar de empresa enquanto houver produtos de outro tenant.'
-      USING ERRCODE = '23514', CONSTRAINT = 'sales_items_tenant_update_check';
+    RAISE SQLSTATE '23514'
+      USING MESSAGE = 'A venda não pode mudar de empresa enquanto houver produtos de outro tenant.', CONSTRAINT = 'sales_items_tenant_update_check';
   END IF;
   RETURN NEW;
 END;
