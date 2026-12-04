@@ -20,6 +20,7 @@ const { getStore } = await import('../src/services');
 if (temBanco) await db.migrate();
 
 const SQL_0097 = readFileSync(fileURLToPath(new URL('../../db/migrations/0097_webhooks_empresa.sql', import.meta.url)), 'utf8');
+const SQL_0121 = readFileSync(fileURLToPath(new URL('../../db/migrations/0121_webhooks_preservar_historico.sql', import.meta.url)), 'utf8');
 const sufixo = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 const EMP_A = 1;
 const EMP_B = 2;
@@ -70,6 +71,41 @@ test('migração 0097 reaplicada e rollback documentado preservam linhas legadas
   const ent = await sql(`SELECT id, empresa_id FROM webhook_entregas WHERE id = $1`, [entLegado.id]);
   assert.equal(ent.length, 1, 'entrega legada preservada');
   assert.equal(ent[0].empresa_id, null);
+});
+
+test('migração 0121: excluir webhook preserva entregas sem titularidade e usa ON DELETE SET NULL', { skip }, async () => {
+  await db.pool.query(SQL_0121);
+  const colunas = await sql(
+    `SELECT column_name, is_nullable FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='webhook_entregas'
+        AND column_name IN ('webhook_id','webhook_origem_id','webhook_origem_nome')`,
+  );
+  assert.equal(colunas.length, 3, 'colunas de vínculo e proveniência existem');
+  assert.equal(colunas.find((c) => c.column_name === 'webhook_id')?.is_nullable, 'YES');
+  const fk = await sql(
+    `SELECT confdeltype FROM pg_constraint
+      WHERE conrelid='webhook_entregas'::regclass AND conname='webhook_entregas_webhook_id_fkey'`,
+  );
+  assert.equal(fk[0]?.confdeltype, 'n', 'FK preserva entrega com SET NULL');
+
+  const store = getStore();
+  const webhook = await store.insert(W.R_WEBHOOKS, {
+    nome: `PG-LEGADO-${sufixo}`, url: 'https://legado.exemplo.test/h',
+    eventos: '[]', ativo: false, segredo_cifrado: 'x', empresa_id: EMP_A,
+  });
+  const entrega = await store.insert(W.R_ENTREGAS, {
+    webhook_id: Number(webhook.id), evento: 'usuario.criado', payload: '{"evidencia":"retida"}',
+    estado: 'ok', tentativas: 1, empresa_id: null,
+  });
+  await db.pool.query('DELETE FROM webhooks WHERE id = $1', [Number(webhook.id)]);
+  const preservada = await sql(
+    'SELECT webhook_id, empresa_id, payload FROM webhook_entregas WHERE id = $1',
+    [Number(entrega.id)],
+  );
+  assert.equal(preservada.length, 1, 'a entrega permanece no histórico');
+  assert.equal(preservada[0].webhook_id, null, 'a FK desvincula o pai removido');
+  assert.equal(preservada[0].empresa_id, null, 'titularidade desconhecida continua NULL');
+  assert.equal(preservada[0].payload, '{"evidencia":"retida"}', 'payload original preservado');
 });
 
 test('PgStore: alvos de evento respeitam empresa; evento global só a webhook global', { skip }, async () => {
