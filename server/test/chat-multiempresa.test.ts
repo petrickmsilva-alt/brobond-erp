@@ -10,12 +10,12 @@ delete process.env.DATABASE_URL;
 const { RESOURCES } = await import('../src/resources');
 const { getStore } = await import('../src/services');
 const { sendMessage, listConversas, listMensagens, countNaoLidas } = await import('../src/chat');
+const { invalidarCacheEmpresas } = await import('../src/empresasAcesso');
 
 const store = getStore();
 let empresaA = 1;
 let empresaB = 0;
 let atorA: any;
-let atorB: any;
 let colegaA: any;
 let usuarioB: any;
 
@@ -75,9 +75,10 @@ before(async () => {
   atorA = await criarUsuario(empresaA, 'Operador A', `chat-a-${Date.now()}@brobond.test`);
   colegaA = await criarUsuario(empresaA, 'Colega A', `chat-colega-${Date.now()}@brobond.test`);
   usuarioB = await criarUsuario(empresaB, 'Operador B', `chat-b-${Date.now()}@brobond.test`);
-  // O MemStore modela usuários como identidade global (sem empresa_id no Resource);
-  // o ator B usa a empresa ativa B, enquanto o destinatário conserva o padrão A.
-  atorB = { ...atorA, empresa_sessao: empresaB, empresas: [empresaA, empresaB] };
+  // O vínculo padrão do usuário é global à identidade e não faz parte do formulário
+  // público do Resource; o fixture replica a coluna interna persistida no PostgreSQL.
+  (store as any).table('usuarios').rows.get(usuarioB.id).empresa_id = empresaB;
+  await conceder(usuarioB.id, empresaB);
 
   // Ator e colega têm acesso às duas empresas, mas a sessão atual está em A.
   await conceder(atorA.id, empresaB);
@@ -88,7 +89,7 @@ before(async () => {
 
 test('sendMessage bloqueia destinatário que não tem concessão à empresa ativa', async () => {
   await assert.rejects(
-    () => chamar(sendMessage, req(atorB, usuarioB.id, 'tentativa cross-tenant')),
+    () => chamar(sendMessage, req(atorA, usuarioB.id, 'tentativa cross-tenant')),
     (e: any) => e?.status === 404,
   );
   const mensagens = await store.list(RESOURCES.auditoria, {
@@ -97,6 +98,19 @@ test('sendMessage bloqueia destinatário que não tem concessão à empresa ativ
     filter: { recurso: 'chat' },
   });
   assert.equal(mensagens.rows.some((m: any) => Number(m.registro_id) === usuarioB.id), false);
+});
+
+test('sendMessage permite usuário multiempresa quando há concessão explícita ao tenant ativo', async () => {
+  await conceder(usuarioB.id, empresaA);
+  invalidarCacheEmpresas(usuarioB.id);
+  const state = await chamar(sendMessage, req(atorA, usuarioB.id, 'mensagem autorizada na empresa A'));
+  assert.equal(state.status, 201);
+  const mensagens = await store.list(RESOURCES.auditoria, {
+    page: 1,
+    pageSize: 100,
+    filter: { recurso: 'chat', empresa_id: empresaA },
+  });
+  assert.ok(mensagens.rows.some((m: any) => Number(m.registro_id) === usuarioB.id));
 });
 
 test('sendMessage permite conversa entre usuários com acesso à empresa ativa', async () => {
