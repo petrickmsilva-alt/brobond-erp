@@ -119,10 +119,10 @@ apenas relatórios rodarão. Ver seção G.
 - **Aparagem de histórico global:** a retenção compara explicitamente `empresa_id` de cada entrega com o escopo do webhook; não usa filtro comum com `NULL`, pois o Store ignora valores nulos. Entregas carimbadas em empresa nunca são removidas pela retenção de webhook global.
 - **Rollback (manual, documentado; não há script de descida na pasta de migrações):**
   1. Desativar os webhooks que dependem de escopo (`UPDATE webhooks SET ativo = false ...`) se necessário.
-  2. `ALTER TABLE webhook_entregas DROP COLUMN IF EXISTS empresa_id;`
-  3. `ALTER TABLE webhooks DROP COLUMN IF EXISTS empresa_id;`
-  Os índices caem junto com as colunas. Nenhuma linha é apagada; o teste PG valida o rollback e a reaplicação.
-  Após o rollback, a versão anterior volta a enviar eventos globalmente: **só reverter com decisão do Diretor.**
+  2. Antes de reverter 0121, executar `SELECT count(*) FROM webhook_entregas WHERE webhook_id IS NULL;`. Se houver linhas, **não** restaurar `NOT NULL` nem remover as colunas de proveniência: exportar/preservar essas linhas e obter decisão explícita sobre seu destino.
+  3. Somente com zero linhas desvinculadas: remover `idx_webhook_entregas_origem`, recriar a FK `webhook_entregas_webhook_id_fkey` com `ON DELETE CASCADE`, restaurar `webhook_id NOT NULL` e remover `webhook_origem_id`/`webhook_origem_nome`.
+  4. Só então, se houver decisão de reverter também R-14, executar `ALTER TABLE webhook_entregas DROP COLUMN IF EXISTS empresa_id;` e `ALTER TABLE webhooks DROP COLUMN IF EXISTS empresa_id;`.
+  Após o rollback de R-14, a versão anterior volta a enviar eventos globalmente: **só reverter com decisão do Diretor.**
 
 ### R-15 — publicação Nuvemshop: gate de leitura (BLOQUEADO; sem alteração de código)
 - **Estado:** a publicação continua **suspensa** por padrão (`PUBLICACAO_CANAIS_LIBERADOS`). Nenhuma publicação foi reativada.
