@@ -193,3 +193,10 @@ Foi adicionado ao workflow um passo não bloqueante que executa `npm audit --jso
 | ID | Severidade | Evidência | Correção/estado |
 |---|---|---|---|
 | AUD-XSS-002 | P2 — injeção HTML em e-mail | `server/src/scheduled.ts` interpolava nomes de produtos/insumos, locais de estoque e status em tabelas HTML enviadas por e-mail sem escapar os valores. Um usuário com permissão de cadastro poderia inserir markup que seria interpretado pelo cliente de e-mail | Adicionada `escaparHtmlRelatorio` e aplicada em todos os campos textuais originados dos cadastros nos relatórios de posição, alertas e vendas. Teste de regressão injeta `<img src=x onerror=alert(1)>` em nome/local e verifica saída escapada. Correção commitada; ainda aguarda execução no CI do head atual |
+
+
+### 9.7 Nova finding — complexidade quadrática nos relatórios de estoque
+
+| ID | Severidade | Evidência | Correção/estado |
+|---|---|---|---|
+| AUD-PERF-002 | P2 — CPU/latência em relatórios agendados | `relatorioPosicaoEstoque` procurava cada produto com `Array.find` dentro do loop de até 5.000 linhas de estoque sobre até 2.000 produtos. `relatorioAlertas` repetia o padrão para produtos e insumos. Pior caso: milhões de comparações por empresa em um único ciclo de relatório | Substituída a busca aninhada por mapas indexados por ID, reduzindo lookup de O(N×M) para O(N+M) e mantendo o resultado. Testes de isolamento/relatórios existentes cobrem os dados de saída; execução no head atual ainda pendente |
