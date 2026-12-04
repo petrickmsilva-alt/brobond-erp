@@ -16,8 +16,50 @@ import { RESOURCES } from './resources';
 import { PAYMENT_RESOURCES } from '../../modules/payments/infrastructure/resources';
 import { LOGISTICS_RESOURCES } from '../../modules/logistics/infrastructure/resources';
 
-/** Colunas binárias/secretas que nunca entram no backup (fotos e segredos). */
-const EXCLUIR_COLUNAS = new Set(['dados', 'thumb', 'senha_hash', 'mfa_secret', 'convite_token_hash', 'reset_token_hash']);
+/**
+ * Tabelas que não devem ser restauradas como estado de execução/credencial.
+ * O schema é recriado pelas migrations; sessões e códigos OAuth são invalidados;
+ * configurações genéricas podem conter segredos em valores livres.
+ */
+export const TABELAS_EXCLUIDAS_BACKUP = new Set([
+  'schema_migrations',
+  '_prisma_migrations',
+  'configuracoes',
+  'connector_oauth_states',
+  'oauth_authorization_codes',
+  'oauth_tokens',
+  'sessoes',
+  'cron_job_locks',
+]);
+
+/** Colunas com bytes de imagem ou material de autenticação que não é exportado. */
+const EXCLUIR_COLUNAS = new Set([
+  'dados', 'thumb',
+  'senha_hash', 'senha_historico', 'mfa_secret', 'mfa_backup_hashes',
+  'convite_token_hash', 'reset_token_hash',
+  'access_token', 'refresh_token', 'checkout_token', 'lease_token', 'lease_token_hash',
+  'client_secret', 'secret_hash', 'state_hash', 'refresh_hash',
+  'credenciais_cifradas', 'webhook_segredo_cifrado', 'segredo_cifrado',
+  'provider_token_cifrado', 'certificado_senha_cifrada', 'csc_token_cifrado',
+]);
+
+const COLUNAS_INVALIDADAS = new Set(['token', 'token_hash', 'code_hash']);
+
+function colunaSensivel(coluna: string): boolean {
+  if (coluna === 'fencing_token' || coluna === 'token_versao' || coluna === 'token_prefix') return false;
+  if (EXCLUIR_COLUNAS.has(coluna) || COLUNAS_INVALIDADAS.has(coluna)) return true;
+  return /(?:senha|password|secret|credencia|cifrad|mfa_backup|(?:^|_)(?:access|refresh|checkout|lease|reset|convite)_?token(?:_hash)?$|(?:^|_)private_key$|(?:^|_)api_key$)/i.test(coluna);
+}
+
+/** Lista todas as tabelas públicas de negócio, não apenas recursos CRUD. */
+export async function listarTabelasBackup(pool: any): Promise<string[]> {
+  const { rows } = await pool.query(
+    'SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename'
+  );
+  return rows
+    .map((r: any) => String(r.tablename))
+    .filter((t: string) => !TABELAS_EXCLUIDAS_BACKUP.has(t));
+}
 
 async function colunasDaTabela(pool: any, tabela: string): Promise<string[]> {
   const res = await pool.query(
@@ -36,7 +78,7 @@ async function colunasDaTabela(pool: any, tabela: string): Promise<string[]> {
 export async function gerarBackupSql(usuario: string): Promise<string> {
   const { pool } = await import('./db');
   if (!pool) throw new HttpError(503, 'Banco indisponível.');
-  const tabelas = Array.from(new Set([...Object.values(RESOURCES), ...PAYMENT_RESOURCES, ...LOGISTICS_RESOURCES].map((r) => r.table))).sort();
+  const tabelas = await listarTabelasBackup(pool);
   const client = await pool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -135,9 +177,11 @@ async function planoDeRestauracao(pool: any, tabelas: string[]) {
 function literalSql(v: unknown): string {
   if (v === null || v === undefined) return 'NULL';
   if (v instanceof Date) return `'${v.toISOString()}'`;
+  if (Buffer.isBuffer(v)) return `decode('${v.toString('hex')}', 'hex')`;
+  if (v instanceof Uint8Array) return `decode('${Buffer.from(v).toString('hex')}', 'hex')`;
   if (typeof v === 'boolean') return v ? 'true' : 'false';
   if (typeof v === 'number' && Number.isFinite(v)) return String(v);
-  const str = typeof v === 'object' && !Buffer.isBuffer(v) ? JSON.stringify(v) : String(v);
+  const str = typeof v === 'object' ? JSON.stringify(v) : String(v);
   return `'${str.replace(/'/g, "''")}'`;
 }
 
@@ -149,11 +193,17 @@ export async function montarBackupSql(pool: any, tabelas: string[], usuario: str
     JOIN pg_class parent ON parent.oid = fk.confrelid
     JOIN pg_namespace ns ON ns.oid = parent.relnamespace
     WHERE fk.contype = 'f' AND ns.nspname = current_schema()`);
-  const completas = new Set(tabelas);
+  const completas = new Set(tabelas.filter((t) => !TABELAS_EXCLUIDAS_BACKUP.has(t)));
   let anterior = -1;
   while (anterior !== completas.size) {
     anterior = completas.size;
-    for (const fk of fks) if (completas.has(fk.filha)) completas.add(fk.mae);
+    for (const fk of fks) {
+      if (!completas.has(fk.filha)) continue;
+      if (TABELAS_EXCLUIDAS_BACKUP.has(fk.mae)) {
+        throw new HttpError(409, `Backup: a tabela ${fk.filha} depende da tabela excluída ${fk.mae}.`);
+      }
+      completas.add(fk.mae);
+    }
   }
   tabelas = [...completas].sort();
   const linhas: string[] = [];
@@ -170,10 +220,24 @@ export async function montarBackupSql(pool: any, tabelas: string[], usuario: str
   // Inclui tabelas vazias para também remover resíduos do destino no restore.
   const conteudo: { tabela: string; colunas: string[]; rows: any[] }[] = [];
   for (const tabela of tabelas) {
-    const colunas = (await colunasDaTabela(pool, tabela)).filter((c) => !EXCLUIR_COLUNAS.has(c) && (c === 'token' || c.endsWith('token_hash') || !/(?:senha|password|secret|token|credencia|cifrad|mfa_backup)/i.test(c)));
+    const colunas = (await colunasDaTabela(pool, tabela)).filter((c) => !colunaSensivel(c) || COLUNAS_INVALIDADAS.has(c));
     if (!colunas.length) continue;
     const resQ = await pool.query(`SELECT ${colunas.map((c) => `"${c}"`).join(', ')} FROM "${tabela}"`);
-    const rows = resQ.rows;
+    const rows = resQ.rows.map((row: any) => {
+      const copia = { ...row };
+      // Credenciais removidas exigem reconfiguração explícita após restore.
+      if (tabela === 'connectors' && colunas.includes('status')) copia.status = 'DISCONNECTED';
+      if (tabela === 'gateway_configs' && colunas.includes('ativo')) copia.ativo = false;
+      if (tabela === 'webhooks' && colunas.includes('ativo')) copia.ativo = false;
+      if (tabela === 'empresa_fiscal_config' && colunas.includes('habilitado')) copia.habilitado = false;
+      if (tabela === 'oauth_clients' && colunas.includes('ativo')) copia.ativo = false;
+      if (tabela === 'print_agents' && colunas.includes('revoked_at')) copia.revoked_at = new Date();
+      if (tabela === 'print_pairing_codes') {
+        if (colunas.includes('used_at')) copia.used_at = new Date();
+        if (colunas.includes('expires_at')) copia.expires_at = new Date();
+      }
+      return copia;
+    });
     if (tabela === 'locais' && colunas.includes('local_pai_id')) {
       const porId = new Map(rows.map((row: any) => [Number(row.id), row]));
       const profundidade = (row: any, vistos = new Set<number>()): number => {
@@ -205,7 +269,7 @@ export async function montarBackupSql(pool: any, tabelas: string[], usuario: str
     linhas.push(`-- ${tabela}: ${rows.length} registro(s)`);
     for (const row of rows) {
       const adiar = diferidas.get(tabela) || new Set<string>();
-      const valores = colunas.map((c) => literalSql(adiar.has(c) ? null : (c === 'token' || c.endsWith('token_hash')) && row[c] != null ? `REVOKED_BY_RESTORE:${tabela}:${row.id}` : row[c]));
+      const valores = colunas.map((c) => literalSql(adiar.has(c) ? null : COLUNAS_INVALIDADAS.has(c) && row[c] != null ? `REVOKED_BY_RESTORE:${tabela}:${row.id}` : row[c]));
       const pendentes = [...adiar].filter((c) => row[c] != null && colunas.includes(c));
       if (pendentes.length) {
         if (row.id == null) throw new HttpError(409, 'Backup: restauração de ciclo exige chave id.');
@@ -239,7 +303,7 @@ export async function backupInfo(_req: Request, res: Response) {
   let tabelas = 0;
   if (pool) {
     try {
-      for (const tabela of Array.from(new Set([...Object.values(RESOURCES), ...PAYMENT_RESOURCES, ...LOGISTICS_RESOURCES].map((r) => r.table)))) {
+      for (const tabela of await listarTabelasBackup(pool)) {
         const r = await pool.query(`SELECT COUNT(*)::int AS n FROM "${tabela}"`);
         registros += Number(r.rows[0]?.n || 0);
         tabelas++;
@@ -248,7 +312,7 @@ export async function backupInfo(_req: Request, res: Response) {
       registros = -1;
     }
   }
-  res.json({ kind: s.kind, registros, tabelas, historicoNeon: 'O plano grátis da Neon guarda 24 h de histórico' });
+  res.json({ kind: s.kind, registros, tabelas, historicoNeon: 'A retenção de histórico depende do plano e da configuração Neon; não substitui backup externo.' });
 }
 
 // ----------------------------------------------------------------------------
