@@ -267,13 +267,14 @@ test('logística: a cotação usa os volumes da venda (mm→cm) e ordena pelo va
     }
     return findManyOriginal(recurso, ids, empresaId, tx);
   };
-  let cot: any;
-  try {
-    cot = await chamar(log.cotarFrete, reqDe({}, { query: { venda_id: venda.id } }));
-  } finally {
-    s.list = listOriginal;
-    s.findManyByIds = findManyOriginal;
-  }
+  const cot = await (async () => {
+    try {
+      return await chamar(log.cotarFrete, reqDe({}, { query: { venda_id: venda.id } }));
+    } finally {
+      s.list = listOriginal;
+      s.findManyByIds = findManyOriginal;
+    }
+  })();
   assert.equal(listouTodosProdutos, false, 'a cotação não deve varrer o catálogo inteiro');
   assert.deepEqual(idsConsultados, [Number(p.id)], 'somente os produtos usados na venda são carregados');
   assert.equal(cot.origem.cep, CEP_ORIGEM);
