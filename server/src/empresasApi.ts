@@ -101,19 +101,28 @@ export async function listarEmpresasDoUsuario(req: Request, res: Response) {
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
 
   const padrao = Number(usuario.empresa_id) || 1;
+  const escopo = escopoDoAtor(actor);
   const ids = await empresasDoUsuario(usuarioId, padrao);
-  const mapa = await empresasPorId(ids);
+  const idsVisiveis = ids.filter((id) => escopo.permitidas.includes(id));
+  // Um administrador só pode consultar a ficha de acessos quando o usuário
+  // compartilha ao menos uma empresa sob sua alçada. A resposta também é
+  // recortada: vínculos e empresa padrão fora do escopo nunca são revelados.
+  if (!idsVisiveis.length) throw new HttpError(404, 'Usuário não encontrado.');
+  const mapa = await empresasPorId(idsVisiveis);
   const vinculos = await listarTodos(getResource('usuario_empresas')!, { usuario_id: usuarioId });
+  const vinculosVisiveis = vinculos.filter((v) => idsVisiveis.includes(Number(v.empresa_id)));
 
   res.json({
     usuario_id: usuarioId,
-    empresa_padrao: padrao,
-    pode_consolidar: usuario.pode_consolidar === true,
-    empresas: ids.map((id) => ({
+    empresa_padrao: idsVisiveis.includes(padrao) ? padrao : null,
+    // A alçada de consolidação é global; só é exposta dentro de uma sessão
+    // que já tenha ativado explicitamente a visão consolidada.
+    pode_consolidar: escopo.consolidado ? usuario.pode_consolidar === true : null,
+    empresas: idsVisiveis.map((id) => ({
       id,
       nome: mapa.get(id)?.nome ?? `Empresa #${id}`,
       padrao: id === padrao,
-      limite_aprovacao_compra: podeAcessarEmpresa(actor, id) ? (vinculos.find((v) => Number(v.empresa_id) === id)?.limite_aprovacao_compra ?? null) : null,
+      limite_aprovacao_compra: podeAcessarEmpresa(actor, id) ? (vinculosVisiveis.find((v) => Number(v.empresa_id) === id)?.limite_aprovacao_compra ?? null) : null,
     })),
   });
 }
@@ -124,6 +133,9 @@ export async function concederEmpresa(req: Request, res: Response) {
   const usuarioId = parseId(req.params.id);
   const empresaId = Number((req.body as Record<string, unknown>)?.empresa_id);
   if (!Number.isInteger(empresaId) || empresaId <= 0) throw new HttpError(400, 'Informe a empresa.');
+  // O admin é local ao tenant: só pode conceder acesso às empresas que lhe
+  // foram atribuídas (incluindo outras empresas autorizadas explicitamente).
+  exigirEmpresaPermitida(actor, empresaId);
 
   const s = getStore();
   const [usuario, empresa] = await Promise.all([
@@ -181,6 +193,8 @@ export async function revogarEmpresa(req: Request, res: Response) {
   const actor = exigirAdmin(req);
   const usuarioId = parseId(req.params.id);
   const empresaId = parseId(req.params.empresaId);
+  // Impede que um administrador da Empresa A revogue vínculos da Empresa B.
+  exigirEmpresaPermitida(actor, empresaId);
 
   const s = getStore();
   const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId });
