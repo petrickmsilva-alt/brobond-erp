@@ -46,6 +46,17 @@ import {
   type CronLease,
 } from './cronLock';
 
+/** Escapa valores vindos do cadastro antes de compor HTML de e-mail. */
+export function escaparHtmlRelatorio(valor: unknown): string {
+  return String(valor ?? '').replace(/[&<>"']/g, (caractere) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[caractere]!);
+}
+
 const fmtMoney = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtNumber = (n: number) => n.toLocaleString('pt-BR');
 
@@ -173,7 +184,7 @@ async function emitirPosicaoEstoque(destino: DestinoEmpresa, enviar: EnviadorRel
     <table style="width:100%;border-collapse:collapse;font-size:12px;">
       <thead><tr style="background:#f7f9fc;"><th style="padding:6px;text-align:left;">Produto</th><th style="padding:6px;text-align:right;">Peças</th><th style="padding:6px;text-align:right;">Valor</th></tr></thead>
       <tbody>
-        ${top.map((p) => `<tr><td style="padding:4px 6px;border-bottom:1px solid #eee;">${p.nome}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;">${p.pecas}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;font-weight:bold;">R$ ${fmtMoney(p.valor)}</td></tr>`).join('')}
+        ${top.map((p) => `<tr><td style="padding:4px 6px;border-bottom:1px solid #eee;">${escaparHtmlRelatorio(p.nome)}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;">${p.pecas}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;font-weight:bold;">R$ ${fmtMoney(p.valor)}</td></tr>`).join('')}
       </tbody>
     </table>`;
 
@@ -222,7 +233,7 @@ async function emitirVendas(destino: DestinoEmpresa, enviar: EnviadorRelatorio):
     <table style="width:100%;border-collapse:collapse;font-size:12px;">
       <thead><tr style="background:#f7f9fc;"><th style="padding:6px;text-align:left;">#</th><th style="padding:6px;text-align:left;">Data</th><th style="padding:6px;text-align:right;">Total</th><th style="padding:6px;text-align:left;">Status</th></tr></thead>
       <tbody>
-        ${faturadas.slice(0, 10).map((v) => `<tr><td style="padding:4px 6px;border-bottom:1px solid #eee;">#${v.id}</td><td style="padding:4px 6px;border-bottom:1px solid #eee;">${diaISO(v.faturada_em || v.data)}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;font-weight:bold;">R$ ${fmtMoney(Number(v.total || 0))}</td><td style="padding:4px 6px;border-bottom:1px solid #eee;">${v.status}</td></tr>`).join('')}
+        ${faturadas.slice(0, 10).map((v) => `<tr><td style="padding:4px 6px;border-bottom:1px solid #eee;">#${v.id}</td><td style="padding:4px 6px;border-bottom:1px solid #eee;">${diaISO(v.faturada_em || v.data)}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;font-weight:bold;">R$ ${fmtMoney(Number(v.total || 0))}</td><td style="padding:4px 6px;border-bottom:1px solid #eee;">${escaparHtmlRelatorio(v.status)}</td></tr>`).join('')}
       </tbody>
     </table>`;
 
@@ -275,7 +286,7 @@ async function emitirAlertas(destino: DestinoEmpresa, enviar: EnviadorRelatorio)
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead><tr style="background:#fef2f2;"><th style="padding:6px;text-align:left;">Produto</th><th style="padding:6px;text-align:left;">Local</th><th style="padding:6px;text-align:right;">Saldo</th><th style="padding:6px;text-align:right;">Mínimo</th></tr></thead>
         <tbody>
-          ${alertasProd.slice(0, 20).map((a) => `<tr><td style="padding:4px 6px;border-bottom:1px solid #eee;">${a.nome}</td><td style="padding:4px 6px;border-bottom:1px solid #eee;">${a.local}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;color:#C53030;font-weight:bold;">${a.qtd}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;">${a.min}</td></tr>`).join('')}
+          ${alertasProd.slice(0, 20).map((a) => `<tr><td style="padding:4px 6px;border-bottom:1px solid #eee;">${escaparHtmlRelatorio(a.nome)}</td><td style="padding:4px 6px;border-bottom:1px solid #eee;">${escaparHtmlRelatorio(a.local)}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;color:#C53030;font-weight:bold;">${a.qtd}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;">${a.min}</td></tr>`).join('')}
         </tbody>
       </table>` : '<p style="color:#059669;">✅ Nenhum produto abaixo do mínimo.</p>'}
     ${alertasIns.length > 0 ? `
@@ -283,7 +294,7 @@ async function emitirAlertas(destino: DestinoEmpresa, enviar: EnviadorRelatorio)
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead><tr style="background:#fffbeb;"><th style="padding:6px;text-align:left;">Insumo</th><th style="padding:6px;text-align:right;">Saldo</th><th style="padding:6px;text-align:right;">Mínimo</th></tr></thead>
         <tbody>
-          ${alertasIns.slice(0, 20).map((a) => `<tr><td style="padding:4px 6px;border-bottom:1px solid #eee;">${a.nome}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;color:#D97706;font-weight:bold;">${a.qtd}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;">${a.min}</td></tr>`).join('')}
+          ${alertasIns.slice(0, 20).map((a) => `<tr><td style="padding:4px 6px;border-bottom:1px solid #eee;">${escaparHtmlRelatorio(a.nome)}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;color:#D97706;font-weight:bold;">${a.qtd}</td><td style="padding:4px 6px;text-align:right;border-bottom:1px solid #eee;">${a.min}</td></tr>`).join('')}
         </tbody>
       </table>` : ''}`;
 
