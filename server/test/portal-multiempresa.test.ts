@@ -84,6 +84,8 @@ async function chamar(handler: (req: any, res: any) => Promise<unknown>, request
 }
 
 before(async () => {
+  const padrao = await store.get(RESOURCES.empresas, 1);
+  if (!padrao) await store.insert(RESOURCES.empresas, { id: 1, nome: 'BROBOND PADRÃO' });
   const empresa = await store.insert(RESOURCES.empresas, { nome: `PORTAL TENANT B ${Date.now()}` });
   empresaB = Number(empresa.id);
 
