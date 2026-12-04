@@ -103,7 +103,7 @@ TOTP (RFC 6238: HMAC-SHA1, 30 s, 6 dígitos, janela ±1) implementado em `server
 
 Ações sensíveis exigem **senha recente**, não apenas a sessão válida:
 
-- `POST /api/auth/reautenticar { senha }` — confirma a senha e abre uma janela de **5 minutos** (`REAUTH_TTL_MS`) para o usuário logado.
+- `POST /api/auth/reautenticar { senha }` — confirma a senha e abre uma janela de **5 minutos** (`REAUTH_TTL_MS`) vinculada ao `sid` da sessão atual; outro dispositivo do mesmo usuário não herda o step-up. O estado é local ao processo: se a próxima requisição cair em outra instância, a proteção falha fechada e pode exigir nova confirmação.
 - Endpoints protegidos por `exigirReautenticacao()` devolvem **403 com `code: "reauth_necessaria"`** — o front abre o `ReauthModal` e refaz a chamada.
 - Protegidos hoje: gerar senha temporária, resetar MFA de terceiros, desativar o próprio MFA.
 - Falhas de reautenticação (senha errada) são limitadas por rate limit e auditadas; trocar a senha encerra a janela de reautenticação.
