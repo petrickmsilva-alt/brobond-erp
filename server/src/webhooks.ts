@@ -26,7 +26,7 @@ import { empresaDoAtorAudit, escopoDoAtor } from './empresa';
 import { currentUser, exigirReautenticacao } from './auth';
 import { getStore } from './services';
 import type { Resource } from './resources';
-import type { Row } from './store';
+import type { Row, Tx } from './store';
 
 export const R_WEBHOOKS: Resource = {
   key: 'webhooks',
@@ -471,27 +471,20 @@ export async function postar(
 export async function apararEntregas(webhook: Row): Promise<void> {
   try {
     const store = getStore();
-    const webhookId = Number(webhook.id);
-    const empresaId = empresaDoWebhook(webhook);
-    // NULL não pode ser passado como filtro comum: PgStore/MemStore ignoram
-    // valores nulos. Carregamos pelo vínculo e comparamos o tenant explicitamente.
-    const associadas: Row[] = [];
-    let pagina = 1;
-    let total = 0;
-    do {
-      const lote = await store.list(R_ENTREGAS, {
-        page: pagina, pageSize: 1000, sort: 'id', dir: 'asc', filter: { webhook_id: webhookId },
-      });
-      associadas.push(...(lote.rows || []));
-      total = lote.total;
-      pagina += 1;
-    } while ((pagina - 1) * 1000 < total);
-    const proprias = associadas.filter((entrega) => empresaDoWebhook(entrega) === empresaId);
-    if (proprias.length <= MANTEM_ENTREGAS + 20) return;
-    const excedentes = proprias.slice(0, proprias.length - MANTEM_ENTREGAS).slice(0, 500);
-    for (const e of excedentes) await store.remove(R_ENTREGAS, Number(e.id)).catch(() => false);
+    const lote = await store.webhookDeliveryRetentionBatch(
+      Number(webhook.id),
+      empresaDoWebhook(webhook),
+      500
+    );
+    if (lote.total <= MANTEM_ENTREGAS + 20) return;
+    // PostgreSQL retorna apenas IDs da empresa (inclusive NULL via
+    // IS NOT DISTINCT FROM), nunca payloads/respostas nem o histórico inteiro.
+    const quantidade = Math.min(500, lote.total - MANTEM_ENTREGAS);
+    for (const id of lote.ids.slice(0, quantidade)) {
+      await store.remove(R_ENTREGAS, id).catch(() => false);
+    }
   } catch {
-    /* indiferente */
+    /* retenção é best-effort; nunca interrompe a entrega principal */
   }
 }
 
@@ -698,47 +691,54 @@ export async function excluirWebhook(req: Request, res: Response) {
   exigirReautenticacao(req);
   const store = getStore();
   const id = Number(req.params.id);
-  const resultado = await store.transaction(async (tx) => {
+
+  const executar = async (tx?: Tx) => {
+    // Em PostgreSQL, bloqueia o pai antes de classificar as entregas. O lock
+    // conflita com o KEY SHARE da FK e impede novas entregas durante a exclusão.
+    if (tx && !(await store.lockRow(R_WEBHOOKS, id, tx))) {
+      throw new HttpError(404, 'Webhook não encontrado.');
+    }
     const atual = await store.findOneWhere(R_WEBHOOKS, { id }, tx);
     if (!atual || !webhookDoEscopo(atual, actor)) throw new HttpError(404, 'Webhook não encontrado.');
+
     const empresaWebhook = empresaDoWebhook(atual);
-    const proprias: Row[] = [];
-    const legadas: Row[] = [];
-    const divergentes: Row[] = [];
+    const proprias: number[] = [];
+    const legadas: number[] = [];
+    let divergentes = 0;
     let pagina = 1;
     let total = 0;
     do {
-      const lote = await store.list(R_ENTREGAS, {
-        page: pagina, pageSize: 500, sort: 'id', dir: 'asc', filter: { webhook_id: id },
-      }, tx);
-      for (const entrega of lote.rows || []) {
-        const empresaEntrega = empresaDoWebhook(entrega);
-        if (empresaEntrega === empresaWebhook) proprias.push(entrega);
-        else if (empresaEntrega === null && empresaWebhook !== null) legadas.push(entrega);
-        else divergentes.push(entrega);
+      const lote = await store.webhookDeliveryOwnershipPage(id, pagina, 500, tx);
+      for (const entrega of lote.rows) {
+        const empresaEntrega = entrega.empresa_id;
+        if (empresaEntrega === empresaWebhook) proprias.push(entrega.id);
+        else if (empresaEntrega === null && empresaWebhook !== null) legadas.push(entrega.id);
+        else divergentes += 1;
       }
       total = lote.total;
       pagina += 1;
     } while ((pagina - 1) * 500 < total);
 
-    if (divergentes.length) {
+    if (divergentes) {
       throw new HttpError(409, 'O webhook possui entregas vinculadas a outra empresa. Corrija a integridade antes de excluir.');
     }
 
     // Histórico NULL é de titularidade desconhecida: nunca atribuir à empresa
     // do webhook nem apagar. Desvincula o pai e grava a origem para auditoria.
-    for (const entrega of legadas) {
-      await store.update(R_ENTREGAS, Number(entrega.id), {
+    for (const entregaId of legadas) {
+      await store.update(R_ENTREGAS, entregaId, {
         webhook_id: null,
         webhook_origem_id: id,
         webhook_origem_nome: String(atual.nome || ''),
       }, tx);
     }
-    for (const entrega of proprias) {
-      await store.remove(R_ENTREGAS, Number(entrega.id), tx);
+    for (const entregaId of proprias) {
+      await store.remove(R_ENTREGAS, entregaId, tx);
     }
     const removido = await store.remove(R_WEBHOOKS, id, tx);
     if (!removido) throw new HttpError(409, 'O webhook mudou durante a exclusão. Atualize e tente novamente.');
+    // Obrigatório: se a auditoria falhar, a transação PostgreSQL reverte a
+    // exclusão e a preservação do histórico legado.
     await store.audit({
       usuario_id: actor.id,
       usuario: actor.name,
@@ -750,7 +750,17 @@ export async function excluirWebhook(req: Request, res: Response) {
       empresa_id: empresaDoAtorAudit(actor),
     }, tx);
     return { legadasPreservadas: legadas.length, entregasRemovidas: proprias.length };
-  }, { isolation: 'serializable' });
+  };
+
+  // PgStore: READ COMMITTED é necessário para que o SELECT do hash anterior,
+  // executado depois do advisory lock de auditoria, veja o commit concorrente
+  // mais recente. O lock FOR UPDATE no webhook protege a classificação.
+  // MemStore não tem isolamento transacional real: evita snapshot/rollback
+  // global que poderia descartar escritas concorrentes não relacionadas.
+  const resultado = store.kind === 'postgres'
+    ? await store.transaction((tx) => executar(tx), { isolation: 'read committed' })
+    : await executar();
+
   res.json({
     ok: true,
     historico_legado_preservado: resultado.legadasPreservadas,
