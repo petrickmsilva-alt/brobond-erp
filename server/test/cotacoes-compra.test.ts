@@ -448,6 +448,44 @@ test('E3: a cotação da empresa A é invisível e intocável para a empresa B',
   // O insumo da B também não entra na cotação da A, mesmo com um gerente da A.
   await esperarErro(() => chamar(cc.criarItemCotacao, reqDe({ insumo_id: Number(insumoB.id), quantidade: 1 }, { params: { id: cotacao.id } }), 201), 404);
 
+  // A mesma proibição vale para gerente da B com visão consolidada A+B:
+  // comparativo é leitura; todos os comandos de escrita continuam 404.
+  const gerenteBConsolidado = {
+    ...gerenteB,
+    empresas: [1, Number(empresaB.id)],
+    empresa_sessao: Number(empresaB.id),
+    consolidar: true,
+    pode_consolidar: true,
+  };
+  const comparativoConsolidado = await chamar(
+    cc.comparativoCotacao,
+    reqDe({}, { params: { id: cotacao.id }, user: gerenteBConsolidado }),
+    200,
+  );
+  assert.ok(comparativoConsolidado, 'o comparativo continua disponível como leitura consolidada');
+
+  for (const [nome, fn, corpo] of [
+    ['item', cc.criarItemCotacao, { insumo_id: Number(insumoB.id), quantidade: 1 }],
+    ['editar item', cc.atualizarItemCotacao, { quantidade: 2 }],
+    ['remover item', cc.removerItemCotacao, {}],
+    ['convidar', cc.convidarFornecedores, { fornecedor_ids: [1] }],
+    ['abrir', cc.abrirCotacao, {}],
+    ['cotar', cc.cotarFornecedor, { convite_id: Number(convites[0].id), precos: [{ item_id: itens[0].id, preco_unitario: 1 }] }],
+    ['recusar', cc.recusarCotacao, { convite_id: Number(convites[0].id) }],
+    ['decidir', cc.decidirCotacaoCompra, {}],
+    ['cancelar', cc.cancelarCotacao, {}],
+    ['requisitar', cc.requisitarCotacao, {}],
+    ['aprovar requisição', cc.aprovarRequisicao, {}],
+  ] as const) {
+    const params: Record<string, unknown> = { id: cotacao.id };
+    if (nome === 'editar item' || nome === 'remover item') params.itemId = itens[0].id;
+    await esperarErro(
+      () => chamar(fn as any, reqDe(corpo as any, { params, user: gerenteBConsolidado })),
+      404,
+    );
+    void nome;
+  }
+
   // E a A continua operando depois das tentativas.
   const decidido = await chamar(cc.decidirCotacaoCompra, reqDe({}, { params: { id: cotacao.id } }), 201);
   assert.equal(decidido.total, 50);
