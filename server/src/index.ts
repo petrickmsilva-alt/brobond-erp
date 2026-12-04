@@ -35,7 +35,7 @@ import { obterIdentidadeRepresentante, restringirAcessoPortalRepresentante } fro
 import { aceitarConvite, infoConvite, reenviarConvite, senhaTemporaria, resetarMfaUsuario, resumoUsuarios, atividadeUsuario, sessoesUsuario, desativarUsuario, ativarUsuario, desbloquearUsuario, bloquearUsuario, encerrarSessoesUsuario, revogarSessaoUsuario, forcarTrocaSenha, politicaSenhaPublica, obterPoliticaSenha, salvarPoliticaSenha, certificacaoUsuarios, exportarCertificacao, certificarUsuario } from './usuariosAdmin';
 import { listarWebhooks, criarWebhook, atualizarWebhook, excluirWebhook, testarWebhook, listarEntregas, reenviarEntrega } from './webhooks';
 import { limpezaPeriodica } from './sessoes';
-import { getPublicResource, publicMeta } from './resources';
+import { getPublicResource } from './resources';
 import { deleteFile, listFiles, serveFile, updateFile, uploadFile, uploadProvider, uploadsConfigError } from './uploads';
 import { produtoTamanhos, productDetail } from './detail';
 import { buscarProdutos } from './productSearch';
@@ -186,7 +186,7 @@ import { listQualidade, createQualidade, relatorioQualidade } from './quality';
 import { predicaoDemanda, predicaoInsumos } from './prediction';
 import { rateLimitPortal, administrarAcessosPortal, decidirCotacao, gerarAcessoPortal, portalPedidos, portalPedidoDetalhe, recomprarPedido, revogarAcessoPortal } from './portal';
 import { clientePorDocumentoHandler } from './clientes';
-import { enviarTesteSmtpHandler, notificacoesStatus, verificarAlertasEstoque, verificarSmtpHandler } from './notifications';
+import { enviarTesteSmtpHandler, notificacoesStatus, verificarSmtpHandler } from './notifications';
 import { openapiJSON, openapiUI } from './openapi';
 import { listConversas, listMensagens, sendMessage, countNaoLidas } from './chat';
 import { nfeDados, nfeEmitir, nfeStatus } from './nfe';
