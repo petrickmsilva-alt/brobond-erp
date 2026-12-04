@@ -232,7 +232,7 @@ describe('App — Fundação comercial (LISTA → PÁGINA)', () => {
     abrirRota('/comercial/painel');
 
     expect(await screen.findByRole('heading', { name: 'Painel comercial' })).toBeInTheDocument();
-    expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('/comercial/indicadores'));
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('/comercial/indicadores')));
     // "Ana" aparece no gráfico e na tabela (dois lugares) — qualquer um serve.
     await waitFor(() => expect(screen.getAllByText('Ana').length).toBeGreaterThan(0));
     await waitFor(() => expect(screen.getAllByText('Goiás').length).toBeGreaterThan(0));
