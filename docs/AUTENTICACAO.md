@@ -135,7 +135,7 @@ Cada login cria um registro em `sessoes` com um **JTI** (24 bytes aleatórios); 
 - Agora: tabela **`login_tentativas`** (chave, contagem, primeira tentativa, bloqueado até) no Postgres; no modo demonstração, `Map` com a mesma semântica.
 - Buckets: `login|ip|email` (login e esqueci-minha-senha), `reset|ip` (redefinição), `mfa|usuario|ip` (códigos TOTP), `convite|ip` (aceite de convite), `reauth|ip|usuario`.
 - Janela de 15 min e máximo de 5 tentativas (`LOGIN_WINDOW_MS`, `LOGIN_MAX_ATTEMPTS`); bloqueio devolve 429 com `Retry-After`.
-- **Fail-open documentado**: se o banco de rate limit estiver indisponível o login segue (as credenciais continuam obrigatórias) e o problema vai para o log — prioriza disponibilidade do acesso de emergência.
+- **Fail-closed**: se o armazenamento persistente do rate limit estiver indisponível, a operação protegida é bloqueada com HTTP 503 (`rate_limit_indisponivel`). O HTTP 429 continua reservado ao limite de tentativas efetivamente atingido. Isso impede que falhas no banco liberem tentativas ilimitadas; a recuperação do banco permite novas tentativas sem alterar o contador anterior.
 - Limpeza diária de buckets encerrados há mais de 24 h.
 
 ## 10. Auditoria segura (cadeia de hashes)
