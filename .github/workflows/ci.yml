@@ -95,6 +95,8 @@ jobs:
           npm run smoke
       - name: Auditoria do menu
         run: npm run audit:menu
+      - name: Auditoria de UX (zero modal)
+        run: npm run audit:ux
       # Gate BROBOND COMMERCE OS (P0/P1/P2): modelo, rotas, RBAC de fluxo,
       # webhook assinado, zero modal, testes e docs. P0 aberto = exit 1.
       - name: Gate Commerce go-live (READY/BLOCKED)
