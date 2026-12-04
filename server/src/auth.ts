@@ -599,28 +599,38 @@ async function registrarFalhaUsuario(row: Row, ip: string): Promise<void> {
 // ----------------------------------------------------------------------------
 // Reautenticação (step-up): confirma a senha para ações sensíveis por 5 min.
 // ----------------------------------------------------------------------------
-const reautenticados = new Map<number, number>();
+const reautenticados = new Map<string, number>();
+
+function chaveReautenticacao(usuarioId: number, sid: string): string {
+  return `${usuarioId}:${sid}`;
+}
 
 export function exigirReautenticacao(req: Request): void {
   const u = currentUser(req);
-  const ate = reautenticados.get(u.id) || 0;
-  if (Date.now() > ate) {
+  const sid = sidAtual(req);
+  // Step-up pertence ao dispositivo/sessão que confirmou a senha. Nunca
+  // autorizar por usuário apenas: outra sessão do mesmo usuário não herda
+  // a janela aberta neste dispositivo.
+  const ate = sid ? reautenticados.get(chaveReautenticacao(u.id, sid)) || 0 : 0;
+  if (!sid || Date.now() > ate) {
     throw new HttpError(403, 'Reautenticação necessária: confirme sua senha para executar esta ação.', undefined, 'reauth_necessaria');
   }
 }
 
 export function limparReautenticacao(id: number): void {
-  reautenticados.delete(id);
+  const prefixo = `${id}:`;
+  for (const chave of reautenticados.keys()) if (chave.startsWith(prefixo)) reautenticados.delete(chave);
 }
 
 /**
- * Abre (ou renova) a janela de reautenticação do usuário. Devolve o instante
- * em que ela expira. É o único ponto que escreve no mapa — usado pelo
- * `POST /api/auth/reautenticar` e pelos testes das rotas sensíveis.
+ * Abre (ou renova) a janela de reautenticação para UMA sessão. Devolve o
+ * instante em que ela expira. Uma sessão diferente do mesmo usuário não herda
+ * esta autorização.
  */
-export function registrarReautenticacao(id: number, ttlMs: number = REAUTH_TTL_MS): number {
+export function registrarReautenticacao(id: number, sid: string, ttlMs: number = REAUTH_TTL_MS): number {
+  if (!sid) throw new Error('Reautenticação exige uma sessão válida.');
   const validoAte = Date.now() + ttlMs;
-  reautenticados.set(id, validoAte);
+  reautenticados.set(chaveReautenticacao(id, sid), validoAte);
   return validoAte;
 }
 
@@ -654,7 +664,9 @@ export async function reautenticar(req: Request, res: Response) {
     throw new HttpError(401, 'Senha incorreta.', { senha: 'Senha incorreta' });
   }
   await registrarSucesso('reauth', `${clientIp(req)}|${u.id}`);
-  const validoAte = registrarReautenticacao(u.id);
+  const sid = sidAtual(req);
+  if (u.id <= 0 || !sid) throw new HttpError(403, 'Reautenticação exige uma sessão autenticada.', undefined, 'reauth_necessaria');
+  const validoAte = registrarReautenticacao(u.id, sid);
   await getStore()
     .audit({
       usuario_id: u.id || null,
