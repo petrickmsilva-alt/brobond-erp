@@ -139,10 +139,10 @@ function ipv4Interno(host: string): boolean {
 
 /** Hostnames locais e faixas IP que nunca podem ser callback público em produção. */
 function hostnameNaoPublico(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\\[|\\]$/g, '').replace(/\\.$/, '');
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (
     host === 'localhost' || host === 'metadata.google.internal' ||
-    /\\.(localhost|local|internal|localdomain)$/.test(host)
+    /\.(localhost|local|internal|localdomain)$/.test(host)
   ) return true;
   const versao = isIP(host);
   if (versao === 4) return ipv4Interno(host);
