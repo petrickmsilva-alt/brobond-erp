@@ -288,7 +288,7 @@ test('fluxo profissional: convite → aceita → senha temporária de exibição
   assert.equal(r2.code(), 200, 'reautenticação com senha correta');
   const outro: any = await createRecord(RESOURCES.usuarios, { nome: 'Usuario Temp', email: 'usuario.temp@brobond.com.br', perfil: 'operador' }, ator);
   let r3 = mockRes();
-  await senhaTemporaria(mockReq(ator, {}, { id: String(outro.id) }), r3.res);
+  await senhaTemporaria({ ...mockReq(ator, {}, { id: String(outro.id) }), sid } as any, r3.res);
   const resposta = r3.json();
   assert.ok(resposta.senha_temporaria, 'senha temporária é devolvida uma única vez');
   assert.ok(resposta.senha_temporaria.length >= 8);
