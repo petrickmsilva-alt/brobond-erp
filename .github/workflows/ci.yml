@@ -34,6 +34,14 @@ jobs:
       # `npm ci` instala EXATAMENTE o package-lock.json e falha se ele estiver
       # dessincronizado de qualquer package.json. Com `npm install` o lock podia
       # divergir em silêncio (foi o que aconteceu: o install reescrevia o lock).
+      - name: Preparar lockfile da proposta de dependências
+        run: |
+          if [ -f .deps-plan ]; then
+            mkdir -p /tmp/dependency-proposal
+            cp package-lock.json /tmp/dependency-proposal/package-lock-before.json
+            npm install --package-lock-only --ignore-scripts --no-audit
+            npm audit fix --package-lock-only --ignore-scripts || true
+          fi
       - name: Instalar dependências
         run: npm ci
       - name: Diagnóstico de vulnerabilidades npm (não bloqueante)
@@ -122,6 +130,7 @@ jobs:
         if: always()
         run: |
           mkdir -p /tmp/dependency-proposal
+          git show "${GITHUB_SHA}:package-lock.json" > /tmp/dependency-proposal/package-lock-before.json
           npm audit fix --package-lock-only --ignore-scripts || true
           cp package-lock.json /tmp/dependency-proposal/package-lock.json
           npm audit --json > /tmp/dependency-proposal/npm-audit-after.json || true
@@ -169,6 +178,12 @@ jobs:
           # Mesma justificativa do job `verificar`: Node 24 traz a correção do
           # runner de `node --test` (#64706) ausente no v22.x (#65934).
           node-version: 24
+      - name: Preparar lockfile da proposta de dependências
+        run: |
+          if [ -f .deps-plan ]; then
+            npm install --package-lock-only --ignore-scripts --no-audit
+            npm audit fix --package-lock-only --ignore-scripts || true
+          fi
       - name: Instalar dependências (raiz)
         run: npm ci
       - name: Configurar credencial efêmera para testes PostgreSQL
@@ -286,3 +301,51 @@ jobs:
             echo "::error title=smoke:pg falhou::${DIAG//$'\n'/%0A}"
             exit 1
           }
+
+  # Só grava o lockfile na branch depois que o mesmo candidato passou por
+  # verificação completa e PostgreSQL. O marker é removido no commit para que
+  # os próximos CI voltem a exigir npm ci contra o lockfile versionado.
+  commit-dependency-lock:
+    needs: [verificar, testes-postgres]
+    if: ${{ github.event_name == 'push' && needs.verificar.result == 'success' && needs.testes-postgres.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Verificar se a proposta de dependências está completa
+        id: proposta
+        run: |
+          if [ ! -f .deps-plan ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const root = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const client = JSON.parse(fs.readFileSync('client/package.json', 'utf8'));
+          const ready =
+            client.dependencies?.['react-router-dom'] === '^7.18.7' &&
+            client.devDependencies?.['vite-plugin-pwa'] === '~1.1.0' &&
+            root.overrides?.exceljs?.uuid === '11.1.1';
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'ready=' + String(ready) + '\\n');
+          NODE
+      - name: Baixar lockfile aprovado pelos testes
+        if: steps.proposta.outputs.ready == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: dependency-lock-proposal
+          path: /tmp/dependency-proposal
+      - name: Gravar lockfile validado na branch de auditoria
+        if: steps.proposta.outputs.ready == 'true'
+        run: |
+          test -s /tmp/dependency-proposal/package-lock.json
+          cp /tmp/dependency-proposal/package-lock.json package-lock.json
+          rm .deps-plan
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A package-lock.json .deps-plan
+          git commit -m "chore(deps): apply CI-tested security lockfile"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
