@@ -248,7 +248,7 @@ test('P2 cartão: recebíveis projetam bruto × taxa × líquido por vencimento'
 // ----------------------------------------------------------------------------
 
 async function configurarMock(providerId: string, extra: Record<string, unknown> = {}) {
-  registrarReautenticacao(ADMIN.id);
+  registrarReautenticacao(ADMIN.id, 'test-session-' + ADMIN.id);
   return chamar(gateway.configurarGateway, reqDe({ provider: providerId, ambiente: 'teste', credenciais: { fake: 'cred' }, ...extra }));
 }
 
