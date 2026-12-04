@@ -65,6 +65,10 @@ export function validarDestinoExterno(url: string): void {
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new HttpExternaError('Apenas http(s) é permitido para chamadas externas.', false);
   }
+  const producao = (process.env.NODE_ENV ?? '').toLowerCase() === 'production' || Boolean(process.env.RENDER_SERVICE_ID);
+  if (producao && parsed.protocol !== 'https:') {
+    throw new HttpExternaError('Integrações de transporte exigem HTTPS em produção.', false);
+  }
   if (hostInterno(parsed.hostname)) {
     throw new HttpExternaError(`Destino aponta para rede interna (${parsed.hostname}) — recusado por segurança.`, false);
   }
@@ -95,6 +99,9 @@ export async function httpExterno(url: string, opcoes: OpcoesHttp = {}): Promise
       const resp = await doFetch(url, {
         method: metodo,
         signal: AbortSignal.timeout(timeoutMs),
+        // APIs de transportadora não devem redirecionar credenciais para outro host.
+        // O chamador recebe 3xx como falha em vez de seguir para um destino não validado.
+        redirect: 'manual',
         headers: {
           Accept: 'application/json',
           ...(opcoes.body === undefined ? {} : { 'Content-Type': 'application/json' }),
