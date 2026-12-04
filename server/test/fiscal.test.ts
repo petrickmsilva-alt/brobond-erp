@@ -35,7 +35,10 @@ const { cifrarSegredo, decifrarSegredo, mascararSegredo, pareceCifrado } = await
 const { provedorNulo, obterFiscalProvider, registrarFiscalProvider, centsParaDecimal, semSegredos } = await import(
   '../src/fiscalProvider'
 );
-const { montarDocumentoDaVenda } = await import('../src/fiscal');
+const { montarDocumentoDaVenda, emitirDocumento, consultarDocumento, cancelarDocumento } = await import('../src/fiscal');
+const { criarAtor, esperarErro, garantirAdmin, reqDe, resFake } = await import('./_p1util');
+
+await garantirAdmin();
 
 const CTX = {
   empresaId: 1,
@@ -676,4 +679,55 @@ test('inutilização: as validações da SEFAZ barram antes de registrar', async
   const serie = await request(app(GERENTE)).post('/api/fiscal/inutilizar').send({ ...CORPO, serie: 0 });
   assert.equal(serie.status, 400);
   assert.match(String(serie.body.error), /série/i);
+});
+
+test('fiscal: visão consolidada não autoriza emitir, consultar ou cancelar documento de outra empresa', async () => {
+  const s = getStore();
+  const empresaB = await s.insert(RESOURCES.empresas, { nome: `FISCAL-CONSOLIDADO-${Date.now()}`, ativo: true });
+  const empresaBId = Number(empresaB.id);
+  const gerenteA = await criarAtor(1, 'gerente');
+  const gerenteAConsolidado: any = {
+    ...gerenteA,
+    empresas: [1, empresaBId],
+    empresa_sessao: 1,
+    consolidar: true,
+    pode_consolidar: true,
+  };
+  const vendaB = await s.insert(RESOURCES.vendas, {
+    empresa_id: empresaBId,
+    data: '2026-12-04',
+    status: 'faturada',
+    total: 100,
+  });
+  const docB = await s.insert(RESOURCES.documentos_fiscais, {
+    empresa_id: empresaBId,
+    venda_id: Number(vendaB.id),
+    modelo: '55',
+    operacao: 'saida',
+    status: 'autorizado',
+    serie: 1,
+    numero: 101,
+    chave_acesso: '12345678901234567890123456789012345678901234',
+    protocolo: 'PROTOCOLO-B-101',
+    provider: 'mock',
+    ambiente: 'homologacao',
+    valor_total: 100,
+    idempotency_key: `fiscal-B-${Date.now()}`,
+  });
+
+  await esperarErro(
+    () => emitirDocumento(reqDe({}, { user: gerenteAConsolidado, params: { id: Number(vendaB.id) } }), resFake().res),
+    404,
+  );
+  await esperarErro(
+    () => consultarDocumento(reqDe({}, { user: gerenteAConsolidado, params: { id: Number(docB.id) } }), resFake().res),
+    404,
+  );
+  await esperarErro(
+    () => cancelarDocumento(reqDe({ justificativa: 'Cancelamento fiscal consolidado indevido' }, { user: gerenteAConsolidado, params: { id: Number(docB.id) } }), resFake().res),
+    404,
+  );
+
+  assert.equal((await s.get(RESOURCES.vendas, Number(vendaB.id)))?.status, 'faturada');
+  assert.equal((await s.get(RESOURCES.documentos_fiscais, Number(docB.id)))?.status, 'autorizado');
 });
