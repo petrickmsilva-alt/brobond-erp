@@ -35,7 +35,7 @@ const { cifrarSegredo, decifrarSegredo, mascararSegredo, pareceCifrado } = await
 const { provedorNulo, obterFiscalProvider, registrarFiscalProvider, centsParaDecimal, semSegredos } = await import(
   '../src/fiscalProvider'
 );
-const { montarDocumentoDaVenda, consultarDocumento, cancelarDocumento } = await import('../src/fiscal');
+const { montarDocumentoDaVenda, consultarDocumento, cancelarDocumento, eventosDocumento } = await import('../src/fiscal');
 const { criarAtor, esperarErro, garantirAdmin, reqDe, resFake } = await import('./_p1util');
 
 await garantirAdmin();
@@ -723,6 +723,12 @@ test('fiscal: visão consolidada não autoriza emitir, consultar ou cancelar doc
     () => consultarDocumento(reqDe({}, { user: gerenteAConsolidado, params: { id: Number(docB.id) } }), resFake().res),
     404,
   );
+  const historicoConsolidado = await chamar(
+    eventosDocumento,
+    reqDe({}, { user: gerenteAConsolidado, params: { id: Number(docB.id) } }),
+    200,
+  );
+  assert.equal(Number(historicoConsolidado.documento.documento_id), Number(docB.id), 'leitura do histórico fiscal permanece consolidada');
   await esperarErro(
     () => cancelarDocumento(reqDe({ justificativa: 'Cancelamento fiscal consolidado indevido' }, { user: gerenteAConsolidado, params: { id: Number(docB.id) } }), resFake().res),
     404,
