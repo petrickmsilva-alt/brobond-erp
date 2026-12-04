@@ -84,3 +84,43 @@ export async function filtrarUsuariosNoEscopo(
     return empresas.length === 1 && empresas[0] === Number(escopo.empresaId);
   });
 }
+
+/**
+ * Preserva a última identidade que pode administrar operações globais.
+ * A decisão e a escrita precisam compartilhar a mesma transação: o advisory
+ * lock serializa mudanças concorrentes de perfil, ativação, bloqueio e escopo.
+ */
+export async function exigirPreservarUltimoAdminConsolidado(
+  store: any,
+  before: Record<string, any>,
+  patch: Record<string, unknown>,
+  tx?: any,
+): Promise<void> {
+  const elegivel = (row: Record<string, any>) => {
+    if (row.perfil !== 'admin' || row.ativo === false || row.pode_consolidar !== true || row.bloqueio_manual === true) return false;
+    const bloqueadoAte = row.bloqueado_ate ? new Date(String(row.bloqueado_ate)).getTime() : 0;
+    return !Number.isFinite(bloqueadoAte) || bloqueadoAte <= Date.now();
+  };
+  const depois = { ...before, ...patch };
+  if (!elegivel(before) || elegivel(depois)) return;
+
+  if (tx && typeof tx.query === 'function') {
+    // Chave estável e exclusiva do guard de autoridade administrativa global.
+    await tx.query('SELECT pg_advisory_xact_lock($1)', [4_772_230_01]);
+  }
+
+  const recurso = getResource('usuarios');
+  if (!recurso) throw new HttpError(503, 'Não foi possível validar a continuidade da administração global.');
+  const lote = await store.list(
+    recurso,
+    { page: 1, pageSize: 50_000, filter: { perfil: 'admin', ativo: true, pode_consolidar: true } },
+    tx,
+  );
+  if (Number(lote.total) > lote.rows.length) {
+    throw new HttpError(503, 'Não foi possível validar todos os administradores consolidados. Tente novamente.');
+  }
+  const outros = lote.rows.filter((row: Record<string, any>) => Number(row.id) !== Number(before.id) && elegivel(row));
+  if (!outros.length) {
+    throw new HttpError(409, 'Não é possível remover, desativar ou bloquear o último administrador consolidado ativo do ERP.');
+  }
+}
