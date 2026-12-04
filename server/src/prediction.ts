@@ -54,7 +54,13 @@ export async function predicaoDemanda(req: Request, res: Response) {
   const filter: Record<string, unknown> = { ativo: true, empresa_id: empresaId };
   if (categoriaId) filter.categoria_id = categoriaId;
   if (colecaoId) filter.colecao_id = colecaoId;
-  const produtos = await s.list(getResource('produtos')!, { page: 1, pageSize: 2000, filter });
+  const [produtos, vendas, itensVenda, estoques, ordens] = await Promise.all([
+    s.list(getResource('produtos')!, { page: 1, pageSize: 2000, filter }),
+    s.list(getResource('vendas')!, { page: 1, pageSize: 5000, sort: 'faturada_em', dir: 'asc', filter: { empresa_id: empresaId } }),
+    s.list(getResource('itens_venda')!, { page: 1, pageSize: 20000, filter: { empresa_id: empresaId } }),
+    s.list(getResource('estoques')!, { page: 1, pageSize: 10000, filter: { empresa_id: empresaId } }),
+    s.list(getResource('ordens')!, { page: 1, pageSize: 2000, filter: { status: 'em_producao', empresa_id: empresaId } }),
+  ]);
 
   // Busca vendas faturadas dos últimos 6 meses
   const seisMesesAtras = new Date();
@@ -65,14 +71,12 @@ export async function predicaoDemanda(req: Request, res: Response) {
   seisMesesAtras.setMonth(seisMesesAtras.getMonth() - 6);
   const seisMesesStr = seisMesesAtras.toISOString().slice(0, 10);
 
-  const vendas = await s.list(getResource('vendas')!, { page: 1, pageSize: 5000, sort: 'faturada_em', dir: 'asc', filter: { empresa_id: empresaId } });
   const vendasFaturadas = vendas.rows.filter(
     (v) => ['faturada', 'entregue'].includes(String(v.status)) && diaISO(v.faturada_em || v.data) >= seisMesesStr
   );
 
   // Agrega uma única vez por produto/mês. O algoritmo anterior percorria
   // vendas × itens para cada produto e mês (O(P×6×V×I)).
-  const itensVenda = await s.list(getResource('itens_venda')!, { page: 1, pageSize: 20000, filter: { empresa_id: empresaId } });
   const mesPorVenda = new Map(vendasFaturadas.map((v) => [Number(v.id), diaISO(v.faturada_em || v.data).slice(0, 7)]));
   const vendasPorProdutoMes = new Map<number, Map<string, number>>();
   for (const item of itensVenda.rows) {
@@ -88,7 +92,6 @@ export async function predicaoDemanda(req: Request, res: Response) {
   }
 
   // Busca estoque atual
-  const estoques = await s.list(getResource('estoques')!, { page: 1, pageSize: 10000, filter: { empresa_id: empresaId } });
   const saldoPorProduto = new Map<number, number>();
   for (const e of estoques.rows) {
     const pid = Number(e.produto_id);
@@ -96,7 +99,6 @@ export async function predicaoDemanda(req: Request, res: Response) {
   }
 
   // Busca OPs em andamento
-  const ordens = await s.list(getResource('ordens')!, { page: 1, pageSize: 2000, filter: { status: 'em_producao', empresa_id: empresaId } });
   const producaoPorProduto = new Map<number, number>();
   for (const o of ordens.rows) {
     const pid = Number(o.produto_id);
@@ -183,10 +185,12 @@ export async function predicaoInsumos(req: Request, res: Response) {
 
   // Carrega os conjuntos uma vez e agrega somente vendas faturadas/entregues
   // dentro da janela de seis meses, evitando contar cancelamentos e itens órfãos.
-  const produtos = await s.list(getResource('produtos')!, { page: 1, pageSize: 2000, filter: { ativo: true, empresa_id: empresaId } });
-  const vendas = await s.list(getResource('vendas')!, { page: 1, pageSize: 5000, filter: { empresa_id: empresaId } });
-  const itensVenda = await s.list(getResource('itens_venda')!, { page: 1, pageSize: 20000, filter: { empresa_id: empresaId } });
-  const estoques = await s.list(getResource('estoques')!, { page: 1, pageSize: 10000, filter: { empresa_id: empresaId } });
+  const [produtos, vendas, itensVenda, estoques] = await Promise.all([
+    s.list(getResource('produtos')!, { page: 1, pageSize: 2000, filter: { ativo: true, empresa_id: empresaId } }),
+    s.list(getResource('vendas')!, { page: 1, pageSize: 5000, filter: { empresa_id: empresaId } }),
+    s.list(getResource('itens_venda')!, { page: 1, pageSize: 20000, filter: { empresa_id: empresaId } }),
+    s.list(getResource('estoques')!, { page: 1, pageSize: 10000, filter: { empresa_id: empresaId } }),
+  ]);
   const seisMesesAtras = new Date();
   seisMesesAtras.setDate(1);
   seisMesesAtras.setMonth(seisMesesAtras.getMonth() - 6);
