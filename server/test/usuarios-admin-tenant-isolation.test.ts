@@ -201,9 +201,9 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
     const foreignAfter = await store.findOneWhere(RESOURCES.usuarios, { id: Number(foreign.id) });
     const sharedAfter = await store.findOneWhere(RESOURCES.usuarios, { id: Number(shared.id) });
     assert.equal(foreignAfter?.bloqueio_manual, true, 'admin A não remove bloqueio de B');
-    assert.equal(foreignAfter?.trocar_senha, undefined, 'admin A não força troca de senha de B');
+    assert.equal(foreignAfter?.trocar_senha, false, 'admin A não força troca de senha de B');
     assert.equal(sharedAfter?.bloqueio_manual, true, 'admin A não altera conta compartilhada');
-    assert.equal(sharedAfter?.trocar_senha, undefined);
+    assert.equal(sharedAfter?.trocar_senha, false);
 
     const listaB = await call(listarEmpresasDoUsuario, req(atorA, { id: String(foreign.id) }));
     assert.equal(listaB.status, 404, 'não revela vínculos de usuário que não pertence à Empresa A');
