@@ -218,8 +218,19 @@ test('SEC-02/P1-04: sem proxy confiável, X-Forwarded-For NÃO permite trocar de
   assert.equal(estadoA.rows.length, 1, `A: deveria existir um bucket após cinco falhas; encontrados=${JSON.stringify(estadoA.rows)}`);
   assert.equal(Number(estadoA.rows[0].count), 5, `A: contador persistido deveria ser 5; estado=${JSON.stringify(estadoA.rows[0])}`);
   assert.ok(estadoA.rows[0].bloqueado_ate, `A: quinto hit deveria persistir bloqueio; estado=${JSON.stringify(estadoA.rows[0])}`);
+  assert.ok(
+    new Date(estadoA.rows[0].bloqueado_ate).getTime() > Date.now(),
+    `A: bloqueio persistido precisa estar no futuro; estado=${JSON.stringify(estadoA.rows[0])}; now=${new Date().toISOString()}`,
+  );
   const r6 = await login(semProxy.baseUrl, emailA, 'senha-errada', '2.2.2.2');
-  assert.ok(bloqueado(r6.status), `A: 6ª tentativa com XFF DIFERENTE deve seguir bloqueada (429/403), veio ${r6.status}: ${r6.texto}`);
+  const estadoApos6 = await cliente.query(
+    `SELECT chave, count, bloqueado_ate FROM login_tentativas WHERE chave LIKE $1`,
+    [`login|%|${emailA.toLowerCase()}`],
+  );
+  assert.ok(
+    bloqueado(r6.status),
+    `A: 6ª tentativa com XFF DIFERENTE deve seguir bloqueada (429/403), veio ${r6.status}: ${r6.texto}; chaveAntes=${JSON.stringify(estadoA.rows[0])}; chaveDepois=${JSON.stringify(estadoApos6.rows)}`,
+  );
   const bucketsA = await bucketsLogin(cliente, emailA);
   assert.equal(bucketsA.length, 1, `A: os dois XFF devem cair no MESMO bucket; vieram ${bucketsA.length}: ${bucketsA.join(', ')}`);
   assert.match(bucketsA[0]!, /^login\|127\.0\.0\.1\|/, `A: a chave deve usar o IP real (127.0.0.1), veio ${bucketsA[0]}`);
