@@ -30,7 +30,7 @@ const {
   listRecords,
   updateRecord,
 } = await import('../src/services');
-const { escopoDoAtor, escopoDeSistema } = await import('../src/empresa');
+const { escopoDoAtor, escopoDeSistema, clienteNaCarteira, clienteNaCarteiraVigente } = await import('../src/empresa');
 const { carteiraDoUsuario, invalidarCacheCarteira } = await import('../src/empresasAcesso');
 const { apiIndicadores, apiPainelRepresentante } = await import('../src/comercial');
 const { resumoComissoes, comissoesDaVenda } = await import('../src/comissoes');
@@ -309,4 +309,67 @@ test('A06-14: a carteira não enfraquece o isolamento entre empresas', async () 
 
   void empresaA;
   void empresaB;
+});
+
+// ---------------------------------------------------------------------------
+// 7) LEITURA HISTÓRICA × ESCRITA VIGENTE — política temporal preservada
+// ---------------------------------------------------------------------------
+test('A06-14: leitura aceita vínculo histórico acessível, escrita exige vínculo vigente', async () => {
+  const usuario = await criarAtor(1, 'operador');
+  const representante = await novoRepresentante(1, Number(usuario.id));
+  const escopo = escopoDoAtor({
+    id: Number(usuario.id),
+    perfil: 'operador',
+    empresa_id: 1,
+    empresas: [1],
+    carteira: Number(representante.id),
+  });
+  const hoje = new Date().toISOString().slice(0, 10);
+  const amanhaDate = new Date(`${hoje}T00:00:00.000Z`);
+  amanhaDate.setUTCDate(amanhaDate.getUTCDate() + 1);
+  const amanha = amanhaDate.toISOString().slice(0, 10);
+
+  async function clienteComVinculo(
+    nome: string,
+    vinculo: { inicio: string; fim: string | null; status: string },
+  ): Promise<number> {
+    const cliente = await createRecord(RESOURCES.clientes, { nome: `${nome} ${sufixo}`, pessoa: 'pj' }, adminA);
+    await getStore().insert(RESOURCES.representante_cliente, {
+      empresa_id: 1,
+      cliente_id: Number(cliente.id),
+      representante_id: Number(representante.id),
+      inicio: vinculo.inicio,
+      fim: vinculo.fim,
+      status: vinculo.status,
+      prioridade: 1,
+      participacao_pct: 100,
+    });
+    return Number(cliente.id);
+  }
+
+  const vigente = await clienteComVinculo('Vínculo vigente', {
+    inicio: hoje, fim: null, status: 'ativo',
+  });
+  const historico = await clienteComVinculo('Vínculo histórico', {
+    inicio: '2020-01-01', fim: '2020-12-31', status: 'encerrado',
+  });
+  const futuro = await clienteComVinculo('Vínculo futuro', {
+    inicio: amanha, fim: null, status: 'ativo',
+  });
+  const cancelado = await clienteComVinculo('Vínculo cancelado', {
+    inicio: '2020-01-01', fim: null, status: 'cancelado',
+  });
+
+  assert.equal(await clienteNaCarteira(getStore(), vigente, escopo), true);
+  assert.equal(await clienteNaCarteiraVigente(getStore(), vigente, escopo), true);
+
+  // Histórico encerrado continua acessível para consulta, mas nunca autoriza escrita.
+  assert.equal(await clienteNaCarteira(getStore(), historico, escopo), true);
+  assert.equal(await clienteNaCarteiraVigente(getStore(), historico, escopo), false);
+
+  // Vínculo futuro e cancelado não concedem leitura nem escrita.
+  assert.equal(await clienteNaCarteira(getStore(), futuro, escopo), false);
+  assert.equal(await clienteNaCarteiraVigente(getStore(), futuro, escopo), false);
+  assert.equal(await clienteNaCarteira(getStore(), cancelado, escopo), false);
+  assert.equal(await clienteNaCarteiraVigente(getStore(), cancelado, escopo), false);
 });
