@@ -26,7 +26,7 @@ import { hasDatabaseUrl, isDbConnected } from './db';
 import { instagramConnectorService, saleIngestionService } from '../../modules/connectors/index';
 import { getStore } from './services';
 import { getResource } from './resources';
-import { aplicarFiltroEmpresa, type EscopoEmpresa } from './empresa';
+import { aplicarFiltroEmpresa, escopoDoAtor, type EscopoEmpresa } from './empresa';
 import { destinosPorEmpresa, type DestinoEmpresa } from './destinatariosEmpresa';
 import { labelOf } from './store';
 import { HttpError } from './errors';
@@ -737,7 +737,10 @@ export async function executarProcessoCron(
 /** GET /api/admin/scheduled/run — sessão de administrador. Executa SOMENTE relatórios e o motor de negócios. */
 export async function runScheduled(req: Request, res: Response) {
   const actor = currentUser(req);
-  if (actor.perfil !== 'admin') throw new HttpError(403, 'Apenas administradores.');
+  if (actor.id <= 0 || actor.perfil !== 'admin') throw new HttpError(403, 'Apenas administradores autenticados.');
+  if (!escopoDoAtor(actor).consolidado) {
+    throw new HttpError(403, 'A execução global de relatórios e rotinas exige permissão de consolidação e ativação explícita da visão consolidada.');
+  }
 
   const relatorios = await executarProcessoCron('relatorios');
   const resultados = [...relatorios.detalhes];
