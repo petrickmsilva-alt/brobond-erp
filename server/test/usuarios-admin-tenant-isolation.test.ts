@@ -8,6 +8,9 @@ delete process.env.DATABASE_URL;
 const { RESOURCES, getResource } = await import('../src/resources');
 const { getStore } = await import('../src/services');
 const { invalidarCacheEmpresas } = await import('../src/empresasAcesso');
+const { reconciliarWebhooksLegados } = await import('../src/webhookReconciliacao');
+const { cronWebhooks } = await import('../src/gateway');
+const { obterEnderecoPublico } = await import('../src/configSistema');
 const { listRecords, getRecord, createRecord, updateRecord, deleteRecord, optionsFor } = await import('../src/services');
 const {
   resumoUsuarios,
