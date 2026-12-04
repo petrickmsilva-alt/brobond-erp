@@ -36,10 +36,10 @@
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { getResource } from './resources';
-import { checkAccess, getStore, lancarMovimentacaoDentro, toHttpError, type Actor } from './services';
+import { checkAccess, getStore, lancarMovimentacaoDentro, toHttpError, validarTamanhoNaGrade, type Actor } from './services';
 import { currentUser } from './auth';
 import { assertRegistroDaEmpresa, escopoDoAtor, type EscopoEmpresa } from './empresa';
-import { celulasDaEmpresa, celulasDoProduto, reservasAtivasPorCelula, reservasDetalhadasDaCelula } from './estoqueCanonico';
+import { celulasDaEmpresa, celulasDoProduto, localDaEmpresa, reservasAtivasPorCelula, reservasDetalhadasDaCelula } from './estoqueCanonico';
 import { parseId } from './validate';
 import type { Row, Store, Tx } from './store';
 
@@ -273,16 +273,30 @@ export async function criarTransferencia(req: Request, res: Response) {
       );
       for (const item of itens) {
         const produtoId = n(item.produto_id);
+        const tamanhoRaw = item.tamanho_id;
+        const tamanhoId = tamanhoRaw === undefined || tamanhoRaw === null || tamanhoRaw === '' ? null : n(tamanhoRaw);
         const quantidade = n(item.quantidade);
-        if (!produtoId) throw new HttpError(400, 'Item sem produto.', { itens: 'Produto obrigatório' });
-        if (!quantidade || quantidade <= 0) throw new HttpError(400, 'Quantidade do item deve ser maior que zero.', { itens: 'Quantidade inválida' });
+        if (!produtoId || !Number.isSafeInteger(produtoId) || produtoId <= 0) {
+          throw new HttpError(400, 'Item sem produto válido.', { itens: 'Produto obrigatório' });
+        }
+        if (!quantidade || !Number.isSafeInteger(quantidade) || quantidade <= 0) {
+          throw new HttpError(400, 'Quantidade do item deve ser um inteiro maior que zero.', { itens: 'Quantidade inválida' });
+        }
+        if (tamanhoRaw !== undefined && tamanhoRaw !== null && tamanhoRaw !== '' &&
+            (!tamanhoId || !Number.isSafeInteger(tamanhoId) || tamanhoId <= 0)) {
+          throw new HttpError(400, 'Tamanho inválido.', { itens: 'Tamanho inválido' });
+        }
+        // O item precisa pertencer à mesma empresa do documento antes de ser
+        // persistido. A FK composta da migration 0136 repete esta garantia no
+        // PostgreSQL para qualquer caminho de escrita, inclusive SQL direto.
+        await validarTamanhoNaGrade(produtoId, tamanhoId, tx, escopo);
         await s.insert(
           R_ITEM(),
           {
             empresa_id: escopo.empresaId,
             transferencia_id: Number(doc.id),
             produto_id: produtoId,
-            tamanho_id: n(item.tamanho_id),
+            tamanho_id: tamanhoId,
             quantidade,
           },
           tx
@@ -526,12 +540,34 @@ export async function criarReservaInterna(escopo: EscopoEmpresa, payload: Reserv
   const produtoId = n(payload.produto_id);
   const quantidade = n(payload.quantidade);
   const tipo = String(payload.tipo ?? 'reserva');
-  if (!produtoId) throw new HttpError(400, 'Informe o produto.', { produto_id: 'Obrigatório' });
-  if (!quantidade || quantidade <= 0) throw new HttpError(400, 'A quantidade deve ser maior que zero.', { quantidade: 'Maior que zero' });
+  if (!produtoId || !Number.isSafeInteger(produtoId) || produtoId <= 0) {
+    throw new HttpError(400, 'Informe um produto válido.', { produto_id: 'Obrigatório' });
+  }
+  if (!quantidade || !Number.isSafeInteger(quantidade) || quantidade <= 0) {
+    throw new HttpError(400, 'A quantidade deve ser um inteiro maior que zero.', { quantidade: 'Maior que zero' });
+  }
   if (!['reserva', 'empenho', 'bloqueio'].includes(tipo)) throw new HttpError(400, 'Tipo de reserva inválido.', { tipo: 'reserva, empenho ou bloqueio' });
-  const localId = n(payload.local_id ?? null);
-  let tamanhoId = n(payload.tamanho_id ?? null);
+  const localRaw: unknown = payload.local_id;
+  const localId = localRaw === undefined || localRaw === null || localRaw === '' ? null : n(localRaw);
+  if (localRaw !== undefined && localRaw !== null && localRaw !== '' &&
+      (!localId || !Number.isSafeInteger(localId) || localId <= 0)) {
+    throw new HttpError(400, 'Local inválido.', { local_id: 'Informe um local válido' });
+  }
+  const tamanhoRaw: unknown = payload.tamanho_id;
+  let tamanhoId = tamanhoRaw === undefined || tamanhoRaw === null || tamanhoRaw === '' ? null : n(tamanhoRaw);
+  if (tamanhoRaw !== undefined && tamanhoRaw !== null && tamanhoRaw !== '' &&
+      (!tamanhoId || !Number.isSafeInteger(tamanhoId) || tamanhoId <= 0)) {
+    throw new HttpError(400, 'Tamanho inválido.', { tamanho_id: 'Informe um tamanho válido' });
+  }
   const s = getStore();
+
+  // A reserva é um compromisso do tenant: validar explicitamente produto,
+  // tamanho e local antes de calcular saldo ou persistir. A FK composta
+  // adicionada em 0136 protege também escritas fora deste serviço.
+  await validarTamanhoNaGrade(produtoId, tamanhoId, tx, escopo);
+  if (localId !== null) {
+    await localDaEmpresa(escopo, localId, tx);
+  }
 
   // Reserva de produto sem tamanho explícito: só inferimos quando existe UMA
   // única célula de tamanho cadastrada para o produto. Em uma grade com vários

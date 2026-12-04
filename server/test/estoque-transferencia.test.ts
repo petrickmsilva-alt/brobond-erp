@@ -43,6 +43,7 @@ let atorGerente: any;
 let atorOperador: any;
 let atorB: any;
 let produtoId: number;
+let produtoBId: number;
 let origemId: number;
 let destinoId: number;
 
@@ -66,12 +67,62 @@ before(async () => {
   atorB = await criarAtor(2, 'gerente');
   const p = await createRecord(RESOURCES.produtos, { sku: `TRF-${Date.now() % 100000}`, nome: 'Camisa Transferência', custo: 10, preco_venda: 30 }, admin);
   produtoId = Number(p.id);
+  const pB = await createRecord(
+    RESOURCES.produtos,
+    { sku: `TRF-B-${Date.now() % 100000}`, nome: 'Produto da empresa B', custo: 10, preco_venda: 30 },
+    { ...admin, empresa_id: 2, empresas: [2] }
+  );
+  produtoBId = Number(pB.id);
   const o = await createRecord(RESOURCES.locais, { nome: `origem-trf-${Date.now() % 100000}`, tipo: 'expedicao' }, admin);
   origemId = Number(o.id);
   const d = await createRecord(RESOURCES.locais, { nome: `destino-trf-${Date.now() % 100000}`, tipo: 'loja' }, admin);
   destinoId = Number(d.id);
   // 10 peças na origem (entrada oficial).
   await createRecord(RESOURCES.movimentacoes, { tipo: 'entrada', produto_id: produtoId, quantidade: 10, local_id: origemId }, admin);
+});
+
+test('WMS: identificadores opcionais inválidos não são convertidos em reserva global ou sem tamanho', async () => {
+  await assert.rejects(
+    () => chamar(criarReserva, {
+      actor: atorGerente,
+      body: { produto_id: produtoId, local_id: 'local-invalido', quantidade: 1, tipo: 'reserva' },
+    }),
+    (erro: any) => Number(erro.status ?? erro.statusCode) === 400
+  );
+  await assert.rejects(
+    () => chamar(criarReserva, {
+      actor: atorGerente,
+      body: { produto_id: produtoId, local_id: origemId, tamanho_id: 'tamanho-invalido', quantidade: 1, tipo: 'reserva' },
+    }),
+    (erro: any) => Number(erro.status ?? erro.statusCode) === 400
+  );
+  await assert.rejects(
+    () => chamar(criarTransferencia, {
+      actor: atorGerente,
+      body: { origem_local_id: origemId, destino_local_id: destinoId, itens: [{ produto_id: produtoId, tamanho_id: 'tamanho-invalido', quantidade: 1 }] },
+    }),
+    (erro: any) => Number(erro.status ?? erro.statusCode) === 400
+  );
+});
+
+test('WMS tenant: transferência A recusa produto pertencente à empresa B', async () => {
+  await assert.rejects(
+    () => chamar(criarTransferencia, {
+      actor: atorGerente,
+      body: { origem_local_id: origemId, destino_local_id: destinoId, itens: [{ produto_id: produtoBId, quantidade: 1 }] },
+    }),
+    (erro: any) => Number(erro.status ?? erro.statusCode) === 404
+  );
+});
+
+test('WMS tenant: reserva A recusa produto pertencente à empresa B', async () => {
+  await assert.rejects(
+    () => chamar(criarReserva, {
+      actor: atorGerente,
+      body: { produto_id: produtoBId, local_id: origemId, quantidade: 1, tipo: 'reserva' },
+    }),
+    (erro: any) => Number(erro.status ?? erro.statusCode) === 404
+  );
 });
 
 test('A) documento nasce SOLICITADA e NÃO altera o saldo', async () => {
