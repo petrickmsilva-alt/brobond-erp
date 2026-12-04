@@ -16,6 +16,8 @@
 //   • Log aparado: 200 entregas por webhook (as mais recentes).
 // ============================================================
 import { createHmac, randomBytes } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import type { Request, Response } from 'express';
@@ -187,17 +189,36 @@ const resolverPadrao: ResolvedorDns = async (host) =>
  * Limite conhecido: um DNS que mude depois desta checagem (rebinding) não é
  * coberto aqui; a mitigação completa exige fixar o IP na conexão.
  */
-export async function destinoInterno(host: string, resolver: ResolvedorDns = resolverPadrao): Promise<string | null> {
-  if (hostnameInterno(host)) return 'Em produção, webhooks não podem apontar para a rede interna.';
-  if (isIP(host.replace(/^\[|\]$/g, ''))) return null;
+/**
+ * Resolve e valida o destino uma única vez. A lista devolvida é usada também
+ * pelo transporte HTTP(S), que fixa a conexão a um dos IPs validados.
+ * Qualquer IP interno na resposta DNS bloqueia o destino inteiro.
+ */
+export async function resolverDestinoWebhook(host: string, resolver: ResolvedorDns = resolverPadrao): Promise<string[]> {
+  const literal = host.replace(/^\[|\]$/g, '');
+  if (hostnameInterno(literal)) throw new Error('Em produção, webhooks não podem apontar para a rede interna.');
+  if (isIP(literal)) {
+    if (enderecoInterno(literal)) throw new Error('Em produção, webhooks não podem apontar para a rede interna.');
+    return [literal];
+  }
   let enderecos: string[];
   try {
-    enderecos = await resolver(host);
+    enderecos = await resolver(literal);
   } catch {
-    return 'Não foi possível resolver o destino do webhook.';
+    throw new Error('Não foi possível resolver o destino do webhook.');
   }
-  if (!enderecos.length) return 'Não foi possível resolver o destino do webhook.';
-  return enderecos.some(enderecoInterno) ? 'O destino do webhook resolve para a rede interna.' : null;
+  if (!enderecos.length) throw new Error('Não foi possível resolver o destino do webhook.');
+  if (enderecos.some(enderecoInterno)) throw new Error('O destino do webhook resolve para a rede interna.');
+  return enderecos;
+}
+
+export async function destinoInterno(host: string, resolver: ResolvedorDns = resolverPadrao): Promise<string | null> {
+  try {
+    await resolverDestinoWebhook(host, resolver);
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : 'Não foi possível validar o destino do webhook.';
+  }
 }
 
 /** Valida a URL (em produção, barra rede interna — anti-SSRF). */
@@ -264,7 +285,63 @@ function publicar(w: Row, contadores?: { entregas_24h: number; erros_24h: number
 // ----------------------------------------------------------------------------
 type ResultadoEntrega = { estado: 'ok' | 'erro'; status: number | null; corpo: string | null; erro: string | null; ms: number };
 
-export type DepsPostagem = { fetch?: typeof fetch; resolver?: ResolvedorDns; producao?: boolean };
+export type RespostaWebhookHttp = { status: number; corpo: string };
+export type ConectorWebhookFixo = (url: URL, enderecoValidado: string, init: RequestInit) => Promise<RespostaWebhookHttp>;
+export type DepsPostagem = {
+  /** Injeção exclusiva para testes/desenvolvimento; produção usa conexão IP-pinned. */
+  fetch?: typeof fetch;
+  conectar?: ConectorWebhookFixo;
+  resolver?: ResolvedorDns;
+  producao?: boolean;
+};
+
+const MAX_RESPOSTA_WEBHOOK_BYTES = 64 * 1024;
+
+/**
+ * Faz POST conectando diretamente ao IP que acabou de ser validado.
+ * Host header e SNI preservam o domínio original; a resolução DNS não é
+ * repetida pela camada de transporte, fechando a janela de DNS rebinding.
+ */
+export function conectarWebhookIpFixo(url: URL, enderecoValidado: string, init: RequestInit): Promise<RespostaWebhookHttp> {
+  return new Promise((resolve, reject) => {
+    const tls = url.protocol === 'https:';
+    const request = tls ? httpsRequest : httpRequest;
+    const hostnameOriginal = url.hostname.replace(/^\[|\]$/g, '');
+    const headers = Object.fromEntries(new Headers(init.headers).entries());
+    headers.host = url.host;
+    const options = {
+      hostname: enderecoValidado,
+      port: Number(url.port || (tls ? 443 : 80)),
+      method: init.method || 'POST',
+      path: `${url.pathname}${url.search}`,
+      headers,
+      ...(tls && !isIP(hostnameOriginal) ? { servername: hostnameOriginal } : {}),
+      timeout: TIMEOUT_MS,
+    };
+    const req = request(options, (res) => {
+      let bytes = 0;
+      const partes: Buffer[] = [];
+      res.on('data', (chunk: Buffer | string) => {
+        const parte = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        bytes += parte.length;
+        if (bytes > MAX_RESPOSTA_WEBHOOK_BYTES) {
+          req.destroy(new Error('Resposta do webhook excede o limite permitido.'));
+          return;
+        }
+        partes.push(parte);
+      });
+      res.on('end', () => resolve({
+        status: Number(res.statusCode || 0),
+        corpo: Buffer.concat(partes).toString('utf8'),
+      }));
+      res.on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(new Error(`Tempo esgotado (${TIMEOUT_MS / 1000}s)`)));
+    req.on('error', reject);
+    if (typeof init.body === 'string' || Buffer.isBuffer(init.body)) req.write(init.body);
+    req.end();
+  });
+}
 
 export async function postar(
   url: string,
@@ -276,14 +353,23 @@ export async function postar(
   const inicio = Date.now();
   try {
     const producao = deps.producao ?? process.env.NODE_ENV === 'production';
-    if (producao) {
-      const bloqueio = await destinoInterno(new URL(url).hostname, deps.resolver);
-      if (bloqueio) return { estado: 'erro', status: null, corpo: null, erro: bloqueio, ms: Date.now() - inicio };
+    let destino: URL;
+    try {
+      destino = new URL(url);
+    } catch {
+      return { estado: 'erro', status: null, corpo: null, erro: 'URL de webhook inválida.', ms: Date.now() - inicio };
     }
-    const doFetch = deps.fetch ?? fetch;
-    // Redirecionamento NÃO é seguido: um 3xx poderia levar a um destino interno.
-    const res = await doFetch(url, {
-      redirect: 'manual',
+    if (destino.protocol !== 'http:' && destino.protocol !== 'https:') {
+      return { estado: 'erro', status: null, corpo: null, erro: 'Webhook exige HTTP ou HTTPS.', ms: Date.now() - inicio };
+    }
+    if (destino.username || destino.password) {
+      return { estado: 'erro', status: null, corpo: null, erro: 'URL de webhook não pode conter credenciais.', ms: Date.now() - inicio };
+    }
+    if (producao && destino.protocol !== 'https:') {
+      return { estado: 'erro', status: null, corpo: null, erro: 'Em produção, webhooks exigem HTTPS.', ms: Date.now() - inicio };
+    }
+
+    const init: RequestInit = {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -291,14 +377,35 @@ export async function postar(
         ...(segredo ? { 'X-Brobond-Signature': assinarCorpo(segredo, corpo) } : {}),
       },
       body: corpo,
+      redirect: 'manual',
       signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    const texto = await res.text().catch(() => '');
-    const ok = res.status >= 200 && res.status < 300;
-    const erro = ok ? null : res.status >= 300 && res.status < 400 ? `Redirecionamento não seguido (HTTP ${res.status})` : `HTTP ${res.status}`;
-    return { estado: ok ? 'ok' : 'erro', status: res.status, corpo: texto.slice(0, 2000) || null, erro, ms: Date.now() - inicio };
-  } catch (e: any) {
-    const msg = e?.name === 'TimeoutError' ? `Tempo esgotado (${TIMEOUT_MS / 1000}s)` : e?.message || 'Falha de rede';
+    };
+
+    let status: number;
+    let texto: string;
+    if (producao) {
+      let enderecos: string[];
+      try {
+        enderecos = await resolverDestinoWebhook(destino.hostname, deps.resolver);
+      } catch (e) {
+        const erro = e instanceof Error ? e.message : 'Não foi possível validar o destino do webhook.';
+        return { estado: 'erro', status: null, corpo: null, erro, ms: Date.now() - inicio };
+      }
+      const conectar = deps.conectar ?? conectarWebhookIpFixo;
+      const resposta = await conectar(destino, enderecos[0], init);
+      status = resposta.status;
+      texto = resposta.corpo;
+    } else {
+      const doFetch = deps.fetch ?? fetch;
+      const resposta = await doFetch(destino.toString(), init);
+      status = resposta.status;
+      texto = await resposta.text().catch(() => '');
+    }
+    const ok = status >= 200 && status < 300;
+    const erro = ok ? null : status >= 300 && status < 400 ? `Redirecionamento não seguido (HTTP ${status})` : `HTTP ${status}`;
+    return { estado: ok ? 'ok' : 'erro', status, corpo: texto.slice(0, 2000) || null, erro, ms: Date.now() - inicio };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Falha de rede';
     return { estado: 'erro', status: null, corpo: null, erro: String(msg).slice(0, 500), ms: Date.now() - inicio };
   }
 }
