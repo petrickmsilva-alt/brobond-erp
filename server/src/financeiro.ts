@@ -17,7 +17,7 @@ import { currentUser, type AuthUser } from './auth';
 import type { Row, Tx } from './store';
 import { labelOf } from './store';
 import { round2, somaMoeda, diaISO } from './utils';
-import { aplicarFiltroEmpresa, assertRegistroDaEmpresa, escopoDoAtor, EMPRESA_PADRAO, type EscopoEmpresa, empresaDoRegistroAudit, validarReferenciasDaEmpresa } from './empresa';
+import { aplicarFiltroEmpresa, assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, escopoDoAtor, EMPRESA_PADRAO, type EscopoEmpresa, empresaDoRegistroAudit, validarReferenciasDaEmpresa } from './empresa';
 import { listarTodos } from './paginacaoCompleta';
 import { domainLock } from './domainLock';
 import { estornarComissoesDaVenda, registrarComissaoPorRecebimento } from './comissoes';
@@ -1705,7 +1705,7 @@ export async function baixarLancamento(req: Request, res: Response) {
 
   const s = getStore();
   // Multiempresa: título de outra empresa responde 404 antes de qualquer efeito.
-  assertRegistroDaEmpresa(getResource('lancamentos_financeiros')!, await s.get(getResource('lancamentos_financeiros')!, id), escopo);
+  assertRegistroDaEmpresaParaEscrita(getResource('lancamentos_financeiros')!, await s.get(getResource('lancamentos_financeiros')!, id), escopo);
   const resultado = await efetuarBaixa(
     { id: actor.id || null, name: actor.name },
     id,
