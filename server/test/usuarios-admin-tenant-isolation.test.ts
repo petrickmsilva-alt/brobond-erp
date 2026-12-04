@@ -8,6 +8,7 @@ delete process.env.DATABASE_URL;
 const { RESOURCES, getResource } = await import('../src/resources');
 const { getStore } = await import('../src/services');
 const { invalidarCacheEmpresas } = await import('../src/empresasAcesso');
+const { listRecords, getRecord, createRecord, updateRecord, deleteRecord } = await import('../src/services');
 const {
   resumoUsuarios,
   atividadeUsuario,
@@ -82,6 +83,54 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
       empresa_id: empresaA, empresa_sessao: empresaA, empresas: [empresaA],
       pode_consolidar: false, consolidar: false,
     };
+
+    const listaCrud = await listRecords(RESOURCES.usuarios, { page: 1, pageSize: 100, filter: {} }, atorA as any);
+    const idsCrud = listaCrud.rows.map((x: any) => Number(x.id));
+    assert.ok(idsCrud.includes(Number(admin.id)));
+    assert.ok(idsCrud.includes(Number(local.id)));
+    assert.ok(!idsCrud.includes(Number(foreign.id)), 'GET /api/usuarios não lista contas exclusivas de B');
+    assert.ok(!idsCrud.includes(Number(shared.id)), 'GET /api/usuarios não lista contas compartilhadas para admin local');
+
+    await assert.rejects(
+      () => getRecord(RESOURCES.usuarios, Number(foreign.id), atorA as any),
+      (erro: any) => erro?.status === 404,
+    );
+    await assert.rejects(
+      () => getRecord(RESOURCES.usuarios, Number(shared.id), atorA as any),
+      (erro: any) => erro?.status === 403,
+    );
+    await assert.rejects(
+      () => updateRecord(RESOURCES.usuarios, Number(foreign.id), { ativo: false }, atorA as any),
+      (erro: any) => erro?.status === 404,
+    );
+    await assert.rejects(
+      () => updateRecord(RESOURCES.usuarios, Number(shared.id), { ativo: false }, atorA as any),
+      (erro: any) => erro?.status === 403,
+    );
+    await assert.rejects(
+      () => deleteRecord(RESOURCES.usuarios, Number(foreign.id), atorA as any),
+      (erro: any) => erro?.status === 404,
+    );
+    await assert.rejects(
+      () => deleteRecord(RESOURCES.usuarios, Number(shared.id), atorA as any),
+      (erro: any) => erro?.status === 403,
+    );
+    await assert.rejects(
+      () => createRecord(RESOURCES.usuarios, {
+        nome: 'Tentativa cross-tenant', email: `cross-${suffix}@teste.local`, perfil: 'operador', empresa_id: empresaB,
+      }, atorA as any),
+      (erro: any) => erro?.status === 403,
+    );
+    await assert.rejects(
+      () => createRecord(RESOURCES.usuarios, {
+        nome: 'Tentativa consolidada', email: `consolidated-${suffix}@teste.local`, perfil: 'operador', pode_consolidar: true,
+      }, atorA as any),
+      (erro: any) => erro?.status === 403,
+    );
+    await assert.rejects(
+      () => updateRecord(RESOURCES.usuarios, Number(local.id), { pode_consolidar: true }, atorA as any),
+      (erro: any) => erro?.status === 403,
+    );
 
     const resumo = await call(resumoUsuarios, req(atorA));
     assert.equal(resumo.status, 200);
