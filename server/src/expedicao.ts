@@ -23,7 +23,7 @@ import { HttpError } from './errors';
 import { getResource } from './resources';
 import { checkAccess, checkFluxo, escopoDe, getStore, resolveLocal, toHttpError } from './services';
 import { currentUser } from './auth';
-import { assertRegistroDaEmpresa, type EscopoEmpresa, empresaDoRegistroAudit } from './empresa';
+import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, type EscopoEmpresa, empresaDoRegistroAudit } from './empresa';
 import { parseId } from './validate';
 import { round2 } from './utils';
 import { aplicarRegrasPedido, chaveItemVenda, quantidadeRecebidaPorItem } from './itens';
@@ -75,6 +75,12 @@ async function registrarEvento(
 async function assertVenda(vendaId: number, escopo: EscopoEmpresa, tx?: Tx): Promise<Row> {
   const venda = await getStore().get(getResource('vendas')!, vendaId, tx);
   return assertRegistroDaEmpresa(getResource('vendas')!, venda, escopo);
+}
+
+/** Validação estrita para comandos: consolidação nunca amplia autorização de escrita. */
+async function assertVendaParaEscrita(vendaId: number, escopo: EscopoEmpresa, tx?: Tx): Promise<Row> {
+  const venda = await getStore().get(getResource('vendas')!, vendaId, tx);
+  return assertRegistroDaEmpresaParaEscrita(getResource('vendas')!, venda, escopo);
 }
 
 const R_DOC = () => getResource('documentos_fiscais')!;
@@ -201,7 +207,7 @@ export async function separarPedido(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const venda = await assertVenda(vendaId, escopo, tx);
+      const venda = await assertVendaParaEscrita(vendaId, escopo, tx);
       if (String(venda.status) === 'cancelada') throw new HttpError(409, 'Pedido cancelado não vai para a expedição.');
       // P1-03: faturada pela autorização da nota CONTINUA entrando no fluxo.
       await assertPodeEntrarNaExpedicao(venda, escopo, tx, 'separação');
@@ -320,7 +326,7 @@ export async function conferirPedido(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const venda = await assertVenda(vendaId, escopo, tx);
+      const venda = await assertVendaParaEscrita(vendaId, escopo, tx);
       if (String(venda.status) === 'cancelada') throw new HttpError(409, 'Pedido cancelado não pode ser conferido.');
       // P1-03: faturada pela autorização da nota CONTINUA entrando no fluxo.
       await assertPodeEntrarNaExpedicao(venda, escopo, tx, 'conferência');
@@ -443,7 +449,7 @@ export async function expedirPedido(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const venda = await assertVenda(vendaId, escopo, tx);
+      const venda = await assertVendaParaEscrita(vendaId, escopo, tx);
       if (String(venda.status) === 'cancelada') throw new HttpError(409, 'Pedido cancelado não pode ser expedido.');
       // Trava fiscal: documento existente precisa estar AUTORIZADO.
       const fiscal = await documentoFiscalLibera(venda, escopo, tx);
@@ -517,7 +523,7 @@ async function avancar(req: Request, res: Response, alvo: Etapa, mensagem: strin
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const venda = await assertVenda(vendaId, escopo, tx);
+      const venda = await assertVendaParaEscrita(vendaId, escopo, tx);
       if (String(venda.status) === 'cancelada') throw new HttpError(409, 'Pedido cancelado.');
       if (alvo === 'embalada' && String(venda.expedicao_etapa) !== 'conferida') {
         throw new HttpError(409, 'Só se embala um pedido conferido. Rode a conferência antes.');
@@ -555,7 +561,7 @@ export async function resolverDivergencia(req: Request, res: Response) {
   if (resolucao.length < 5) throw new HttpError(400, 'Descreva como a divergência foi resolvida (mínimo 5 caracteres).', { resolucao: 'Mínimo 5 caracteres' });
   const s = getStore();
   const out = await s.transaction(async (tx) => {
-    const div = assertRegistroDaEmpresa(R_DIVERGENCIA(), await s.get(R_DIVERGENCIA(), id, tx), escopo);
+    const div = assertRegistroDaEmpresaParaEscrita(R_DIVERGENCIA(), await s.get(R_DIVERGENCIA(), id, tx), escopo);
     if (div.resolvido_em) throw new HttpError(409, 'Esta divergência já foi resolvida.');
     return s.update(R_DIVERGENCIA(), id, { resolvido_em: new Date().toISOString(), resolvido_por: actor.id || null, resolucao: resolucao.slice(0, 500) }, tx);
   });
@@ -774,7 +780,7 @@ export async function autorizarDevolucao(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const dev = assertRegistroDaEmpresa(R_DEVOLUCAO(), await s.get(R_DEVOLUCAO(), id, tx), escopo);
+      const dev = assertRegistroDaEmpresaParaEscrita(R_DEVOLUCAO(), await s.get(R_DEVOLUCAO(), id, tx), escopo);
       if (String(dev.status) !== 'solicitada') throw new HttpError(409, `Só se autoriza uma devolução solicitada (status atual: ${dev.status}).`);
       const patch: Record<string, unknown> = { status: 'autorizada', autorizada_em: new Date().toISOString(), autorizado_por: actor.id || null };
       if (body.autorizacao_codigo) patch.autorizacao_codigo = String(body.autorizacao_codigo).slice(0, 60);
@@ -804,7 +810,7 @@ export async function registrarRastreamento(req: Request, res: Response) {
   if (codigo.length < 5) throw new HttpError(400, 'Informe o código de rastreamento (mínimo 5 caracteres).', { codigo_rastreamento: 'Mínimo 5 caracteres' });
   const s = getStore();
   const out = await s.transaction(async (tx) => {
-    const dev = assertRegistroDaEmpresa(R_DEVOLUCAO(), await s.get(R_DEVOLUCAO(), id, tx), escopo);
+    const dev = assertRegistroDaEmpresaParaEscrita(R_DEVOLUCAO(), await s.get(R_DEVOLUCAO(), id, tx), escopo);
     if (String(dev.status) === 'solicitada') {
       throw new HttpError(409, 'Autorize a devolução antes de registrar o rastreamento.');
     }
@@ -844,11 +850,11 @@ export async function receberDevolucao(req: Request, res: Response) {
   const s = getStore();
   try {
     const out = await s.transaction(async (tx) => {
-      const primeira = assertRegistroDaEmpresa(R_DEVOLUCAO(), await s.get(R_DEVOLUCAO(), id, tx), escopo);
+      const primeira = assertRegistroDaEmpresaParaEscrita(R_DEVOLUCAO(), await s.get(R_DEVOLUCAO(), id, tx), escopo);
       // Ordem de travamento fixa: venda → devolução → saldos. Quem recebe espera
       // quem já está recebendo a mesma venda.
       await travarVendaParaDevolucao(Number(primeira.venda_id), escopo.empresaId, tx);
-      const dev = assertRegistroDaEmpresa(R_DEVOLUCAO(), await s.get(R_DEVOLUCAO(), id, tx), escopo);
+      const dev = assertRegistroDaEmpresaParaEscrita(R_DEVOLUCAO(), await s.get(R_DEVOLUCAO(), id, tx), escopo);
       if (String(dev.status) === 'recebida') throw new HttpError(409, 'Esta devolução já foi recebida — o estoque não sobe duas vezes.');
       if (String(dev.status) === 'solicitada') throw new HttpError(409, 'Autorize a devolução antes de receber.');
       if (['recusada', 'cancelada'].includes(String(dev.status))) throw new HttpError(409, `Devolução ${dev.status} não pode ser recebida.`);
@@ -994,7 +1000,7 @@ async function fecharDevolucao(req: Request, res: Response, para: 'recusada' | '
   if (motivo.length < 5) throw new HttpError(400, 'Informe o motivo (mínimo 5 caracteres).', { motivo: 'Mínimo 5 caracteres' });
   const s = getStore();
   const out = await s.transaction(async (tx) => {
-    const dev = assertRegistroDaEmpresa(R_DEVOLUCAO(), await s.get(R_DEVOLUCAO(), id, tx), escopo);
+    const dev = assertRegistroDaEmpresaParaEscrita(R_DEVOLUCAO(), await s.get(R_DEVOLUCAO(), id, tx), escopo);
     if (String(dev.status) === 'recebida') throw new HttpError(409, 'Devolução já recebida não pode ser recusada/cancelada — o estoque já subiu.');
     const atualizada = await s.tryUpdateIf(R_DEVOLUCAO(), id, { status: String(dev.status) }, { status: para }, tx);
     if (!atualizada) throw new HttpError(409, 'A devolução mudou. Recarregue.');
