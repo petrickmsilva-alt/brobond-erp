@@ -78,6 +78,18 @@ test('multiempresa: EMPRESA A não aprova nem rejeita o pedido da EMPRESA B', as
   await esperarErro(() => approval.aprovarPedido(reqDe({ tipo: 'compra' }, { params: { id: compraB.id } }), resFake().res), 404);
   await esperarErro(() => approval.rejeitarPedido(reqDe({ tipo: 'compra', motivo: 'Rejeitando o pedido alheio' }, { params: { id: compraB.id } }), resFake().res), 404);
 
+  // A consolidação é somente leitura: mesmo gerente com acesso A+B não aprova
+  // nem rejeita um pedido de B quando a empresa ativa continua sendo A.
+  const gerenteAConsolidado = {
+    ...gerenteA,
+    empresas: [1, 2],
+    empresa_sessao: 1,
+    consolidar: true,
+    pode_consolidar: true,
+  };
+  await esperarErro(() => approval.aprovarPedido(reqDe({ tipo: 'compra' }, { user: gerenteAConsolidado, params: { id: compraB.id } }), resFake().res), 404);
+  await esperarErro(() => approval.rejeitarPedido(reqDe({ tipo: 'compra', motivo: 'Rejeição consolidada indevida' }, { user: gerenteAConsolidado, params: { id: compraB.id } }), resFake().res), 404);
+
   const intacta = await s.get(RESOURCES.compras, Number(compraB.id));
   assert.equal(intacta.status, 'pendente_aprovacao', 'nada mudou na compra de B');
   assert.ok(!String(intacta.observacoes ?? '').includes('REJEITADO'), 'nenhuma anotação foi gravada');
@@ -94,6 +106,15 @@ test('multiempresa: venda pendente de outra empresa também é inacessível', as
 
   await esperarErro(() => approval.aprovarPedido(reqDe({ tipo: 'venda' }, { params: { id: vendaB.id } }), resFake().res), 404);
   await esperarErro(() => approval.rejeitarPedido(reqDe({ tipo: 'venda', motivo: 'Rejeitando a venda alheia' }, { params: { id: vendaB.id } }), resFake().res), 404);
+  const gerenteAConsolidado = {
+    ...gerenteA,
+    empresas: [1, 2],
+    empresa_sessao: 1,
+    consolidar: true,
+    pode_consolidar: true,
+  };
+  await esperarErro(() => approval.aprovarPedido(reqDe({ tipo: 'venda' }, { user: gerenteAConsolidado, params: { id: vendaB.id } }), resFake().res), 404);
+  await esperarErro(() => approval.rejeitarPedido(reqDe({ tipo: 'venda', motivo: 'Rejeição consolidada indevida' }, { user: gerenteAConsolidado, params: { id: vendaB.id } }), resFake().res), 404);
   assert.equal((await s.get(RESOURCES.vendas, Number(vendaB.id))).status, 'pendente_aprovacao');
 
   // `tipo` vai na QUERY (não no body), e a linha traz o discriminador em
@@ -203,6 +224,21 @@ test('multiempresa: lista de preço de B não é lida nem escrita por A', async 
   // E A não consegue escrever na lista de B.
   await esperarErro(
     () => listasPreco.gravarItensLista(reqDe({ itens: [{ produto_id: Number(produtoB.id), preco: 1 }] }, { params: { id: listaB.id } }), resFake().res),
+    404
+  );
+  const gerenteAConsolidado = {
+    ...gerenteA,
+    empresas: [1, 2],
+    empresa_sessao: 1,
+    consolidar: true,
+    pode_consolidar: true,
+  };
+  await esperarErro(
+    () => listasPreco.gravarItensLista(reqDe({ itens: [{ produto_id: Number(produtoB.id), preco: 1 }] }, { user: gerenteAConsolidado, params: { id: listaB.id } }), resFake().res),
+    404
+  );
+  await esperarErro(
+    () => listasPreco.removerItemLista(reqDe({}, { user: gerenteAConsolidado, params: { id: listaB.id, produtoId: Number(produtoB.id) } }), resFake().res),
     404
   );
   await esperarErro(() => listasPreco.listarItensLista(reqDe({}, { params: { id: listaB.id } }), resFake().res), 404);
