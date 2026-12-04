@@ -61,6 +61,7 @@ import {
   validarReferenciasDaEmpresa,
   type EscopoEmpresa,
 } from './empresa';
+import { exigirUsuarioNoEscopo, filtrarUsuariosNoEscopo } from './usuarioTenant';
 
 const PERFIL_RANK: Record<string, number> = { operador: 1, gerente: 2, admin: 3 };
 
@@ -369,9 +370,7 @@ export async function listRecords(r: Resource, p: ListParams, escopoOuAtor?: Esc
   // Filtros virtuais do módulo Usuários (status consolidado, MFA, senha, acesso):
   // a tabela de usuários é pequena, então filtra em JS sobre a lista completa
   // — com total e paginação corretos — em vez de aproximar na página atual.
-  if (r.key === 'usuarios' && (p.filter?.status || p.filter?.mfa || p.filter?.parado30d || p.filter?.senha || p.filter?.acesso)) {
-    return listUsuariosFiltrados(p);
-  }
+  if (r.key === 'usuarios') return listUsuariosFiltrados(p, escopo);
   // MULTIEMPRESA: o recorte entra como filtro obrigatório (AND) e descarta
   // qualquer `f.empresa_id` que o cliente tenha tentado injetar.
   // A06-14: o mesmo vale para a CARTEIRA — o representante só lista a própria.
@@ -678,13 +677,13 @@ async function anotarUsoVinculado(r: Resource, rows: Row[], escopo?: EscopoEmpre
 }
 
 /** Lista de usuários com filtro por status consolidado, MFA, senha e/ou período de acesso (admin). */
-async function listUsuariosFiltrados(p: ListParams) {
+async function listUsuariosFiltrados(p: ListParams, escopo?: EscopoEmpresa) {
   const r = getResource('usuarios')!;
-  const { status, mfa, parado30d, senha, acesso, ...base } = p.filter || {};
+  const { status, mfa, parado30d, senha, acesso, empresa_id: _empresa, ...base } = p.filter || {};
   const full = await getStore().list(r, { q: p.q, page: 1, pageSize: 5000, sort: p.sort, dir: p.dir, filter: base });
-  await attachImages(r, full.rows);
-  anotarStatusSenha(r, full.rows);
-  let rows = full.rows;
+  let rows = await filtrarUsuariosNoEscopo(getStore(), full.rows, escopo);
+  await attachImages(r, rows);
+  anotarStatusSenha(r, rows);
   if (typeof status === 'string' && status) rows = rows.filter((row) => row.status_conta === status);
   if (typeof senha === 'string' && senha) rows = rows.filter((row) => row.senha_status === senha);
   if (mfa === 'sim') rows = rows.filter((row) => !!row.mfa_ativado_em);
@@ -719,7 +718,7 @@ async function listUsuariosFiltrados(p: ListParams) {
 
 export async function getRecord(r: Resource, id: number, escopoOuAtor?: EscopoOuAtor) {
   const escopo = comoEscopo(escopoOuAtor);
-  const filtro = aplicarFiltroEmpresa(r, { id }, escopo) || { id };
+  const filtro = r.key === 'usuarios' ? { id } : (aplicarFiltroEmpresa(r, { id }, escopo) || { id });
   const store = getStore();
   // Primeiro prova a posse com uma busca já recortada pelo tenant. Só depois
   // usa get() para carregar os labels/joins do recurso, sem expor IDs alheios.
@@ -727,6 +726,7 @@ export async function getRecord(r: Resource, id: number, escopoOuAtor?: EscopoOu
   if (!posse) throw new HttpError(404, `${r.singular} não encontrado(a).`);
   const row = await store.get(r, id);
   if (!row) throw new HttpError(404, `${r.singular} não encontrado(a).`);
+  if (r.key === 'usuarios') await exigirUsuarioNoEscopo(store, row, escopo);
   // Clientes usam autorização temporal; o assert síncrono legado não é fonte de verdade.
   if (r.key === 'clientes' && escopo && idCarteiraDoEscopo(escopo) !== null) {
     if (!(await clienteNaCarteira(store, id, escopo))) throw new HttpError(404, 'Cliente não encontrado(a).');
@@ -1330,6 +1330,17 @@ export async function createRecord(r: Resource, body: unknown, actor: Actor, ctx
   // MULTIEMPRESA: a empresa do novo registro é decidida pelo SERVIDOR.
   const escopo = ctx.escopo === undefined ? escopoDe(actor) : (comoEscopo(ctx.escopo) ?? escopoDeSistema());
   carimbarEmpresa(r, data, escopo);
+  if (r.key === 'usuarios') {
+    const bruto = body && typeof body === 'object' ? body as Record<string, unknown> : {};
+    if (bruto.empresa_id !== undefined && Number(bruto.empresa_id) !== escopo.empresaId) {
+      throw new HttpError(403, 'Um usuário novo só pode ser vinculado à empresa ativa da sessão.');
+    }
+    if (bruto.pode_consolidar === true && !escopo.consolidado) {
+      throw new HttpError(403, 'Somente administrador consolidado pode conceder acesso consolidado.');
+    }
+    data.empresa_id = escopo.empresaId;
+    data.pode_consolidar = escopo.consolidado && bruto.pode_consolidar === true;
+  }
   // A06-14: um representante só cria linha em nome da própria carteira. A
   // imposição e a recusa do valor do corpo acontecem dentro da transação.
   const carteiraImposta = idCarteiraDoEscopo(escopo);
@@ -1345,7 +1356,7 @@ export async function createRecord(r: Resource, body: unknown, actor: Actor, ctx
         await responsavelCheckout(escopo.empresaId, data);
       }
       // Regras específicas
-      if (r.key === 'usuarios') await prepareUserPayload(data, null, actor);
+      if (r.key === 'usuarios') await prepareUserPayload(data, null, actor, escopo);
       if (r.key === 'catalogos') await prepareCatalogosPayload(data, null, actor);
       if (r.key === 'politicas_comerciais') prepararPoliticaComercial(data, null);
       if (r.key === 'unidade_conversoes') await validarConversaoDeUnidade(data, escopo.empresaId, tx);
@@ -1568,6 +1579,14 @@ export async function updateRecord(r: Resource, id: number, body: unknown, actor
   // A empresa de um registro NUNCA muda por um PUT.
   protegerEmpresaNaEdicao(r, data);
   const escopo = opts.escopo === undefined ? escopoDe(actor) : (comoEscopo(opts.escopo) ?? escopoDeSistema());
+  if (r.key === 'usuarios') {
+    const bruto = body && typeof body === 'object' ? body as Record<string, unknown> : {};
+    if (bruto.empresa_id !== undefined) throw new HttpError(403, 'A empresa-base de uma identidade não pode ser alterada pelo CRUD.');
+    if (bruto.pode_consolidar !== undefined && !escopo.consolidado) {
+      throw new HttpError(403, 'Somente administrador consolidado pode alterar o privilégio de consolidação.');
+    }
+    if (bruto.pode_consolidar !== undefined) data.pode_consolidar = bruto.pode_consolidar === true;
+  }
   // A06-14: o representante não reatribui o dono da linha para outra carteira.
   protegerCarteiraNaEdicao(r, data, escopo);
   try {
@@ -1576,6 +1595,7 @@ export async function updateRecord(r: Resource, id: number, body: unknown, actor
       const filtroAntes = temEscopoEmpresa(r) ? { id, empresa_id: escopo.empresaId } : { id };
       const before = await s.findOneWhere(r, filtroAntes, tx);
       if (!before) throw new HttpError(404, `${r.singular} não encontrado(a).`);
+      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(s, before, escopo, tx);
       if (r.key === 'clientes' && idCarteiraDoEscopo(escopo) !== null) {
         if (!(await clienteNaCarteiraVigente(s, id, escopo, tx))) throw new HttpError(404, 'Cliente não encontrado(a).');
       } else {
@@ -1617,7 +1637,7 @@ export async function updateRecord(r: Resource, id: number, body: unknown, actor
       if (r.key === 'cotacoes_compra' && before.requisicao_estado) throw new HttpError(409, 'Requisição enviada é imutável; use o fluxo de aprovação.');
       await validarRegrasComerciais(r, data, before, s, escopo, tx);
 
-      if (r.key === 'usuarios') await prepareUserPayload(data, before, actor);
+      if (r.key === 'usuarios') await prepareUserPayload(data, before, actor, escopo);
       if (r.key === 'catalogos') await prepareCatalogosPayload(data, before, actor);
       if (r.key === 'politicas_comerciais') prepararPoliticaComercial(data, before);
       if (r.key === 'crm_atividades') normalizarAtividadeCrm(data, before);
@@ -1921,6 +1941,7 @@ export async function deleteRecord(r: Resource, id: number, actor: Actor, escopo
       const filtroAntes = temEscopoEmpresa(r) ? { id, empresa_id: escopo.empresaId } : { id };
       const before = await s.findOneWhere(r, filtroAntes, tx);
       if (!before) throw new HttpError(404, `${r.singular} não encontrado(a).`);
+      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(s, before, escopo, tx);
       if (r.key === 'clientes' && idCarteiraDoEscopo(escopo) !== null) {
         if (!(await clienteNaCarteiraVigente(s, id, escopo, tx))) throw new HttpError(404, 'Cliente não encontrado(a).');
       } else {
@@ -1930,7 +1951,7 @@ export async function deleteRecord(r: Resource, id: number, actor: Actor, escopo
 
       if (r.key === 'usuarios') {
         if (Number(before.id) === Number(actor.id)) throw new HttpError(400, 'Você não pode excluir o seu próprio usuário.');
-        await ensureNotLastAdmin(before, { ativo: false, perfil: 'x' }, tx);
+        await ensureNotLastAdmin(before, { ativo: false, perfil: 'x' }, tx, escopo);
         // Conta que já foi usada não é apagada: a trilha de auditoria precisa
         // dela. Desative em vez de excluir. Só contas virgens — que nunca
         // acessaram, nunca agiram no sistema e nunca tiveram senha definida
@@ -2178,7 +2199,7 @@ export function validarPoliticaSenha(senha: string, email?: string): string | nu
   return null;
 }
 
-async function prepareUserPayload(data: Payload, before: Row | null, actor: Actor) {
+async function prepareUserPayload(data: Payload, before: Row | null, actor: Actor, escopo?: EscopoEmpresa) {
   const { invalidateUserCache } = await import('./auth');
   // A senha NUNCA é digitada pelo admin no cadastro/edição: novos usuários
   // recebem um convite por e-mail e o admin pode gerar senha temporária de
@@ -2198,7 +2219,7 @@ async function prepareUserPayload(data: Payload, before: Row | null, actor: Acto
     if (data.ativo === false) throw new HttpError(400, 'Você não pode desativar o seu próprio usuário.');
     if (data.perfil && data.perfil !== 'admin') throw new HttpError(400, 'Você não pode remover o seu próprio perfil de administrador.');
   }
-  await ensureNotLastAdmin(before, data, null);
+  await ensureNotLastAdmin(before, data, null, escopo);
   invalidateUserCache(Number(before.id));
 }
 
@@ -2315,13 +2336,14 @@ async function prepareCatalogosPayload(data: Payload, before: Row | null, _actor
   }
 }
 
-async function ensureNotLastAdmin(before: Row, data: Payload, tx: Tx) {
+async function ensureNotLastAdmin(before: Row, data: Payload, tx: Tx, escopo?: EscopoEmpresa) {
   const losingAdmin = before.perfil === 'admin' && before.ativo !== false && ((data.perfil !== undefined && data.perfil !== 'admin') || data.ativo === false);
   if (!losingAdmin) return;
   const s = getStore();
   const usuarios = getResource('usuarios')!;
-  const admins = await s.list(usuarios, { page: 1, pageSize: 1000 }, tx ?? undefined);
-  const others = admins.rows.filter((u) => u.perfil === 'admin' && u.ativo !== false && Number(u.id) !== Number(before.id));
+  const admins = await s.list(usuarios, { page: 1, pageSize: 50_000 }, tx ?? undefined);
+  const visiveis = await filtrarUsuariosNoEscopo(s, admins.rows, escopo, tx ?? undefined);
+  const others = visiveis.filter((u) => u.perfil === 'admin' && u.ativo !== false && Number(u.id) !== Number(before.id));
   if (!others.length) throw new HttpError(400, 'Este é o único administrador ativo. Cadastre outro administrador antes.');
 }
 
