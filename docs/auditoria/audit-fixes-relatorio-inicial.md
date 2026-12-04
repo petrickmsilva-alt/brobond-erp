@@ -221,3 +221,10 @@ Foi adicionado ao workflow um passo não bloqueante que executa `npm audit --jso
 | ID | Severidade | Evidência | Correção/estado |
 |---|---|---|---|
 | AUD-PERF-005 | P2 — CPU/latência no detalhe de produto | `server/src/detail.ts` construía a matriz locais × tamanhos e executava `estoques.rows.find` para cada célula, varrendo novamente até 1.000 saldos por célula | Criado índice em memória por chave local+tamanho, preservando a regra anterior de primeira linha em caso de duplicidade. Complexidade cai de O(L×T×E) para O(E+L×T). Execução no head atual pendente |
+
+
+### 9.11 Nova finding — injeção HTML e CR/LF nos e-mails de notificação
+
+| ID | Severidade | Evidência | Correção/estado |
+|---|---|---|---|
+| AUD-XSS-003 | P2 — injeção HTML/cabeçalho de e-mail | `server/src/notifications.ts` interpolava nomes, locais, unidades, CRM (tipo, vínculo, prioridade e resumo), usuário e fornecedor em templates HTML sem escaping. O assunto era montado com campos livres sem remover CR/LF | Adicionada `escaparHtmlNotificacao` para todos os campos textuais dinâmicos, e `assuntoNotificacaoSeguro` remove CR/LF/tab, normaliza espaços e limita 200 caracteres. Teste de regressão injeta markup e CRLF em lembrete CRM e verifica o HTML e o assunto. Ainda aguarda CI no head atual |
