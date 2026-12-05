@@ -28,6 +28,7 @@ import { exigirRateLimit, registrarFalha } from './security';
 import { obterPolitica, validarSenhaUsuario, vencimentoSenha } from './politicaSenha';
 import { enviarArquivo, type ColunaExport } from './export';
 import { diaISO } from './utils';
+import { exigirPreservarAdministradoresGlobais, administradorElegivelParaContinuidade } from './usuarioTenant';
 
 const CONVITE_TTL_HORAS = Number(process.env.INVITE_TTL_HOURS) || 48;
 
@@ -643,19 +644,21 @@ export async function desativarUsuario(req: Request, res: Response) {
   const motivo = String(req.body?.motivo ?? '').trim().slice(0, 300);
   if (!motivo) throw new HttpError(400, 'Informe o motivo da desativação.', { motivo: 'Campo obrigatório' });
 
-  if (row.perfil === 'admin') {
-    const lista = await store.list(RESOURCES.usuarios, { page: 1, pageSize: 1000, filter: { perfil: 'admin', ativo: true } });
-    const outros = lista.rows.filter((u: Record<string, any>) => Number(u.id) !== Number(row.id));
-    if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo. Cadastre outro administrador antes.');
-  }
-
-  const versao = Number(row.token_versao || 0) + 1;
-  await store.update(RESOURCES.usuarios, id, {
+  const patchDesativacao = {
     ativo: false,
     desativado_por: actor.name,
     desativado_em: new Date().toISOString(),
     desativado_motivo: motivo,
-    token_versao: versao,
+    token_versao: Number(row.token_versao || 0) + 1,
+  };
+  if (row.perfil === 'admin' && administradorElegivelParaContinuidade(row)) {
+    const lista = await listarUsuariosNoEscopo(actor);
+    const outros = lista.filter((u) => Number(u.id) !== Number(row.id) && administradorElegivelParaContinuidade(u));
+    if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
+  }
+  await store.transaction(async (tx) => {
+    await exigirPreservarAdministradoresGlobais(store, row, patchDesativacao, tx);
+    await store.update(RESOURCES.usuarios, id, patchDesativacao, tx);
   });
   const sessoes = await revogarTodas(id);
   await store.audit({
@@ -784,17 +787,25 @@ export async function bloquearUsuario(req: Request, res: Response) {
   const patch: Record<string, unknown> = { motivo_bloqueio: motivo };
   if (duracao === null) patch.bloqueio_manual = true;
   else patch.bloqueado_ate = new Date(Date.now() + duracao * 60_000).toISOString();
-  await store.update(RESOURCES.usuarios, id, patch);
+  if (row.perfil === 'admin' && administradorElegivelParaContinuidade(row) && !administradorElegivelParaContinuidade({ ...row, ...patch })) {
+    const lista = await listarUsuariosNoEscopo(actor);
+    const outros = lista.filter((u) => Number(u.id) !== Number(row.id) && administradorElegivelParaContinuidade(u));
+    if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
+  }
   const prazo = duracao === null ? 'sem prazo (até desbloqueio manual)' : `por ${duracao >= 1440 ? `${Math.round(duracao / 1440)} dia(s)` : duracao >= 60 ? `${Math.round(duracao / 60)} hora(s)` : `${duracao} minuto(s)`}`;
-  await store.audit({
-    usuario_id: actor.id,
-    usuario: actor.name,
-    acao: 'bloqueio',
-    recurso: 'usuarios',
-    registro_id: id,
-    descricao: `${String(row.nome || row.email)} BLOQUEADO por ${actor.name} ${prazo} — motivo: ${motivo}`,
-    dados: { motivo, duracao_minutos: duracao, manual: duracao === null },
-    empresa_id: empresaDoAtorAudit(actor),
+  await store.transaction(async (tx) => {
+    await exigirPreservarAdministradoresGlobais(store, row, patch, tx);
+    await store.update(RESOURCES.usuarios, id, patch, tx);
+    await store.audit({
+      usuario_id: actor.id,
+      usuario: actor.name,
+      acao: 'bloqueio',
+      recurso: 'usuarios',
+      registro_id: id,
+      descricao: `${String(row.nome || row.email)} BLOQUEADO por ${actor.name} ${prazo} — motivo: ${motivo}`,
+      dados: { motivo, duracao_minutos: duracao, manual: duracao === null },
+      empresa_id: empresaDoAtorAudit(actor),
+    }, tx);
   });
   invalidateUserCache(id);
   notificar('usuario.bloqueado', dadosConta(row, actor, { motivo, manual: duracao === null, duracao_minutos: duracao }), actor);
