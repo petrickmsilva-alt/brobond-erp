@@ -1,8 +1,8 @@
 // ============================================================================
 // SEGURANÇA MULTIEMPRESA — administração das concessões de acesso.
 // Um administrador local não pode conceder, revogar ou inspecionar vínculos
-// de usuários de outro tenant. Operações entre empresas exigem privilégio de
-// consolidação e ativação explícita da visão consolidada.
+// de usuários de outro tenant. Consolidação autoriza somente leitura; escrita
+// entre empresas exige administrador da empresa-raiz e autorização explícita.
 // ============================================================================
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -80,7 +80,7 @@ test('administração de concessões respeita o tenant do administrador e exige 
   await esperarErro(
     () => chamar(concederEmpresa, reqDe({ empresa_id: empresaBId }, { params: { id: usuarioAId }, user: adminSemAtivacao }), 201),
     403,
-    /consolidação autorizada/i
+    /consolidação é somente leitura/i
   );
 
   // Admin A local não pode criar uma concessão de acesso a B.
