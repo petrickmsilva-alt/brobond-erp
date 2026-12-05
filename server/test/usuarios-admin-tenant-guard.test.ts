@@ -12,6 +12,8 @@ delete process.env.DATABASE_URL;
 const { RESOURCES } = await import('../src/resources');
 const { createRecord, getStore, listRecords, getRecord, updateRecord, deleteRecord } = await import('../src/services');
 const { exportarRecurso } = await import('../src/export');
+const { escopoDe } = await import('../src/services');
+const { construirFichaUsuarioPrintIR } = await import('../src/printTemplates');
 const { invalidarCacheEmpresas } = await import('../src/empresasAcesso');
 const {
   resumoUsuarios,
@@ -97,6 +99,11 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   await esperarErro(() => getRecord(RESOURCES.usuarios, usuarioMultiId, adminA), 404, /não encontrado/i);
   await esperarErro(() => updateRecord(RESOURCES.usuarios, usuarioMultiId, { cargo: 'alteração indevida' }, adminA), 404, /não encontrado/i);
   await esperarErro(() => deleteRecord(RESOURCES.usuarios, usuarioMultiId, adminA), 404, /não encontrado/i);
+  await esperarErro(
+    () => construirFichaUsuarioPrintIR(usuarioMultiId, escopoDe(adminA), adminA as any),
+    404,
+    /não encontrado nesta empresa/i
+  );
 
   // A exportação também não pode contornar a listagem e despejar usuários de B.
   let arquivo = '';
@@ -127,6 +134,8 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   // multiempresa e consultar os relatórios globais.
   const ficha = await chamar(atividadeUsuario, reqDe({}, { params: { id: usuarioMultiId }, user: adminGlobal }));
   assert.equal(Number(ficha.usuario.id), usuarioMultiId);
+  const fichaImpressao = await construirFichaUsuarioPrintIR(usuarioMultiId, escopoDe(adminGlobal), adminGlobal as any);
+  assert.equal(fichaImpressao.docType, 'ficha_usuario');
 
   const sessoes = await chamar(sessoesUsuario, reqDe({}, { params: { id: usuarioMultiId }, user: adminGlobal }));
   assert.equal(Number(sessoes.usuario.id), usuarioMultiId);
