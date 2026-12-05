@@ -10,7 +10,8 @@ process.env.NODE_ENV = 'test';
 delete process.env.DATABASE_URL;
 
 const { RESOURCES } = await import('../src/resources');
-const { createRecord, getStore } = await import('../src/services');
+const { createRecord, getStore, listRecords, getRecord, updateRecord, deleteRecord } = await import('../src/services');
+const { exportarRecurso } = await import('../src/export');
 const { invalidarCacheEmpresas } = await import('../src/empresasAcesso');
 const {
   resumoUsuarios,
@@ -86,6 +87,36 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   );
   const antes = await s.findOneWhere(RESOURCES.usuarios, { id: usuarioMultiId });
   assert.equal(antes?.trocar_senha, false, 'a tentativa local negada não altera credenciais');
+
+  // O CRUD genérico é outra porta de entrada: listagem, ficha, PUT e DELETE
+  // precisam respeitar o mesmo escopo aplicado aos handlers especializados.
+  const listaCrudLocal = await listRecords(RESOURCES.usuarios, { page: 1, pageSize: 100, filter: {} } as any, adminA);
+  assert.ok(!listaCrudLocal.rows.some((u: any) => Number(u.id) === usuarioBId));
+  assert.ok(!listaCrudLocal.rows.some((u: any) => Number(u.id) === usuarioMultiId));
+  await esperarErro(() => getRecord(RESOURCES.usuarios, usuarioBId, adminA), 404, /não encontrado/i);
+  await esperarErro(() => getRecord(RESOURCES.usuarios, usuarioMultiId, adminA), 404, /não encontrado/i);
+  await esperarErro(() => updateRecord(RESOURCES.usuarios, usuarioMultiId, { cargo: 'alteração indevida' }, adminA), 404, /não encontrado/i);
+  await esperarErro(() => deleteRecord(RESOURCES.usuarios, usuarioMultiId, adminA), 404, /não encontrado/i);
+
+  // A exportação também não pode contornar a listagem e despejar usuários de B.
+  let arquivo = '';
+  const respostaExport: any = {
+    setHeader: () => respostaExport,
+    end: (buffer: any) => { arquivo = Buffer.isBuffer(buffer) ? buffer.toString('utf8') : String(buffer); return respostaExport; },
+  };
+  await exportarRecurso({ user: adminA, query: { format: 'csv' }, params: {} } as any, respostaExport, 'usuarios');
+  assert.ok(!arquivo.includes(String(usuarioB.email)));
+  assert.ok(!arquivo.includes(String(usuarioMulti.email)));
+
+  // Nova conta criada pelo CRUD nasce na empresa ativa, não em empresa escolhida
+  // pelo payload nem em um default global acidental.
+  const adminB = { ...adminA, empresa_id: empresaBId, empresa_sessao: empresaBId, empresas: [empresaBId] };
+  const novoUsuarioB = await createRecord(
+    RESOURCES.usuarios,
+    { nome: 'Novo usuário B', email: `novo-b-${Date.now()}@test.local`, perfil: 'operador', ativo: true },
+    adminB
+  );
+  assert.equal(Number(novoUsuarioB.empresa_id), empresaBId);
 
   // Painel, certificação e política são globais e não ficam visíveis ao admin local.
   await esperarErro(() => chamar(resumoUsuarios, reqDe({}, { user: adminA })), 403, /consolidação.*ativação explícita/i);
