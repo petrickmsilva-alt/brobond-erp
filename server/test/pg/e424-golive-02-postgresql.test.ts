@@ -1020,3 +1020,53 @@ test('E2E PG: venda presencial → pagamento → caixa → fiscal → autorizaç
   assert.ok((await contar('auditoria', 'recurso = $1', ['documentos_fiscais'])) >= 1, 'trilha fiscal');
   assert.ok((await contar('auditoria', 'recurso = $1', ['pdv_caixas'])) >= 2, 'abertura e fechamento do caixa auditados');
 });
+
+
+// ---------------------------------------------------------------------------
+// P1-01 — A venda no PDV também precisa validar o tenant do caixa E do produto.
+// Os testes acima provam o isolamento do resumo/caixa; este fecha o caminho
+// crítico de criação da venda e comprova que nada é faturado parcialmente.
+// ---------------------------------------------------------------------------
+test('P1-01 PG ADVERSARIAL: B não vende com caixa ou produto de A; A também não usa produto de B', async () => {
+  const a = await novoTenant();
+  const b = await novoTenant();
+  const caixaA = await abrirCaixa(a, 100, 'CAIXA-TENANT-A');
+  const caixaB = await abrirCaixa(b, 100, 'CAIXA-TENANT-B');
+  const produtoA = await produtoComSaldo(a, 100, 5);
+  const produtoB = await produtoComSaldo(b, 200, 5);
+
+  const vendasAntesA = await contar('vendas', 'empresa_id = $1', [a.empresaId]);
+  const vendasAntesB = await contar('vendas', 'empresa_id = $1', [b.empresaId]);
+  const pagamentosAntesA = await contar('pdv_pagamentos', 'empresa_id = $1', [a.empresaId]);
+  const pagamentosAntesB = await contar('pdv_pagamentos', 'empresa_id = $1', [b.empresaId]);
+  const movimentosAntesA = await contar('movimentacoes', 'empresa_id = $1', [a.empresaId]);
+  const movimentosAntesB = await contar('movimentacoes', 'empresa_id = $1', [b.empresaId]);
+  const lancamentosAntesA = await contar('lancamentos_financeiros', 'empresa_id = $1', [a.empresaId]);
+  const lancamentosAntesB = await contar('lancamentos_financeiros', 'empresa_id = $1', [b.empresaId]);
+  const saldoAntesA = await saldoDe(a, produtoA);
+  const saldoAntesB = await saldoDe(b, produtoB);
+
+  // B com o caixa de A; B com seu caixa e produto de A; A com seu caixa e produto de B.
+  await esperarErro(() => vender(b, caixaA.id, produtoB, [{ forma: 'dinheiro', valor: 200 }], { local_saida: produtoB.local }), 404);
+  await esperarErro(() => vender(b, caixaB.id, produtoA, [{ forma: 'dinheiro', valor: 100 }]), 404);
+  await esperarErro(() => vender(a, caixaA.id, produtoB, [{ forma: 'dinheiro', valor: 200 }]), 404);
+  await esperarErro(() => resumoDe(b, caixaA.id), 404);
+
+  assert.equal(await contar('vendas', 'empresa_id = $1', [a.empresaId]), vendasAntesA, 'nenhuma venda parcial nasceu em A');
+  assert.equal(await contar('vendas', 'empresa_id = $1', [b.empresaId]), vendasAntesB, 'nenhuma venda parcial nasceu em B');
+  assert.equal(await contar('pdv_pagamentos', 'empresa_id = $1', [a.empresaId]), pagamentosAntesA, 'nenhum pagamento parcial em A');
+  assert.equal(await contar('pdv_pagamentos', 'empresa_id = $1', [b.empresaId]), pagamentosAntesB, 'nenhum pagamento parcial em B');
+  assert.equal(await contar('movimentacoes', 'empresa_id = $1', [a.empresaId]), movimentosAntesA, 'nenhuma baixa de estoque em A');
+  assert.equal(await contar('movimentacoes', 'empresa_id = $1', [b.empresaId]), movimentosAntesB, 'nenhuma baixa de estoque em B');
+  assert.equal(await contar('lancamentos_financeiros', 'empresa_id = $1', [a.empresaId]), lancamentosAntesA, 'nenhum lançamento financeiro em A');
+  assert.equal(await contar('lancamentos_financeiros', 'empresa_id = $1', [b.empresaId]), lancamentosAntesB, 'nenhum lançamento financeiro em B');
+  assert.equal(await saldoDe(a, produtoA), saldoAntesA, 'saldo físico de A permanece intacto');
+  assert.equal(await saldoDe(b, produtoB), saldoAntesB, 'saldo físico de B permanece intacto');
+
+  const resumoA = await resumoDe(a, caixaA.id);
+  const resumoB = await resumoDe(b, caixaB.id);
+  assert.equal(Number(resumoA.total_vendido), 0);
+  assert.equal(Number(resumoB.total_vendido), 0);
+  assert.equal(Number(resumoA.esperado_em_dinheiro), 100);
+  assert.equal(Number(resumoB.esperado_em_dinheiro), 100);
+});
