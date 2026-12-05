@@ -682,6 +682,9 @@ describe('Política de senha configurável (Onda 4)', () => {
     const { POLITICA_SENHA_PADRAO, salvarPolitica } = await import('../src/politicaSenha');
     const admin = await criarComSenha('admin', 'PolAdm#1000x');
     const ator = await reauthComo(admin.row, 'PolAdm#1000x');
+    // A política global é escrita da empresa-raiz, nunca do modo consolidado.
+    ator.consolidar = false;
+    ator.empresa_sessao = 1;
 
     const rGet = mockRes();
     await obterPoliticaSenha(mockReq(ator), rGet.res);
