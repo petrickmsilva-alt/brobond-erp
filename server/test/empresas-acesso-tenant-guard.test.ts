@@ -65,6 +65,7 @@ test('administração de concessões respeita o tenant do administrador e exige 
     { ...ADMIN, empresa_id: empresaBId, empresas: [empresaBId] }
   );
   const usuarioBId = Number(usuarioB.id);
+  await s.update(RESOURCES.usuarios, usuarioBId, { empresa_id: empresaBId, pode_consolidar: false });
   await s.insert(RESOURCES.usuario_empresas, { usuario_id: usuarioBId, empresa_id: empresaBId });
   invalidarCacheEmpresas(usuarioBId);
 
