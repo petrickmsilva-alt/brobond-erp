@@ -68,8 +68,9 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
     const atorA = {
       id: usuarioA, name: 'Admin A', perfil: 'admin' as const,
       empresa_id: empresaA, empresa_sessao: empresaA, empresas: [empresaA, empresaB],
-      pode_consolidar: true, consolidar: true,
+      pode_consolidar: true, consolidar: false,
     };
+    const atorAConsolidado = { ...atorA, consolidar: true };
     const atorB = {
       id: usuarioB, name: 'Admin B', perfil: 'admin' as const,
       empresa_id: empresaB, empresa_sessao: empresaB, empresas: [empresaB],
@@ -107,9 +108,27 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
     );
 
     await assert.rejects(
-      () => negociosABCRecalcular( mockReq(atorA, { empresa_id: String(empresaB) }) as any, mockRes().res ),
+      () => negociosABCRecalcular(mockReq(atorA, { empresa_id: String(empresaB) }) as any, mockRes().res),
       (erro: any) => erro?.status === 403,
-      'mesmo um usuário consolidado não pode direcionar escrita para outra empresa'
+      'um administrador da Empresa A não pode direcionar escrita para a Empresa B'
+    );
+    await assert.rejects(
+      () => negociosABCRecalcular(mockReq(atorAConsolidado) as any, mockRes().res),
+      (erro: any) => erro?.status === 403,
+      'a visão consolidada permanece somente leitura para recálculos'
+    );
+    await assert.rejects(
+      () => negociosMargensRecalcular(mockReq(atorAConsolidado) as any, mockRes().res),
+      (erro: any) => erro?.status === 403,
+      'a visão consolidada não pode disparar recálculo de margens'
+    );
+    await assert.rejects(
+      () => negociosVendaManual(mockReq(atorAConsolidado, {}, {
+        canal: 'LOJA_FISICA', status: 'PAID',
+        itens: [{ product_id: produtoA, quantity: 1, unit_price_cents: 2000 }],
+      }) as any, mockRes().res),
+      (erro: any) => erro?.status === 403,
+      'a visão consolidada não pode registrar venda manual'
     );
 
     const opA = await pool!.query(
