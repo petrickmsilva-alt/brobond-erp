@@ -1818,9 +1818,16 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
     memoria.itens = memoria.itens.filter((i) => i.sale_id !== salesId);
     for (const item of itensValidos) {
       const itemId = `${ERP_ID_PREFIXO_ITEM}${Number(item.id)}`;
-      if (memoria.itens.some((existenteItem) => existenteItem.id === itemId && existenteItem.sale_id !== salesId)) {
-        itensRejeitados += 1;
-        continue;
+      const existenteItem = memoria.itens.find((candidato) => candidato.id === itemId && candidato.sale_id !== salesId);
+      if (existenteItem) {
+        const vendaAnterior = memoria.vendas.find((candidata) => candidata.id === existenteItem.sale_id);
+        // Um item pode ser movido entre vendas da MESMA empresa. Nunca
+        // reassociar o ID se a venda anterior pertencer a outro tenant.
+        if (!vendaAnterior || vendaAnterior.empresa_id !== Number(venda.empresa_id)) {
+          itensRejeitados += 1;
+          continue;
+        }
+        memoria.itens = memoria.itens.filter((candidato) => candidato.id !== itemId);
       }
       const produtoId = item.produto_id === null || item.produto_id === undefined ? null : Number(item.produto_id);
       const preco = Number(item.preco_unitario || 0);
@@ -2010,13 +2017,21 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
          AND EXISTS (SELECT 1 FROM sales s WHERE s.id = '${ERP_ID_PREFIXO_VENDA}' || iv.venda_id AND s.empresa_id = v.empresa_id)
          AND (iv.produto_id IS NULL OR p.empresa_id = v.empresa_id)
       ON CONFLICT (id) DO UPDATE SET
+        sale_id = EXCLUDED.sale_id,
         product_id = EXCLUDED.product_id,
         size_id = EXCLUDED.size_id,
         quantity = EXCLUDED.quantity,
         unit_price_cents = EXCLUDED.unit_price_cents,
         discount_cents = EXCLUDED.discount_cents,
         subtotal_cents = EXCLUDED.subtotal_cents
-      WHERE sale_items.sale_id = EXCLUDED.sale_id`,
+      WHERE EXISTS (
+        SELECT 1
+          FROM sales venda_anterior
+          JOIN sales venda_nova ON venda_nova.id = EXCLUDED.sale_id
+         WHERE venda_anterior.id = sale_items.sale_id
+           AND venda_anterior.id LIKE '${ERP_ID_PREFIXO_VENDA}%'
+           AND venda_anterior.empresa_id = venda_nova.empresa_id
+      )`,
       params
     );
 
