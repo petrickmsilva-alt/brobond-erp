@@ -146,9 +146,9 @@ export async function construirCupomPdvPrintIR(
   const operador = operadorId
     ? await s.findOneWhere(getResource('usuarios')!, { id: Number(operadorId) }, tx)
     : null;
-  if (operador && !(await usuarioPertenceEmpresa(Number(operador.id), escopo.empresaId, tx))) {
-    throw new HttpError(404, 'Operador não encontrado nesta empresa.');
-  }
+  const operadorNaEmpresa = operador
+    ? await usuarioPertenceEmpresa(Number(operador.id), escopo.empresaId, tx)
+    : false;
   const cliente = venda.cliente_id
     ? await s.findOneWhere(getResource('clientes')!, { id: Number(venda.cliente_id), empresa_id: escopo.empresaId }, tx)
     : null;
@@ -185,7 +185,7 @@ export async function construirCupomPdvPrintIR(
   const dataStr = dataHoraLegivel(venda.criado_em || venda.data);
   if (dataStr) blocks.push({ kind: 'kv', label: 'Data/Hora', value: dataStr });
   if (caixa?.numero) blocks.push({ kind: 'kv', label: 'Caixa / Terminal', value: String(caixa.numero) });
-  if (operador?.nome) blocks.push({ kind: 'kv', label: 'Operador', value: String(operador.nome) });
+  if (operadorNaEmpresa && operador?.nome) blocks.push({ kind: 'kv', label: 'Operador', value: String(operador.nome) });
   if (venda.local_saida) blocks.push({ kind: 'kv', label: 'Local', value: String(venda.local_saida) });
 
   // Cliente — omite silenciosamente se for o consumidor padrão anônimo sem CPF
@@ -864,9 +864,9 @@ export async function construirOrdemProducaoPrintIR(
   const responsavel = ordem.responsavel_id
     ? await s.findOneWhere(getResource('usuarios')!, { id: Number(ordem.responsavel_id) }, tx)
     : null;
-  if (responsavel && !(await usuarioPertenceEmpresa(Number(responsavel.id), escopo.empresaId, tx))) {
-    throw new HttpError(404, 'Responsável não encontrado nesta empresa.');
-  }
+  const responsavelNaEmpresa = responsavel
+    ? await usuarioPertenceEmpresa(Number(responsavel.id), escopo.empresaId, tx)
+    : false;
 
   const titulo = `ORDEM DE PRODUÇÃO #${ordem.id}`;
   const blocks: PrintBlock[] = [
@@ -882,7 +882,7 @@ export async function construirOrdemProducaoPrintIR(
   if (ordem.inicio) blocks.push({ kind: 'kv', label: 'Início', value: dataHoraLegivel(ordem.inicio) });
   if (ordem.previsao) blocks.push({ kind: 'kv', label: 'Previsão', value: dataHoraLegivel(ordem.previsao) });
   if (ordem.faccao) blocks.push({ kind: 'kv', label: 'Facção / Oficina', value: String(ordem.faccao) });
-  if (responsavel?.nome) blocks.push({ kind: 'kv', label: 'Responsável', value: String(responsavel.nome) });
+  if (responsavelNaEmpresa && responsavel?.nome) blocks.push({ kind: 'kv', label: 'Responsável', value: String(responsavel.nome) });
 
   if (itensRes.rows.length > 0) {
     blocks.push({ kind: 'separator' });
