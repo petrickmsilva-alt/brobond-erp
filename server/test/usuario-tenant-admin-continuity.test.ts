@@ -65,6 +65,10 @@ test('administrador-raiz expirado não conta como substituto de escrita', async 
 test('administrador com acesso expirado não conta como substituto elegível', async () => {
   await garantirAdmin();
   const store = getStore();
+  const adminBase = await store.findOneWhere(RESOURCES.usuarios, { email: 'admin-p1@brobond.test' });
+  assert.ok(adminBase);
+  const consolidacaoOriginal = adminBase.pode_consolidar ?? false;
+  await store.update(RESOURCES.usuarios, Number(adminBase.id), { pode_consolidar: false });
   const alvo = await novoAdmin(true);
   const expirado = await novoAdmin(true, { acesso_expira_em: new Date(Date.now() - 60_000).toISOString() });
   try {
@@ -75,12 +79,17 @@ test('administrador com acesso expirado não conta como substituto elegível', a
   } finally {
     await store.remove(RESOURCES.usuarios, Number(alvo.id)).catch(() => undefined);
     await store.remove(RESOURCES.usuarios, Number(expirado.id)).catch(() => undefined);
+    await store.update(RESOURCES.usuarios, Number(adminBase.id), { pode_consolidar: consolidacaoOriginal });
   }
 });
 
 test('a continuidade revalida o alvo depois do lock, ignorando snapshot obsoleto', async () => {
   await garantirAdmin();
   const store = getStore();
+  const adminBase = await store.findOneWhere(RESOURCES.usuarios, { email: 'admin-p1@brobond.test' });
+  assert.ok(adminBase);
+  const consolidacaoOriginal = adminBase.pode_consolidar ?? false;
+  await store.update(RESOURCES.usuarios, Number(adminBase.id), { pode_consolidar: false });
   const alvo = await novoAdmin(false);
   const expirado = await novoAdmin(true, { acesso_expira_em: new Date(Date.now() - 60_000).toISOString() });
   const snapshotAntigo = { ...alvo };
@@ -94,5 +103,6 @@ test('a continuidade revalida o alvo depois do lock, ignorando snapshot obsoleto
   } finally {
     await store.remove(RESOURCES.usuarios, Number(alvo.id)).catch(() => undefined);
     await store.remove(RESOURCES.usuarios, Number(expirado.id)).catch(() => undefined);
+    await store.update(RESOURCES.usuarios, Number(adminBase.id), { pode_consolidar: consolidacaoOriginal });
   }
 });
