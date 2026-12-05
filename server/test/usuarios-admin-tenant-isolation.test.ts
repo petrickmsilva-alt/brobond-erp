@@ -278,6 +278,9 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
     assert.equal(retryGlobal.status, 403, 'admin local não dispara retry global de webhooks');
     const configGlobal = await call(obterEnderecoPublico, req(atorA));
     assert.equal(configGlobal.status, 403, 'admin local não consulta configuração global e contagem global de convites');
+    const configConsolidada = await call(obterEnderecoPublico, req(atorConsolidadoB));
+    assert.equal(configConsolidada.status, 200, 'admin consolidado pode consultar a configuração global');
+    assert.equal(configConsolidada.body.pode_alterar, true, 'a API devolve permissão autoritativa para habilitar a edição');
 
     const resumo = await call(resumoUsuarios, req(atorA));
     assert.equal(resumo.status, 200);
