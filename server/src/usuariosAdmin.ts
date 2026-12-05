@@ -335,15 +335,18 @@ export async function exigirAdminSobreUsuario(actor: { perfil: string; empresa_i
   const todasPermitidas = empresas.every((id) => podeAcessarEmpresa(actor as any, id));
   const atravessaEmpresas = empresas.some((id) => id !== escopo.empresaId);
   const adminGrupo = escopo.adminGrupo === true;
+  if (!todasPermitidas) {
+    // 404 evita confirmar a existência de uma conta fora do escopo autorizado.
+    throw new HttpError(404, 'Usuário não encontrado.');
+  }
+  if (atravessaEmpresas && !escopo.consolidado && !adminGrupo) {
+    throw new HttpError(403, 'A consulta cross-tenant exige ativação explícita da visão consolidada; escritas exigem administrador de grupo.');
+  }
   if (row.pode_consolidar === true && !escopo.consolidado && !adminGrupo) {
     throw new HttpError(403, 'Conta com privilégio de consolidação exige administrador de grupo para consulta.');
   }
   if (escopo.consolidado && modo === 'escrita') {
     throw new HttpError(403, 'A visão consolidada é somente leitura. Alterações em identidades exigem autorização de escrita específica.');
-  }
-  if (!todasPermitidas || (atravessaEmpresas && !escopo.consolidado && !adminGrupo)) {
-    // 404 evita confirmar a existência de uma conta fora do escopo autorizado.
-    throw new HttpError(404, 'Usuário não encontrado.');
   }
   if ((atravessaEmpresas || row.pode_consolidar === true) && modo === 'escrita' && !adminGrupo) {
     // A visão consolidada não concede autoridade para alterar identidade,
