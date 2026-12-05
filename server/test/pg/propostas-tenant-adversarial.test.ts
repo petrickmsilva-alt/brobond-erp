@@ -166,10 +166,10 @@ test('Propostas PostgreSQL adversarial: leitura, workflow, subitens e conversão
     assert.equal(Number(vendas.rows[0].n), 0, 'nenhuma tentativa cross-tenant criou pedido');
   } finally {
     if (empresas.length) {
-      await query('DELETE FROM itens_venda WHERE venda_id IN (SELECT id FROM vendas WHERE proposta_id = ANY($1::int[]))', [propostaIds]);
-      await query('DELETE FROM vendas WHERE proposta_id = ANY($1::int[])', [propostaIds]);
-      await query('DELETE FROM proposta_itens WHERE proposta_id = ANY($1::int[])', [propostaIds]);
-      await query('DELETE FROM proposta_eventos WHERE proposta_id = ANY($1::int[])', [propostaIds]);
+      await query('DELETE FROM itens_venda WHERE venda_id IN (SELECT id FROM vendas WHERE empresa_id = ANY($1::int[]))', [empresas]);
+      await query('DELETE FROM vendas WHERE empresa_id = ANY($1::int[])', [empresas]);
+      await query('DELETE FROM proposta_itens WHERE empresa_id = ANY($1::int[])', [empresas]);
+      await query('DELETE FROM proposta_eventos WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM auditoria WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM propostas WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM clientes WHERE empresa_id = ANY($1::int[])', [empresas]);
