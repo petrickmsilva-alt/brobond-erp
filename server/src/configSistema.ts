@@ -73,7 +73,7 @@ export async function obterEnderecoPublico(req: Request, res: Response) {
   res.json({
     status,
     convitesPendentes: await contarConvitesPendentes(),
-    pode_alterar: padrao === 1 && escopo.empresaId === 1,
+    pode_alterar: padrao === 1 && escopo.empresaId === 1 && !escopo.consolidado,
     /** true quando o valor do ambiente está OK e o do banco é redundante. */
     ambienteValido: Boolean(status.doAmbiente) && !status.appUrlIgnorada,
   });
