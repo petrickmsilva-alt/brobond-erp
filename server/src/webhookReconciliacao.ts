@@ -158,13 +158,18 @@ async function contarWebhooksSaidaLegados(): Promise<number> {
  */
 export async function reconciliarWebhooksLegados(req: Request, res: Response) {
   const actor = currentUser(req);
-  // Defesa em profundidade: a rota vive sob /api/admin (requireAuth +
-  // requireRole('admin')), mas a checagem local garante que uma futura mudança
-  // na ordem de montagem não reabra a escrita entre empresas.
-  if (!actor || actor.perfil !== 'admin' || !escopoDoAtor(actor as any).consolidado) {
-    throw new HttpError(403, 'A reconciliação global de webhooks exige administrador com consolidação explicitamente ativada.');
-  }
+  // Dry-run é leitura global; aplicação modifica eventos e exige o admin raiz.
   const aplicar = req.body?.aplicar === true;
+  const escopo = actor ? escopoDoAtor(actor as any) : null;
+  const padrao = Number(actor?.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
+  if (!actor || actor.perfil !== 'admin') throw new HttpError(403, 'Apenas administradores.');
+  if (aplicar) {
+    if (padrao !== 1 || escopo?.empresaId !== 1 || escopo.consolidado) {
+      throw new HttpError(403, 'A aplicação global exige administrador da empresa-raiz, sem modo de consolidação.');
+    }
+  } else if (!escopo?.consolidado) {
+    throw new HttpError(403, 'A reconciliação global em modo de leitura exige consolidação explicitamente ativada.');
+  }
   if (aplicar && req.body?.confirmar !== CONFIRMACAO_RECONCILIACAO) {
     throw new HttpError(400, `Confirmação explícita ausente: envie {"aplicar":true,"confirmar":"${CONFIRMACAO_RECONCILIACAO}"}.`);
   }
