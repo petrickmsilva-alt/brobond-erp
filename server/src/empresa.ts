@@ -39,6 +39,8 @@ export type EscopoEmpresa = {
   consolidado: boolean;
   /** Empresas que o ator pode acessar. */
   permitidas: number[];
+  /** Autoridade de escrita de grupo: admin da empresa-raiz, fora da consolidação. */
+  adminGrupo?: boolean;
   /**
    * A06-14 — CARTEIRA do ator. Quando o usuário é um REPRESENTANTE (vinculado a
    * `representantes.usuario_id`), este é o id do representante dele e as
@@ -96,10 +98,11 @@ export function escopoDoAtor(actor: AtorEmpresa | null | undefined): EscopoEmpre
   const empresaId = selecionada > 0 && permitidas.includes(selecionada) ? selecionada : padrao;
 
   const consolidado = actor.consolidar === true && actor.pode_consolidar === true;
+  const adminGrupo = actor.perfil === 'admin' && padrao === EMPRESA_PADRAO && empresaId === EMPRESA_PADRAO && !consolidado;
   // A06-14: a carteira do ator só restringe quando o usuário é um REPRESENTANTE.
   // Admin/gerente (e o operador de backoffice sem vínculo) veem a empresa inteira.
   const carteira = consolidado || perfilSemCarteira(actor.perfil) ? null : idCarteiraValido(actor.carteira);
-  return { empresaId, consolidado, permitidas, carteira };
+  return { empresaId, consolidado, permitidas, adminGrupo, carteira };
 }
 
 /** Perfis de GESTÃO que nunca são restritos pela própria carteira. */

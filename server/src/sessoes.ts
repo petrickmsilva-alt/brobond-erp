@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import type { Request } from 'express';
 import { limparFilaImpressaoPeriodica } from './printJobs';
 import { getStore } from './services';
-import type { Sessao } from './store';
+import type { Sessao, Tx } from './store';
 
 /** TTL padrão da sessão: 8 h (ou 30 dias com "Lembrar-me"). */
 export const SESSAO_TTL_MS = 8 * 3600_000;
@@ -51,8 +51,8 @@ export function sessaoValida(s: Sessao | null | undefined): boolean {
 }
 
 /** Revoga todas as sessões ativas do usuário, preservando a atual se pedido. */
-export async function revogarTodas(usuarioId: number, exceto?: string): Promise<number> {
-  return getStore().revogarSessoes(usuarioId, exceto);
+export async function revogarTodas(usuarioId: number, exceto?: string, tx?: Tx): Promise<number> {
+  return getStore().revogarSessoes(usuarioId, exceto, tx);
 }
 
 /** Sessões ativas do usuário (mais recentes primeiro). */

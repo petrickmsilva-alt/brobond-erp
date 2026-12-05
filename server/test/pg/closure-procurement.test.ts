@@ -110,6 +110,9 @@ test('PG compras: alçada por vínculo, bloqueio de bypass e recebimento aprovad
   const params = { id: managerId, empresaId: f.company };
   await assert.rejects(() => configurarAlcadaCompra(reqDe({ limite_aprovacao_compra: 100 }, { params, user: manager }), resFake().res), (e: any) => e.status === 403);
   await assert.rejects(() => configurarAlcadaCompra(reqDe({ limite_aprovacao_compra: 100 }, { params, user: other.actor }), resFake().res), (e: any) => e.status === 404);
+  // A alteração da alçada é permitida após remover o vínculo externo do gerente;
+  // o admin local não pode administrar uma identidade ainda compartilhada com B.
+  await q.query('DELETE FROM usuario_empresas WHERE usuario_id=$1 AND empresa_id=$2', [managerId, other.company]);
   await configurarAlcadaCompra(reqDe({ limite_aprovacao_compra: 30 }, { params, user: f.actor }), resFake().res);
   const approved = await call(compras.aprovarCompra, f, {}, purchase, manager); assert.equal(approved.body.status, 'aprovado');
   assert.equal(Number(approved.body.total), 30, 'total foi recalculado a partir de todas as linhas');

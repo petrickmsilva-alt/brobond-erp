@@ -303,7 +303,7 @@ export interface Store {
   hasSessionReauth(usuarioId: number, sid: string): Promise<boolean>;
   consumeMfaBackupCode(usuarioId: number, hash: string): Promise<number | null>;
   /** Revoga todas as sessões ativas do usuário; `exceto` preserva a sessão atual. */
-  revogarSessoes(usuarioId: number, exceto?: string): Promise<number>;
+  revogarSessoes(usuarioId: number, exceto?: string, tx?: Tx): Promise<number>;
   /** Remove sessões encerradas há mais de 7 dias (limpeza). */
   limparSessoesEncerradas(): Promise<void>;
 

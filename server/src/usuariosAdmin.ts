@@ -14,10 +14,11 @@
 import type { Request, Response } from 'express';
 import { randomInt } from 'node:crypto';
 import { HttpError } from './errors';
-import { empresaDoAtorAudit, empresaExplicitaAudit } from './empresa';
+import { empresaDoAtorAudit, empresaExplicitaAudit, escopoDoAtor, podeAcessarEmpresa } from './empresa';
 import { limparToken } from './validate';
 import { currentUser, exigirReautenticacao, hashPassword, hashResetToken, gerarResetToken, validarSenhaNova, invalidateUserCache, clientIp, contaBloqueada, sidAtual } from './auth';
-import { getStore } from './services';
+import { filtrarUsuariosNoEscopo, getStore } from './services';
+import { empresasDoUsuarioEstrito } from './empresasAcesso';
 import { RESOURCES } from './resources';
 import { blocoLinkEmail, corpoEmail, escaparHtml, enviarEmail } from './mail';
 import { avisarOrigemIndefinida, linkPublicoAsync, urlAbsoluta } from './urlPublica';
@@ -27,6 +28,7 @@ import { exigirRateLimit, registrarFalha } from './security';
 import { obterPolitica, validarSenhaUsuario, vencimentoSenha } from './politicaSenha';
 import { enviarArquivo, type ColunaExport } from './export';
 import { diaISO } from './utils';
+import { exigirPreservarAdministradoresGlobais, administradorElegivelParaContinuidade } from './usuarioTenant';
 
 const CONVITE_TTL_HORAS = Number(process.env.INVITE_TTL_HOURS) || 48;
 
@@ -198,6 +200,7 @@ export async function reenviarConvite(req: Request, res: Response) {
   const store = getStore();
   const row = await store.findOneWhere(RESOURCES.usuarios, { id: Number(req.params.id) });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, row);
   if (row.senha_hash) throw new HttpError(409, 'Este usuário já definiu a senha. Use "Gerar senha temporária" para redefinir o acesso.');
   const convite = await gerarConvite(row, actor, undefined, req);
   if (convite.entregue) notificar('usuario.convite_enviado', dadosConta(row, actor), actor);
@@ -217,6 +220,7 @@ export async function senhaTemporaria(req: Request, res: Response) {
   const store = getStore();
   const row = await store.findOneWhere(RESOURCES.usuarios, { id: Number(req.params.id) });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, row);
   if (row.ativo === false) throw new HttpError(409, 'Usuário desativado: reative-o antes de gerar uma senha temporária.');
   if (Number(row.id) === Number(actor.id)) throw new HttpError(400, 'Use "Trocar senha" nas Configurações para a sua própria senha.');
 
@@ -289,6 +293,71 @@ function exigirAdmin(actor: { perfil: string }, acao: string): void {
   if (actor.perfil !== 'admin') throw new HttpError(403, `Apenas administradores ${acao}.`);
 }
 
+/** Dados e rotinas globais de usuários exigem administrador de grupo. */
+function exigirAdminRelatorio(actor: { perfil: string }, acao: string): void {
+  exigirAdmin(actor, acao);
+}
+
+function exigirAdminGlobal(actor: { perfil: string }, acao: string): void {
+  exigirAdmin(actor, acao);
+  const escopo = escopoDoAtor(actor as any);
+  if (!escopo.consolidado && !escopo.adminGrupo) {
+    throw new HttpError(403, 'Esta operação global exige consolidação autorizada ou administrador da empresa-raiz.');
+  }
+}
+
+/**
+ * Escritas globais não podem ser autorizadas pelo privilégio de consolidação:
+ * `pode_consolidar` é deliberadamente somente leitura. Até existir uma
+ * capacidade explícita de administração do grupo, a política global só pode
+ * ser alterada por administrador operando na empresa-raiz, sem consolidação.
+ */
+export function exigirAdminGrupoEscrita(actor: { perfil: string; empresa_id?: number; empresa_sessao?: number | null; consolidar?: boolean }, acao: string): void {
+  exigirAdmin(actor, acao);
+  const escopo = escopoDoAtor(actor as any);
+  const empresaPadrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
+  if (empresaPadrao !== 1 || escopo.empresaId !== 1 || escopo.consolidado) {
+    throw new HttpError(403, 'A consolidação é somente leitura. Esta alteração global exige administrador da empresa-raiz, com a empresa-raiz ativa.');
+  }
+}
+
+/**
+ * A conta de usuário é global ao grupo, mesmo quando possui empresa padrão.
+ * Um admin local só administra contas restritas à sua empresa ativa. Se o
+ * usuário possui vínculos com outras empresas, a escrita exige administrador
+ * da empresa-raiz, empresa-raiz ativa e autorização para TODAS as empresas do
+ * usuário. A consolidação continua sendo somente leitura. Isso protege sessões,
+ * MFA, credenciais e ciclo de vida compartilhados.
+ */
+export async function exigirAdminSobreUsuario(actor: { perfil: string; empresa_id?: number; empresa_sessao?: number | null }, row: Record<string, any>, modo: 'leitura' | 'escrita' = 'escrita'): Promise<void> {
+  const empresaPadrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : 1;
+  const empresas = await empresasDoUsuarioEstrito(Number(row.id), empresaPadrao);
+  const escopo = escopoDoAtor(actor as any);
+  const todasPermitidas = empresas.every((id) => podeAcessarEmpresa(actor as any, id));
+  const atravessaEmpresas = empresas.some((id) => id !== escopo.empresaId);
+  const adminGrupo = escopo.adminGrupo === true;
+  if (!todasPermitidas) {
+    // 404 evita confirmar a existência de uma conta fora do escopo autorizado.
+    throw new HttpError(404, 'Usuário não encontrado.');
+  }
+  if (atravessaEmpresas && !escopo.consolidado && !adminGrupo) {
+    // A resposta deve ser indistinguível de um ID inexistente quando a
+    // identidade compartilhada não está visível na visão consolidada.
+    throw new HttpError(404, 'Usuário não encontrado.');
+  }
+  if (row.pode_consolidar === true && !escopo.consolidado && !adminGrupo) {
+    throw new HttpError(403, 'Conta com privilégio de consolidação exige administrador de grupo para consulta.');
+  }
+  if (escopo.consolidado && modo === 'escrita') {
+    throw new HttpError(403, 'A consolidação é somente leitura. A visão consolidada é somente leitura para alterações em identidades.');
+  }
+  if ((atravessaEmpresas || row.pode_consolidar === true) && modo === 'escrita' && !adminGrupo) {
+    // A visão consolidada não concede autoridade para alterar identidade,
+    // credenciais, MFA, sessões ou ciclo de vida compartilhados entre tenants.
+    throw new HttpError(403, 'A consolidação é somente leitura. A administração desta conta exige uma autorização de escrita de grupo.');
+  }
+}
+
 function parseIdParam(req: Request): number {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, 'ID de usuário inválido.');
@@ -301,17 +370,36 @@ function parseIdParam(req: Request): number {
  * acessos vencidos/a vencer, contas paradas). Tudo calculado sobre a lista
  * completa — a tabela de usuários é pequena (< milhares) em qualquer ERP.
  */
+async function listarUsuariosNoEscopo(actor: { perfil: string; empresa_id?: number; empresa_sessao?: number | null; empresas?: number[]; pode_consolidar?: boolean; consolidar?: boolean }, tx?: any): Promise<Record<string, any>[]> {
+  const store = getStore();
+  const pageSize = 5000;
+  const primeira = await store.list(RESOURCES.usuarios, { page: 1, pageSize, sort: 'nome', dir: 'asc' }, tx);
+  const candidatos = [...primeira.rows];
+  const total = Number(primeira.total);
+  if (!Number.isSafeInteger(total) || total < candidatos.length) {
+    throw new HttpError(503, 'Não foi possível confirmar a lista completa de usuários autorizados.');
+  }
+  const paginas = Math.ceil(total / pageSize);
+  for (let page = 2; page <= paginas; page += 1) {
+    const proxima = await store.list(RESOURCES.usuarios, { page, pageSize, sort: 'nome', dir: 'asc' }, tx);
+    if (Number(proxima.total) !== total || !proxima.rows.length) {
+      throw new HttpError(503, 'A lista de usuários mudou durante a leitura consolidada. Tente novamente.');
+    }
+    candidatos.push(...proxima.rows);
+  }
+  return await filtrarUsuariosNoEscopo(candidatos, escopoDoAtor(actor as any));
+}
+
 export async function resumoUsuarios(req: Request, res: Response) {
   const actor = currentUser(req);
-  exigirAdmin(actor, 'veem o resumo de usuários.');
+  exigirAdminRelatorio(actor, 'veem o resumo de usuários da empresa autorizada.');
   const store = getStore();
   const agora = Date.now();
   const hoje = new Date().toISOString().slice(0, 10);
   const ha30d = agora - 30 * 24 * 3600_000;
   const em7d = agora + 7 * 24 * 3600_000;
 
-  const todos = await store.list(RESOURCES.usuarios, { page: 1, pageSize: 5000, sort: 'nome', dir: 'asc' });
-  const rows = todos.rows;
+  const rows = await listarUsuariosNoEscopo(actor);
   const politica = await obterPolitica();
 
   const t = {
@@ -404,19 +492,26 @@ export async function resumoUsuarios(req: Request, res: Response) {
   }
   const porDia = new Map(serie_logins_7d.map((d) => [d.dia, d]));
   try {
-    const [ok, falhas] = await Promise.all([
-      store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login' } }),
-      store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login_falha' } }),
-    ]);
-    for (const e of ok.rows) {
-      const b = porDia.get(diaISO(e.data));
-      if (b) b.logins++;
-    }
+    const escopo = escopoDoAtor(actor as any);
+    const empresasResumo = escopo.adminGrupo || escopo.consolidado ? escopo.permitidas : [escopo.empresaId];
+    const eventos = await Promise.all(empresasResumo.map(async (empresaId) => {
+      const [ok, falhas] = await Promise.all([
+        store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login', empresa_id: empresaId } }),
+        store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login_falha', empresa_id: empresaId } }),
+      ]);
+      return { ok: ok.rows, falhas: falhas.rows };
+    }));
     let f24 = 0;
-    for (const e of falhas.rows) {
-      const b = porDia.get(diaISO(e.data));
-      if (b) b.falhas++;
-      if (agora - new Date(String(e.data)).getTime() < 86400000) f24++;
+    for (const lote of eventos) {
+      for (const e of lote.ok) {
+        const b = porDia.get(diaISO(e.data));
+        if (b) b.logins++;
+      }
+      for (const e of lote.falhas) {
+        const b = porDia.get(diaISO(e.data));
+        if (b) b.falhas++;
+        if (agora - new Date(String(e.data)).getTime() < 86400000) f24++;
+      }
     }
     t.falhas_24h = f24;
   } catch { /* gráfico vazio não pode quebrar o painel */ }
@@ -439,20 +534,46 @@ export async function atividadeUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, row, 'leitura');
   const vencSenha = vencimentoSenha(row, await obterPolitica());
 
-  const [sessoes, historico, acessos, acessosAmplos] = await Promise.all([
+  const escopoAuditoria = escopoDoAtor(actor);
+  const empresasAuditoriaBase = escopoAuditoria.consolidado || escopoAuditoria.adminGrupo
+    ? escopoAuditoria.permitidas
+    : [escopoAuditoria.empresaId];
+  const empresasAuditoria = [...new Set(empresasAuditoriaBase)]
+    .filter((empresaId) => Number.isSafeInteger(Number(empresaId)) && Number(empresaId) > 0);
+  if (!empresasAuditoria.length) empresasAuditoria.push(escopoAuditoria.empresaId);
+  const [sessoes, consultasAuditoria] = await Promise.all([
     store.listSessoesAtivas(id).catch((): never[] => []),
-    store.list(RESOURCES.auditoria, { page: 1, pageSize: 50, sort: 'data', dir: 'desc', filter: { recurso: 'usuarios', registro_id: id } }).catch(() => ({ rows: [], total: 0 })),
-    store.list(RESOURCES.auditoria, { page: 1, pageSize: 20, sort: 'data', dir: 'desc', filter: { usuario_id: id, acao: 'login' } }).catch(() => ({ rows: [], total: 0 })),
-    store.list(RESOURCES.auditoria, { page: 1, pageSize: 500, sort: 'data', dir: 'desc', filter: { usuario_id: id } }).catch(() => ({ rows: [], total: 0 })),
+    Promise.all(empresasAuditoria.map(async (empresaId) => {
+      const [historicoEmpresa, acessosEmpresa, acessosAmplosEmpresa] = await Promise.all([
+        store.list(RESOURCES.auditoria, { page: 1, pageSize: 50, sort: 'data', dir: 'desc', filter: { recurso: 'usuarios', registro_id: id, empresa_id: empresaId } }).catch(() => ({ rows: [], total: 0 })),
+        store.list(RESOURCES.auditoria, { page: 1, pageSize: 20, sort: 'data', dir: 'desc', filter: { usuario_id: id, acao: 'login', empresa_id: empresaId } }).catch(() => ({ rows: [], total: 0 })),
+        store.list(RESOURCES.auditoria, { page: 1, pageSize: 500, sort: 'data', dir: 'desc', filter: { usuario_id: id, empresa_id: empresaId } }).catch(() => ({ rows: [], total: 0 })),
+      ]);
+      return { historicoEmpresa, acessosEmpresa, acessosAmplosEmpresa };
+    })),
   ]);
+  const instanteAuditoria = (valor: unknown): number =>
+    valor instanceof Date ? valor.getTime() : new Date(String(valor || 0)).getTime();
+  const ordenarAuditoria = (a: Record<string, any>, b: Record<string, any>) =>
+    instanteAuditoria(b.data) - instanteAuditoria(a.data);
+  const historicoRows = consultasAuditoria.flatMap((c) => c.historicoEmpresa.rows || []).sort(ordenarAuditoria);
+  const acessosRows = consultasAuditoria.flatMap((c) => c.acessosEmpresa.rows || []).sort(ordenarAuditoria);
+  const acessosAmplosRows = consultasAuditoria.flatMap((c) => c.acessosAmplosEmpresa.rows || []).sort(ordenarAuditoria);
+  const historico = { rows: historicoRows.slice(0, 50), total: consultasAuditoria.reduce((n, c) => n + Number(c.historicoEmpresa.total || 0), 0) };
+  const acessos = { rows: acessosRows.slice(0, 20), total: consultasAuditoria.reduce((n, c) => n + Number(c.acessosEmpresa.total || 0), 0) };
+  const acessosAmplos = { rows: acessosAmplosRows.slice(0, 500), total: consultasAuditoria.reduce((n, c) => n + Number(c.acessosAmplosEmpresa.total || 0), 0) };
 
   let criador: { id: number; nome: string; email: string } | null = null;
   if (row.criado_por) {
     try {
       const c = await store.findOneWhere(RESOURCES.usuarios, { id: Number(row.criado_por) });
-      if (c) criador = { id: Number(c.id), nome: String(c.nome || ''), email: String(c.email || '') };
+      if (c) {
+        await exigirAdminSobreUsuario(actor, c, 'leitura');
+        criador = { id: Number(c.id), nome: String(c.nome || ''), email: String(c.email || '') };
+      }
     } catch { /* indiferente */ }
   }
 
@@ -499,6 +620,7 @@ export async function sessoesUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, row, 'leitura');
   const sessoes = await store.listSessoesAtivas(id);
   res.json({
     usuario: { id: Number(row.id), nome: String(row.nome || ''), email: String(row.email || '') },
@@ -520,24 +642,27 @@ export async function desativarUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, row);
   if (Number(row.id) === Number(actor.id)) throw new HttpError(400, 'Você não pode desativar o seu próprio usuário.');
   if (row.ativo === false) throw new HttpError(400, 'Este usuário já está desativado.');
   const motivo = String(req.body?.motivo ?? '').trim().slice(0, 300);
   if (!motivo) throw new HttpError(400, 'Informe o motivo da desativação.', { motivo: 'Campo obrigatório' });
 
-  if (row.perfil === 'admin') {
-    const lista = await store.list(RESOURCES.usuarios, { page: 1, pageSize: 1000, filter: { perfil: 'admin', ativo: true } });
-    const outros = lista.rows.filter((u: Record<string, any>) => Number(u.id) !== Number(row.id));
-    if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo. Cadastre outro administrador antes.');
-  }
-
-  const versao = Number(row.token_versao || 0) + 1;
-  await store.update(RESOURCES.usuarios, id, {
+  const patchDesativacao = {
     ativo: false,
     desativado_por: actor.name,
     desativado_em: new Date().toISOString(),
     desativado_motivo: motivo,
-    token_versao: versao,
+    token_versao: Number(row.token_versao || 0) + 1,
+  };
+  await store.transaction(async (tx) => {
+    await exigirPreservarAdministradoresGlobais(store, row, patchDesativacao, tx);
+    if (row.perfil === 'admin' && administradorElegivelParaContinuidade(row)) {
+      const lista = await listarUsuariosNoEscopo(actor, tx);
+      const outros = lista.filter((u) => Number(u.id) !== Number(row.id) && administradorElegivelParaContinuidade(u));
+      if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
+    }
+    await store.update(RESOURCES.usuarios, id, patchDesativacao, tx);
   });
   const sessoes = await revogarTodas(id);
   await store.audit({
@@ -568,6 +693,7 @@ export async function ativarUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, row);
   if (row.ativo !== false) throw new HttpError(400, 'Este usuário já está ativo.');
 
   await store.update(RESOURCES.usuarios, id, {
@@ -611,6 +737,7 @@ export async function desbloquearUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, row);
   if (!contaBloqueada(row) && !Number(row.tentativas_falhas || 0)) throw new HttpError(400, 'Este usuário não está bloqueado.');
 
   const eraManual = row.bloqueio_manual === true;
@@ -649,6 +776,7 @@ export async function bloquearUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, row);
   if (Number(row.id) === Number(actor.id)) throw new HttpError(400, 'Você não pode bloquear o seu próprio acesso.');
   if (row.ativo === false) throw new HttpError(400, 'Este usuário já está desativado.');
   if (contaBloqueada(row)) throw new HttpError(400, 'Este usuário já está bloqueado.');
@@ -663,17 +791,25 @@ export async function bloquearUsuario(req: Request, res: Response) {
   const patch: Record<string, unknown> = { motivo_bloqueio: motivo };
   if (duracao === null) patch.bloqueio_manual = true;
   else patch.bloqueado_ate = new Date(Date.now() + duracao * 60_000).toISOString();
-  await store.update(RESOURCES.usuarios, id, patch);
   const prazo = duracao === null ? 'sem prazo (até desbloqueio manual)' : `por ${duracao >= 1440 ? `${Math.round(duracao / 1440)} dia(s)` : duracao >= 60 ? `${Math.round(duracao / 60)} hora(s)` : `${duracao} minuto(s)`}`;
-  await store.audit({
-    usuario_id: actor.id,
-    usuario: actor.name,
-    acao: 'bloqueio',
-    recurso: 'usuarios',
-    registro_id: id,
-    descricao: `${String(row.nome || row.email)} BLOQUEADO por ${actor.name} ${prazo} — motivo: ${motivo}`,
-    dados: { motivo, duracao_minutos: duracao, manual: duracao === null },
-    empresa_id: empresaDoAtorAudit(actor),
+  await store.transaction(async (tx) => {
+    await exigirPreservarAdministradoresGlobais(store, row, patch, tx);
+    if (row.perfil === 'admin' && administradorElegivelParaContinuidade(row) && !administradorElegivelParaContinuidade({ ...row, ...patch })) {
+      const lista = await listarUsuariosNoEscopo(actor, tx);
+      const outros = lista.filter((u) => Number(u.id) !== Number(row.id) && administradorElegivelParaContinuidade(u));
+      if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
+    }
+    await store.update(RESOURCES.usuarios, id, patch, tx);
+    await store.audit({
+      usuario_id: actor.id,
+      usuario: actor.name,
+      acao: 'bloqueio',
+      recurso: 'usuarios',
+      registro_id: id,
+      descricao: `${String(row.nome || row.email)} BLOQUEADO por ${actor.name} ${prazo} — motivo: ${motivo}`,
+      dados: { motivo, duracao_minutos: duracao, manual: duracao === null },
+      empresa_id: empresaDoAtorAudit(actor),
+    }, tx);
   });
   invalidateUserCache(id);
   notificar('usuario.bloqueado', dadosConta(row, actor, { motivo, manual: duracao === null, duracao_minutos: duracao }), actor);
@@ -693,6 +829,7 @@ export async function encerrarSessoesUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, row);
   if (Number(row.id) === Number(actor.id)) throw new HttpError(400, 'Para a sua própria conta, use Configurações → Sessões e dispositivos.');
 
   const sessoes = await revogarTodas(id);
@@ -723,6 +860,7 @@ export async function forcarTrocaSenha(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, row);
   if (row.ativo === false) throw new HttpError(409, 'Usuário desativado: reative-o antes de forçar a troca de senha.');
   if (!row.senha_definida_em) throw new HttpError(409, 'Convite pendente: reenvie o convite em vez de forçar a troca.');
   if (row.trocar_senha === true) throw new HttpError(400, 'A troca de senha já está marcada para este usuário.');
@@ -754,6 +892,7 @@ export async function revogarSessaoUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, row);
   const sid = String(req.params.sid || '');
   const sessao = await store.getSessao(sid);
   if (!sessao || Number(sessao.usuario_id) !== id) throw new HttpError(404, 'Sessão não encontrada.');
@@ -782,6 +921,7 @@ export async function resetarMfaUsuario(req: Request, res: Response) {
   const store = getStore();
   const row = await store.findOneWhere(RESOURCES.usuarios, { id: Number(req.params.id) });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, row);
   if (!row.mfa_ativado_em && !row.mfa_secret) throw new HttpError(400, 'Este usuário não possui MFA configurado.');
   await store.update(RESOURCES.usuarios, Number(row.id), { mfa_secret: null, mfa_ativado_em: null, mfa_backup_hashes: null });
   const sessoes = await revogarTodas(Number(row.id));
@@ -811,15 +951,19 @@ export async function politicaSenhaPublica(_req: Request, res: Response) {
 
 /** GET /api/usuarios/politica-senha — política completa (admin). */
 export async function obterPoliticaSenha(req: Request, res: Response) {
-  exigirAdmin(currentUser(req), 'veem a política de senha.');
+  const actor = currentUser(req);
+  exigirAdminGlobal(actor, 'veem a política global de senha.');
+  const escopo = escopoDoAtor(actor as any);
+  const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
+  const pode_alterar = actor.perfil === 'admin' && padrao === 1 && escopo.empresaId === 1 && !escopo.consolidado;
   const { LIMITES_POLITICA } = await import('./politicaSenha');
-  res.json({ politica: await obterPolitica(), limites: LIMITES_POLITICA });
+  res.json({ politica: await obterPolitica(), limites: LIMITES_POLITICA, pode_alterar });
 }
 
 /** PUT /api/usuarios/politica-senha — grava a política (admin + reautenticação). */
 export async function salvarPoliticaSenha(req: Request, res: Response) {
   const actor = currentUser(req);
-  exigirAdmin(actor, 'alteram a política de senha.');
+  exigirAdminGrupoEscrita(actor, 'alteram a política global de senha.');
   exigirReautenticacao(req);
   const { salvarPolitica, validarPoliticaPatch } = await import('./politicaSenha');
   const v = validarPoliticaPatch(req.body);
@@ -862,11 +1006,10 @@ type LinhaCertificacao = {
   precisa_recertificar: boolean;
 };
 
-async function linhasCertificacao(): Promise<{ linhas: LinhaCertificacao[]; resumo: { total: number; ativos: number; certificados: number; pendentes: number } }> {
-  const store = getStore();
+async function linhasCertificacao(actor: { perfil: string; empresa_id?: number; empresa_sessao?: number | null; empresas?: number[]; pode_consolidar?: boolean; consolidar?: boolean }): Promise<{ linhas: LinhaCertificacao[]; resumo: { total: number; ativos: number; certificados: number; pendentes: number } }> {
   const agora = Date.now();
-  const todos = await store.list(RESOURCES.usuarios, { page: 1, pageSize: 5000, sort: 'nome', dir: 'asc' });
-  const linhas: LinhaCertificacao[] = (todos.rows || []).map((u: Record<string, any>) => {
+  const usuarios = await listarUsuariosNoEscopo(actor);
+  const linhas: LinhaCertificacao[] = usuarios.map((u: Record<string, any>) => {
     const certMs = u.acesso_certificado_em ? new Date(String(u.acesso_certificado_em)).getTime() : NaN;
     const haDias = Number.isFinite(certMs) ? Math.floor((agora - certMs) / 86400000) : null;
     return {
@@ -892,15 +1035,17 @@ async function linhasCertificacao(): Promise<{ linhas: LinhaCertificacao[]; resu
 
 /** GET /api/usuarios/certificacao — matriz quem-tem-o-quê (admin). */
 export async function certificacaoUsuarios(req: Request, res: Response) {
-  exigirAdmin(currentUser(req), 'veem a certificação de acessos.');
-  const { linhas, resumo } = await linhasCertificacao();
+  const actor = currentUser(req);
+  exigirAdminRelatorio(actor, 'veem a certificação de acessos da empresa autorizada.');
+  const { linhas, resumo } = await linhasCertificacao(actor);
   res.json({ ...resumo, validade_dias: CERTIFICACAO_VALIDADE_DIAS, linhas });
 }
 
 /** GET /api/usuarios/certificacao/export?format=csv|xlsx — matriz em arquivo (admin). */
 export async function exportarCertificacao(req: Request, res: Response) {
-  exigirAdmin(currentUser(req), 'exportam a certificação de acessos.');
-  const { linhas } = await linhasCertificacao();
+  const actor = currentUser(req);
+  exigirAdminRelatorio(actor, 'exportam a certificação de acessos da empresa autorizada.');
+  const { linhas } = await linhasCertificacao(actor);
   const PERFIL: Record<string, string> = { admin: 'Administrador', gerente: 'Gerente', operador: 'Operador' };
   const STATUS: Record<string, string> = { ativo: 'Ativo', convite_pendente: 'Convite pendente', convite_expirado: 'Convite expirado', provisoria: 'Senha provisória', bloqueado: 'Bloqueado', expirado: 'Acesso expirado', inativo: 'Desativado' };
   const colunas: ColunaExport[] = [
@@ -938,6 +1083,7 @@ export async function certificarUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, row);
   if (Number(row.id) === Number(actor.id)) throw new HttpError(400, 'Você não pode certificar o próprio acesso — peça a outro administrador.');
   if (row.ativo === false) throw new HttpError(409, 'Certifique apenas contas ativas. Reative a conta primeiro.');
   if (!row.senha_definida_em) throw new HttpError(409, 'Conta sem acesso (convite pendente) — não há o que certificar.');
