@@ -1823,7 +1823,7 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
         const vendaAnterior = memoria.vendas.find((candidata) => candidata.id === existenteItem.sale_id);
         // Um item pode ser movido entre vendas da MESMA empresa. Nunca
         // reassociar o ID se a venda anterior pertencer a outro tenant.
-        if (!vendaAnterior || vendaAnterior.empresa_id !== Number(venda.empresa_id)) {
+        if (!vendaAnterior || !vendaAnterior.id.startsWith(ERP_ID_PREFIXO_VENDA) || vendaAnterior.empresa_id !== Number(venda.empresa_id)) {
           itensRejeitados += 1;
           continue;
         }
