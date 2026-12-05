@@ -43,10 +43,13 @@ function exigirAdmin(actor: { perfil?: string }, verbo: string): void {
   if (actor.perfil !== 'admin') throw new HttpError(403, `Apenas administradores ${verbo}.`);
 }
 
-function exigirAdminGlobal(actor: { perfil?: string }, verbo: string): void {
+function exigirAdminGlobal(actor: { perfil?: string; empresa_id?: number }, verbo: string): void {
   exigirAdmin(actor, verbo);
-  if (!escopoDoAtor(actor as any).consolidado) {
-    throw new HttpError(403, 'A configuração global do endereço público exige consolidação explicitamente ativada.');
+  const escopo = escopoDoAtor(actor as any);
+  const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
+  const adminRaiz = padrao === 1 && escopo.empresaId === 1;
+  if (!escopo.consolidado && !adminRaiz) {
+    throw new HttpError(403, 'A configuração global do endereço público exige consolidação autorizada ou administrador da empresa-raiz.');
   }
 }
 
@@ -65,9 +68,12 @@ export async function obterEnderecoPublico(req: Request, res: Response) {
   const actor = currentUser(req);
   exigirAdminGlobal(actor, 'configuram o endereço público do ERP');
   const status = await statusOrigemAsync(req);
+  const escopo = escopoDoAtor(actor as any);
+  const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
   res.json({
     status,
     convitesPendentes: await contarConvitesPendentes(),
+    pode_alterar: padrao === 1 && escopo.empresaId === 1,
     /** true quando o valor do ambiente está OK e o do banco é redundante. */
     ambienteValido: Boolean(status.doAmbiente) && !status.appUrlIgnorada,
   });
