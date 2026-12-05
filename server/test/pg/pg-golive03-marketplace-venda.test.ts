@@ -371,7 +371,7 @@ test('GOLIVE-03: projeção SQL reporta conflito de ID sem reescrever a empresa 
   const b = await novoTenant();
   const venda = await query(
     `INSERT INTO vendas (empresa_id, status, total, data, criado_em, canal_venda)
-     VALUES ($1, 'faturada', 125.00, now(), now(), 'loja')
+     VALUES ($1, 'faturada', 125.00, now(), now(), 'site_varejo')
      RETURNING id`,
     [a.empresaId]
   );
