@@ -2327,7 +2327,7 @@ async function aplicarEfeitosUsuario(before: Row, row: Row, data: Payload, actor
     if (!row.desativado_em) patch.desativado_em = new Date().toISOString();
     if (!row.desativado_por) patch.desativado_por = actor.name;
     await s.update(r, id, patch, tx);
-    const sessoes = await revogarTodas(id);
+    const sessoes = await revogarTodas(id, undefined, tx);
     await s.audit(
       {
         usuario_id: actor.id || null,
