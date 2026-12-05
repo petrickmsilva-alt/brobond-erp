@@ -670,6 +670,7 @@ export async function inteligenciaCatalogos(req: Request, res: Response) {
     : clientesR.rows.filter((cliente) => idsCarteira.has(Number(cliente.id)));
   const idsClientesVisiveis = new Set(clientesVisiveis.map((cliente) => Number(cliente.id)));
   const catalogoIds = new Set(catalogosR.rows.map((c) => Number(c.id)));
+  const empresaPorCatalogo = new Map(catalogosR.rows.map((c) => [Number(c.id), Number(c.empresa_id)]));
   const comps = compR.rows.filter((x) =>
     catalogoIds.has(Number(x.catalogo_id))
     && new Date(String(x.criado_em)).getTime() >= desde
@@ -682,19 +683,30 @@ export async function inteligenciaCatalogos(req: Request, res: Response) {
   const abertos = new Set(porTipo('abertura').map((e) => Number(e.compartilhamento_id)));
   const pedidos = porTipo('pedido_enviado');
   const nomes = (rows: Row[]) => new Map(rows.map((x) => [Number(x.id), String(x.nome || x.email || `#${x.id}`)]));
-  // Só resolve nomes de autores vinculados ao tenant deste compartilhamento.
-  const autoresRecentes = new Set(comps.slice(0, 100).map((c) => Number(c.usuario_id)).filter((id) => id > 0));
-  const usuariosVisiveis: Row[] = [];
-  for (const usuarioId of autoresRecentes) {
+  // O autor é validado contra a empresa do catálogo de cada compartilhamento.
+  // Na visão consolidada, a empresa ativa não representa todos os registros.
+  const usuariosVisiveis = new Map<string, Row>();
+  for (const compartilhamento of comps.slice(0, 100)) {
+    const usuarioId = Number(compartilhamento.usuario_id);
+    const empresaId = empresaPorCatalogo.get(Number(compartilhamento.catalogo_id));
+    if (!Number.isInteger(usuarioId) || usuarioId <= 0 || !Number.isInteger(empresaId) || Number(empresaId) <= 0) continue;
     const usuario = usuariosR.rows.find((u) => Number(u.id) === usuarioId);
-    if (usuario && await usuarioPertenceEmpresa(usuarioId, escopo.empresaId)) usuariosVisiveis.push(usuario);
+    if (usuario && await usuarioPertenceEmpresa(usuarioId, Number(empresaId))) {
+      usuariosVisiveis.set(String(empresaId) + ':' + String(usuarioId), usuario);
+    }
   }
-  const cats = nomes(catalogosR.rows), clientes = nomes(clientesVisiveis), usuarios = nomes(usuariosVisiveis);
+  const cats = nomes(catalogosR.rows), clientes = nomes(clientesVisiveis);
   const agora = Date.now();
   const recentes = comps.slice(0, 100).map((c) => ({
     id: Number(c.id), catalogo: cats.get(Number(c.catalogo_id)) || `#${c.catalogo_id}`,
     cliente: c.cliente_id ? clientes.get(Number(c.cliente_id)) || `#${c.cliente_id}` : 'Compartilhamento geral',
-    vendedor: c.usuario_id ? usuarios.get(Number(c.usuario_id)) || `#${c.usuario_id}` : '—', canal: c.canal,
+    vendedor: c.usuario_id
+      ? (() => {
+          const empresaId = empresaPorCatalogo.get(Number(c.catalogo_id));
+          const autor = usuariosVisiveis.get(String(empresaId) + ':' + String(c.usuario_id));
+          return autor ? String(autor.nome || autor.email || `#${c.usuario_id}`) : `#${c.usuario_id}`;
+        })()
+      : '—', canal: c.canal,
     criado_em: c.criado_em, expira_em: c.expira_em, primeiro_acesso_em: c.primeiro_acesso_em,
     ultimo_acesso_em: c.ultimo_acesso_em, acessos: Number(c.acessos || 0), revogado_em: c.revogado_em,
     status: c.revogado_em ? 'revogado' : c.expira_em && new Date(String(c.expira_em)).getTime() < agora ? 'expirado' : 'ativo',
