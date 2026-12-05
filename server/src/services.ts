@@ -1418,6 +1418,9 @@ export async function createRecord(r: Resource, body: unknown, actor: Actor, ctx
   // MULTIEMPRESA: a empresa do novo registro é decidida pelo SERVIDOR.
   const escopo = ctx.escopo === undefined ? escopoDe(actor) : (comoEscopo(ctx.escopo) ?? escopoDeSistema());
   carimbarEmpresa(r, data, escopo);
+  if (r.key === 'usuarios' && escopo.consolidado) {
+    throw new HttpError(403, 'A visão consolidada é somente leitura. Crie identidades com uma empresa específica ativa.');
+  }
   // A06-14: um representante só cria linha em nome da própria carteira. A
   // imposição e a recusa do valor do corpo acontecem dentro da transação.
   const carteiraImposta = idCarteiraDoEscopo(escopo);
