@@ -716,7 +716,7 @@ async function usuarioDentroDoEscopo(
   const todasPermitidas = [...empresas].every((id) => escopo.permitidas.includes(id));
   const atravessaEmpresas = [...empresas].some((id) => id !== escopo.empresaId);
   if (!escopo.consolidado && !escopo.adminGrupo && row.pode_consolidar === true) return false;
-  return todasPermitidas && (!atravessaEmpresas || escopo.consolidado || escopo.adminGrupo);
+  return todasPermitidas && (!atravessaEmpresas || escopo.consolidado || escopo.adminGrupo === true);
 }
 
 export async function filtrarUsuariosNoEscopo(rows: Row[], escopo: EscopoEmpresa | undefined): Promise<Row[]> {
@@ -737,7 +737,7 @@ export async function filtrarUsuariosNoEscopo(rows: Row[], escopo: EscopoEmpresa
     const todasPermitidas = [...ids].every((id) => escopo.permitidas.includes(id));
     const atravessaEmpresas = [...ids].some((id) => id !== escopo.empresaId);
     if (!escopo.consolidado && !escopo.adminGrupo && row.pode_consolidar === true) return false;
-    return todasPermitidas && (!atravessaEmpresas || escopo.consolidado || escopo.adminGrupo);
+    return todasPermitidas && (!atravessaEmpresas || escopo.consolidado || escopo.adminGrupo === true);
   });
 }
 
