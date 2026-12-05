@@ -334,5 +334,6 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
     }
     if (empresaA) await store.remove(RESOURCES.empresas, empresaA).catch(() => undefined);
     if (empresaB) await store.remove(RESOURCES.empresas, empresaB).catch(() => undefined);
+    if (empresaC) await store.remove(RESOURCES.empresas, empresaC).catch(() => undefined);
   }
 });
