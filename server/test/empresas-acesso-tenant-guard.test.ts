@@ -55,7 +55,7 @@ test('administração de concessões respeita o tenant do administrador e exige 
     { ...ADMIN, empresa_id: empresaBId, empresas: [empresaBId] }
   );
   const usuarioBId = Number(usuarioB.id);
-  await s.update(RESOURCES.usuarios, usuarioBId, { empresa_id: empresaBId });
+  await s.insert(RESOURCES.usuario_empresas, { usuario_id: usuarioBId, empresa_id: empresaBId });
 
   // Admin local não pode nem inspecionar as concessões de um usuário de B.
   await esperarErro(
