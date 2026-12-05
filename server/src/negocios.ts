@@ -561,6 +561,7 @@ const SQL_RECALCULAR_MARGENS = `
       JOIN vendas_escopo ve ON ve.id = si.sale_id
       LEFT JOIN produtos p ON p.id = si.product_id AND p.empresa_id = ve.empresa_id
       LEFT JOIN custo_final cf ON cf.produto_id = si.product_id
+     WHERE si.product_id IS NULL OR p.id IS NOT NULL
   ),
   pedido_calc AS (
     SELECT s.id AS sale_id,
