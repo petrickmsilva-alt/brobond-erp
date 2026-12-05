@@ -11,6 +11,7 @@ process.env.NODE_ENV = 'test';
 delete process.env.DATABASE_URL;
 
 const { RESOURCES } = await import('../src/resources');
+const { invalidarCacheEmpresas } = await import('../src/empresasAcesso');
 const { createRecord, getStore } = await import('../src/services');
 const {
   listarEmpresasDoUsuario,
@@ -56,6 +57,7 @@ test('administração de concessões respeita o tenant do administrador e exige 
   );
   const usuarioBId = Number(usuarioB.id);
   await s.insert(RESOURCES.usuario_empresas, { usuario_id: usuarioBId, empresa_id: empresaBId });
+  invalidarCacheEmpresas(usuarioBId);
 
   // Admin local não pode nem inspecionar as concessões de um usuário de B.
   await esperarErro(
