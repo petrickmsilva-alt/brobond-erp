@@ -111,6 +111,19 @@ test('Estoque PostgreSQL adversarial: transferências, inventários e estornos n
     assert.equal(transferenciaA.status, 'solicitada');
     assert.equal(transferenciaB.status, 'solicitada');
 
+    // Prepara o saldo esperado ANTES de qualquer tentativa negada. Assim,
+    // nenhuma escrita indevida pode ser mascarada por uma correção posterior.
+    const movA = await query<{ id: number }>(
+      "INSERT INTO movimentacoes (empresa_id, tipo, produto_id, tamanho_id, local, local_id, quantidade, motivo, usuario_id) VALUES ($1, 'entrada', $2, NULL, $3, $4, 1, 'Movimento de teste tenant', $5) RETURNING id",
+      [empresas[0], produtos[0], `origem-0-${sufixo}`, locais[0], atorA.id]
+    );
+    const movimentoAId = Number(movA.rows[0].id);
+    movimentosIds.push(movimentoAId);
+    await query(
+      'UPDATE estoques SET quantidade = 11 WHERE empresa_id = $1 AND produto_id = $2 AND local_id = $3',
+      [empresas[0], produtos[0], locais[0]]
+    );
+
     await negar404(transferencias.detalharTransferencia, atorB, transferenciaAId);
     await negar404(transferencias.aprovarTransferencia, atorB, transferenciaAId);
     await negar404(transferencias.expedirTransferencia, atorB, transferenciaAId);
@@ -159,17 +172,6 @@ test('Estoque PostgreSQL adversarial: transferências, inventários e estornos n
       (error: any) => Number(error?.status ?? error?.statusCode) === 404
     );
 
-    // Movimento A com saldo correspondente; B não pode estornar seu ID.
-    const movA = await query<{ id: number }>(
-      "INSERT INTO movimentacoes (empresa_id, tipo, produto_id, tamanho_id, local, local_id, quantidade, motivo, usuario_id) VALUES ($1, 'entrada', $2, NULL, $3, $4, 1, 'Movimento de teste tenant', $5) RETURNING id",
-      [empresas[0], produtos[0], `origem-0-${sufixo}`, locais[0], atorA.id]
-    );
-    const movimentoAId = Number(movA.rows[0].id);
-    movimentosIds.push(movimentoAId);
-    await query(
-      'UPDATE estoques SET quantidade = 11 WHERE empresa_id = $1 AND produto_id = $2 AND local_id = $3',
-      [empresas[0], produtos[0], locais[0]]
-    );
     await negar404(estoque.estornarMovimentacao, atorB, movimentoAId);
 
     const movB = await query<{ id: number }>(
