@@ -230,17 +230,27 @@ test('refresh concorrente: somente uma requisição consome o token', async () =
   assert.ok(sucesso.value.access_token && sucesso.value.refresh_token);
 });
 
-test('refresh: a troca devolve novo par e REVOGA o refresh usado', async () => {
+test('refresh: reutilização do token anterior revoga toda a família derivada', async () => {
   const uid = await usuario();
   const eid = await empresa();
-  const refresh = await emitirRefreshToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes: [SCOPES.githubRead] });
+  const refreshInicial = await emitirRefreshToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes: [SCOPES.githubRead] });
 
-  const par = await trocarRefreshToken(refresh.token, CLIENTE);
-  assert.ok(par.access_token && par.refresh_token);
-  assert.notEqual(par.refresh_token, refresh.token);
-  assert.equal((await validarAccessToken(par.access_token)).ok, true);
+  const par1 = await trocarRefreshToken(refreshInicial.token, CLIENTE);
+  assert.equal((await validarAccessToken(par1.access_token)).ok, true);
+  const par2 = await trocarRefreshToken(par1.refresh_token, CLIENTE);
+  assert.equal((await validarAccessToken(par2.access_token)).ok, true);
 
-  await assert.rejects(() => trocarRefreshToken(refresh.token, CLIENTE), /inválido ou expirado/i);
+  await assert.rejects(
+    () => trocarRefreshToken(refreshInicial.token, CLIENTE),
+    /família de tokens revogada/i,
+  );
+  assert.equal((await validarAccessToken(par1.access_token)).ok, false, 'access derivado do refresh reutilizado foi revogado');
+  assert.equal((await validarAccessToken(par2.access_token)).ok, false, 'access da geração seguinte também foi revogado');
+  await assert.rejects(
+    () => trocarRefreshToken(par2.refresh_token, CLIENTE),
+    /inválido|reutilizado|revogada/i,
+    'nenhum descendente da família comprometida pode continuar emitindo tokens',
+  );
 });
 
 // ---------------------------------------------------------------------------
