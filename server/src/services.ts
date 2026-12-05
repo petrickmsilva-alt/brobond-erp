@@ -2373,7 +2373,7 @@ async function aplicarEfeitosUsuario(before: Row, row: Row, data: Payload, actor
   if (perfilMudou && !desativou) {
     const atual = (await s.findOneWhere(r, { id }, tx)) ?? row;
     await s.update(r, id, { token_versao: Number(atual.token_versao || 0) + 1 }, tx);
-    const sessoes = await revogarTodas(id);
+    const sessoes = await revogarTodas(id, undefined, tx);
     await s.audit(
       {
         usuario_id: actor.id || null,
