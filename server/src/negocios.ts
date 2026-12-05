@@ -494,7 +494,7 @@ function condicoesDeVenda(f: FiltrosBi, params: unknown[]): string[] {
  */
 const SQL_RECALCULAR_MARGENS = `
   WITH vendas_escopo AS (
-    SELECT s.id
+    SELECT s.id, s.empresa_id
       FROM sales s
      WHERE {{IDS}} AND {{EMPRESA}}
   ),
@@ -502,6 +502,7 @@ const SQL_RECALCULAR_MARGENS = `
     SELECT DISTINCT si.product_id AS produto_id
       FROM sale_items si
       JOIN vendas_escopo ve ON ve.id = si.sale_id
+      JOIN produtos p ON p.id = si.product_id AND p.empresa_id = ve.empresa_id
      WHERE si.product_id IS NOT NULL
   ),
   custo_unit AS (
@@ -558,7 +559,7 @@ const SQL_RECALCULAR_MARGENS = `
            ) AS aliquota_pct
       FROM sale_items si
       JOIN vendas_escopo ve ON ve.id = si.sale_id
-      LEFT JOIN produtos p ON p.id = si.product_id
+      LEFT JOIN produtos p ON p.id = si.product_id AND p.empresa_id = ve.empresa_id
       LEFT JOIN custo_final cf ON cf.produto_id = si.product_id
   ),
   pedido_calc AS (
@@ -737,11 +738,11 @@ const sqlRepo: NegociosRepo = {
     const params: unknown[] = [];
     const conds = condicoesDeVenda(f, params);
     const { rows } = await q(
-      `SELECT si.sale_id, si.product_id, si.quantity, si.subtotal_cents,
+      `SELECT si.sale_id, CASE WHEN p.id IS NULL THEN NULL ELSE si.product_id END AS product_id, si.quantity, si.subtotal_cents,
               p.sku, p.nome, t.codigo AS tamanho_codigo
          FROM sale_items si
          JOIN sales s ON s.id = si.sale_id
-         LEFT JOIN produtos p ON p.id = si.product_id
+         LEFT JOIN produtos p ON p.id = si.product_id AND p.empresa_id = s.empresa_id
          LEFT JOIN tamanhos t ON t.id = si.size_id
         WHERE ${conds.join(' AND ')}
         ORDER BY si.sale_id, si.id`,
@@ -1096,14 +1097,20 @@ const memRepo: NegociosRepo = {
     const tamanhos = await s.list(RESOURCES.tamanhos, { page: 1, pageSize: 1000 });
     const produtoPorId = new Map(produtos.rows.map((p) => [Number(p.id), p]));
     const tamanhoPorId = new Map(tamanhos.rows.map((t) => [Number(t.id), String(t.codigo || '')]));
-    const vendas = new Set(memoria.vendas.filter((v) => passaFiltrosMemoria(v, f)).map((v) => v.id));
+    const vendaPorId = new Map(
+      memoria.vendas.filter((v) => passaFiltrosMemoria(v, f)).map((v) => [v.id, v]),
+    );
     return memoria.itens
-      .filter((i) => vendas.has(i.sale_id))
+      .filter((i) => vendaPorId.has(i.sale_id))
       .map((i) => {
-        const produto = i.product_id !== null ? produtoPorId.get(i.product_id) : undefined;
+        const venda = vendaPorId.get(i.sale_id)!;
+        const produtoBruto = i.product_id !== null ? produtoPorId.get(i.product_id) : undefined;
+        const produto = produtoBruto && Number(produtoBruto.empresa_id) === Number(venda.empresa_id)
+          ? produtoBruto
+          : undefined;
         return {
           saleId: i.sale_id,
-          productId: i.product_id,
+          productId: produto ? i.product_id : null,
           sku: produto ? String(produto.sku || '') || null : null,
           produto: produto ? String(produto.nome || '') || null : null,
           tamanho: i.size_id !== null ? tamanhoPorId.get(i.size_id) || null : null,
@@ -1388,9 +1395,13 @@ export async function validarVendaManual(body: unknown, actor: AuthUser): Promis
     return { productId, sizeId, quantity, unitPriceCents, discountCents, subtotalCents };
   });
 
-  const produtos = await s.list(RESOURCES.produtos, { page: 1, pageSize: 100000 });
-  const produtosExistentes = new Set(produtos.rows.map((p) => Number(p.id)));
-  const faltando = [...new Set(itens.map((i) => i.productId))].filter((id) => !produtosExistentes.has(id));
+  // A venda pertence a uma empresa específica: a referência de cada item
+  // precisa ser resolvida DENTRO do mesmo tenant, não apenas existir no catálogo
+  // global. IDs de produtos de outra empresa são tratados como inexistentes.
+  const idsProdutos = [...new Set(itens.map((i) => i.productId))];
+  const produtos = await s.findManyByIds(RESOURCES.produtos, idsProdutos, empresaId);
+  const produtosExistentes = new Set(produtos.map((p) => Number(p.id)));
+  const faltando = idsProdutos.filter((id) => !produtosExistentes.has(id));
   if (faltando.length) {
     throw new HttpError(400, `Produto(s) inexistente(s) no catálogo: ${faltando.join(', ')}.`);
   }

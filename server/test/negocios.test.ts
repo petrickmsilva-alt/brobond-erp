@@ -333,7 +333,8 @@ test('filtros estritos: empresa_id isola o faturamento da empresa (com concessã
   const empresa2 = Number((await createRecord(RESOURCES.empresas, { nome: 'Brobond Filial' }, admin)).id);
   const gerenteMulti = { ...gerente, empresa_id: 1, empresas: [1, empresa2] };
   await vender({ canal: 'LOJA_FISICA', empresa_id: 1, occurred_at: '2026-04-01', itens: [{ product_id: p1, quantity: 1, unit_price_cents: 1000 }] });
-  await vender({ canal: 'BROBOND', empresa_id: empresa2, occurred_at: '2026-04-02', itens: [{ product_id: p2, quantity: 1, unit_price_cents: 4000 }] }, gerenteMulti);
+  const produtoEmpresa2 = Number((await createRecord(RESOURCES.produtos, { sku: 'NEG-2-FILIAL', nome: 'Produto Filial', ncm: '6203.42.00', custo: 5, preco_venda: 40 }, { ...admin, empresa_id: empresa2, empresas: [empresa2] } as any)).id);
+  await vender({ canal: 'BROBOND', empresa_id: empresa2, occurred_at: '2026-04-02', itens: [{ product_id: produtoEmpresa2, quantity: 1, unit_price_cents: 4000 }] }, gerenteMulti);
 
   const daEmpresa1 = await chamar(negociosResumo, mockReq(gerenteMulti, { empresa_id: '1' }));
   assert.equal(daEmpresa1.payload.kpis.faturamentoCents, 7000, 'jan 1000 + fev 2000 + mar 3000 + abr 1000 — nada da filial');
@@ -368,22 +369,35 @@ test('BI multiempresa: sem empresa_id filtra pela ativa; consolidado autorizado 
   const filial = Number((await createRecord(RESOURCES.empresas, { nome: 'Filial BI' }, admin)).id);
   const gerenteA = { ...gerente, empresa_id: 1, empresas: [1] };
   const gerenteB = { ...gerente, id: 22, empresa_id: filial, empresas: [filial] };
+  const produtoFilial = Number((await createRecord(RESOURCES.produtos, { sku: 'NEG-FILIAL-BI', nome: 'Produto Filial BI', ncm: '6109.10.00', custo: 8, preco_venda: 50 }, { ...admin, empresa_id: filial, empresas: [filial] } as any)).id);
   const auditor = { ...gerente, id: 23, empresa_id: 1, empresas: [1, filial], pode_consolidar: true, consolidar: true };
   const antesCons = await chamar(negociosResumo, mockReq(auditor, {}));
   await vender({ canal: 'LOJA_FISICA', empresa_id: 1, itens: [{ product_id: p1, quantity: 1, unit_price_cents: 1000 }] }, gerenteA);
-  await vender({ canal: 'LOJA_FISICA', empresa_id: filial, itens: [{ product_id: p1, quantity: 1, unit_price_cents: 5000 }] }, gerenteB);
+  await vender({ canal: 'LOJA_FISICA', empresa_id: filial, itens: [{ product_id: produtoFilial, quantity: 1, unit_price_cents: 5000 }] }, gerenteB);
 
   const soB = await chamar(negociosResumo, mockReq(gerenteB, {}));
   assert.equal(soB.payload.kpis.faturamentoCents, 5000, 'sem empresa_id, a filial vê só a filial');
   const tudo = await chamar(negociosResumo, mockReq(auditor, {}));
   assert.equal(tudo.payload.kpis.faturamentoCents - antesCons.payload.kpis.faturamentoCents, 6000, 'consolidado soma todas as empresas');
 
+  // Simula dado legado inconsistente: a venda continua na Empresa A, mas o
+  // produto passa a pertencer à Empresa B. O BI deve ocultar ID, SKU e nome.
+  const store = getStore();
+  try {
+    await store.update(RESOURCES.produtos, p1, { empresa_id: filial });
+    const semVazamento = await chamar(negociosResumo, mockReq(auditor, {}));
+    assert.ok(!semVazamento.payload.topProdutos.some((p: any) => Number(p.productId) === p1));
+    assert.equal(semVazamento.payload.kpis.faturamentoCents, tudo.payload.kpis.faturamentoCents);
+  } finally {
+    await store.update(RESOURCES.produtos, p1, { empresa_id: 1 });
+  }
+
   const abcB = await chamar(negociosABC, mockReq(gerenteB, {}));
   assert.ok(abcB.payload.linhas.length > 0, 'a filial tem linhas na curva ABC');
   assert.ok(abcB.payload.linhas.every((l: any) => l.empresaId === filial), 'ABC sem empresa_id filtra pela ativa');
 
   // Venda manual sem empresa cai na ATIVA (antes caía sempre na 1).
-  const { payload } = await vender({ canal: 'LOJA_FISICA', itens: [{ product_id: p1, quantity: 1, unit_price_cents: 700 }] }, gerenteB);
+  const { payload } = await vender({ canal: 'LOJA_FISICA', itens: [{ product_id: produtoFilial, quantity: 1, unit_price_cents: 700 }] }, gerenteB);
   assert.equal(payload.venda.empresaId, filial);
 });
 

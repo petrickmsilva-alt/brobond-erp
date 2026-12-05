@@ -344,3 +344,68 @@ test('fuso do negócio (PG): De/Até e data seguem o dia civil de Brasília, nas
     await c.limpar(saleIds);
   }
 });
+
+
+test('multiempresa: PostgreSQL bloqueia sale_items cujo produto pertence a outra empresa', { skip }, async () => {
+  const { migrate, pool } = await import('../src/db');
+  await migrate();
+  const { RESOURCES } = await import('../src/resources');
+  const { createRecord } = await import('../src/services');
+  const sufixo = `tenant${process.pid}${Date.now() % 1e9}`;
+  const usuario = await pool!.query(
+    `INSERT INTO usuarios (nome, email, perfil) VALUES ($1, $2, 'admin') RETURNING id`,
+    [`Admin tenant ${sufixo}`, `admin-${sufixo}@pg.teste`]
+  );
+  const usuarioId = Number(usuario.rows[0].id);
+  const root = { id: usuarioId, name: 'Admin tenant', perfil: 'admin' as const };
+  let empresaAId = 0;
+  let empresaBId = 0;
+  let produtoAId = 0;
+  let produtoBId = 0;
+  const vendaId = `tenant-sale-${sufixo}`;
+  try {
+    empresaAId = Number((await createRecord(RESOURCES.empresas, { nome: `Tenant A ${sufixo}` }, root)).id);
+    empresaBId = Number((await createRecord(RESOURCES.empresas, { nome: `Tenant B ${sufixo}` }, root)).id);
+    const atorA = { ...root, empresa_id: empresaAId, empresas: [empresaAId] };
+    const atorB = { ...root, empresa_id: empresaBId, empresas: [empresaBId] };
+    produtoAId = Number((await createRecord(RESOURCES.produtos, { sku: `TA-${sufixo}`, nome: 'Produto A', preco_venda: 10 }, atorA)).id);
+    produtoBId = Number((await createRecord(RESOURCES.produtos, { sku: `TB-${sufixo}`, nome: 'Produto B', preco_venda: 20 }, atorB)).id);
+
+    await pool!.query(
+      `INSERT INTO sales (id, reference, quantity, amount_cents, currency, status, occurred_at, channel, usuario_id, empresa_id, freight_cents)
+       VALUES ($1, $2, 1, 1000, 'BRL', 'PAID', now(), 'LOJA_FISICA', $3, $4, 0)`,
+      [vendaId, `tenant-ref-${sufixo}`, usuarioId, empresaAId]
+    );
+    await pool!.query(
+      `INSERT INTO sale_items (id, sale_id, product_id, quantity, unit_price_cents, discount_cents, subtotal_cents)
+       VALUES ($1, $2, $3, 1, 1000, 0, 1000)`,
+      [`tenant-item-a-${sufixo}`, vendaId, produtoAId]
+    );
+
+    await assert.rejects(
+      () => pool!.query(
+        `INSERT INTO sale_items (id, sale_id, product_id, quantity, unit_price_cents, discount_cents, subtotal_cents)
+         VALUES ($1, $2, $3, 1, 2000, 0, 2000)`,
+        [`tenant-item-b-${sufixo}`, vendaId, produtoBId]
+      ),
+      (error: any) => error.code === '23514' && error.constraint === 'sale_items_product_tenant_check'
+    );
+    await assert.rejects(
+      () => pool!.query(
+        `UPDATE sale_items SET product_id = $1 WHERE id = $2`,
+        [produtoBId, `tenant-item-a-${sufixo}`]
+      ),
+      (error: any) => error.code === '23514' && error.constraint === 'sale_items_product_tenant_check'
+    );
+    const preservado = await pool!.query(
+      `SELECT product_id FROM sale_items WHERE id = $1`,
+      [`tenant-item-a-${sufixo}`]
+    );
+    assert.equal(Number(preservado.rows[0].product_id), produtoAId, 'a tentativa rejeitada não altera o vínculo válido');
+  } finally {
+    await pool!.query(`DELETE FROM sales WHERE id = $1`, [vendaId]).catch(() => undefined);
+    if (produtoAId || produtoBId) await pool!.query(`DELETE FROM produtos WHERE id = ANY($1::int[])`, [[produtoAId, produtoBId].filter(Boolean)]).catch(() => undefined);
+    if (empresaAId || empresaBId) await pool!.query(`DELETE FROM empresas WHERE id = ANY($1::int[])`, [[empresaAId, empresaBId].filter(Boolean)]).catch(() => undefined);
+    await pool!.query(`DELETE FROM usuarios WHERE id = $1`, [usuarioId]).catch(() => undefined);
+  }
+});

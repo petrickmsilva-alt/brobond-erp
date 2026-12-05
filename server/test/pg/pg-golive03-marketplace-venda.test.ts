@@ -312,17 +312,161 @@ test('GOLIVE-03: item casado com produto de OUTRA empresa rejeita a conversao (v
   const b = await novoTenant();
   const produtoB = await produtoComSaldo(b.empresaId, 10, 10, 'M');
   const pedidoExterno = unico('CROSS-ORDER');
-  // Ordem da empresa A, mas o item aponta (indevidamente) para um produto de B.
-  const saleId = await ingerirOrdem({
-    empresaId: a.empresaId,
-    usuarioId: a.ator.id,
-    channel: 'MERCADOLIVRE',
-    externalOrderId: pedidoExterno,
-    itens: [{ sku: produtoB.sku, titulo: 'Camisa', quantidade: 1, precoCents: 1000, produtoId: produtoB.produtoId }],
-  });
+  // Simula um registro legado anterior à migration 0137. O trigger atual
+  // impede que novas linhas cruzadas sejam inseridas; desligamos somente esse
+  // trigger durante a fixture para provar também que a conversão operacional
+  // continua fail-closed diante de histórico inválido já existente.
+  let saleId: string;
+  await query(`ALTER TABLE sale_items DISABLE TRIGGER trg_sale_items_tenant_guard`);
+  try {
+    saleId = await ingerirOrdem({
+      empresaId: a.empresaId,
+      usuarioId: a.ator.id,
+      channel: 'MERCADOLIVRE',
+      externalOrderId: pedidoExterno,
+      itens: [{ sku: produtoB.sku, titulo: 'Camisa', quantidade: 1, precoCents: 1000, produtoId: produtoB.produtoId }],
+    });
+  } finally {
+    await query(`ALTER TABLE sale_items ENABLE TRIGGER trg_sale_items_tenant_guard`);
+  }
 
-  await assert.rejects(() => converter(saleId, a.ator), (e: any) => (e?.status ?? e?.statusCode) === 409);
-  assert.equal(await contar('vendas', 'pedido_externo_canal = $1 AND pedido_externo_id = $2', ['MERCADOLIVRE', pedidoExterno]), 0);
+  try {
+    await assert.rejects(() => converter(saleId, a.ator), (e: any) => (e?.status ?? e?.statusCode) === 409);
+    assert.equal(await contar('vendas', 'pedido_externo_canal = $1 AND pedido_externo_id = $2', ['MERCADOLIVRE', pedidoExterno]), 0);
+  } finally {
+    // Não deixar a fixture legada inválida contaminar replay de migrations
+    // nem o teste de recuperação de backup que roda depois.
+    await query('DELETE FROM sale_items WHERE sale_id = $1', [saleId]).catch(() => undefined);
+    await query('DELETE FROM sales WHERE id = $1', [saleId]).catch(() => undefined);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 5.1) Corrida entre troca de tenant da venda e inclusão de item.
+// ---------------------------------------------------------------------------
+test('GOLIVE-03: locks do guard impedem corrida entre item e troca de empresa da venda', async () => {
+  const a = await novoTenant();
+  const b = await novoTenant();
+  const produtoA = await produtoComSaldo(a.empresaId, 25, 5, 'M');
+  const skuReassign = unico('RACE-PROD');
+  const produtoReassign = await novoProduto({ empresa_id: a.empresaId, sku: skuReassign, nome: unico('Produto corrida'), preco_venda: 15, custo: 4, ativo: true });
+  const produtoReassignId = Number(produtoReassign.id);
+  const { Client } = await import('pg');
+  const itemClient = new Client({ connectionString: process.env.DATABASE_URL });
+  const saleClient = new Client({ connectionString: process.env.DATABASE_URL });
+  await Promise.all([itemClient.connect(), saleClient.connect()]);
+
+  const criarVendaVazia = async (sufixo: string) => {
+    const id = unico(sufixo);
+    await query(
+      `INSERT INTO sales (id, reference, quantity, amount_cents, currency, status, occurred_at, channel, usuario_id, empresa_id)
+       VALUES ($1, $1, 1, 0, 'BRL', 'PENDING', now(), 'BROBOND', $2, $3)`,
+      [id, a.ator.id, a.empresaId]
+    );
+    return id;
+  };
+  const inserirItem = (saleId: string, suffix: string, productId = produtoA.produtoId) => itemClient.query(
+    `INSERT INTO sale_items (id, sale_id, product_id, quantity, unit_price_cents, subtotal_cents)
+     VALUES ($1, $2, $3, 1, 2500, 2500)`,
+    [unico(suffix), saleId, productId]
+  );
+  const itemPid = Number((await itemClient.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+  const salePid = Number((await saleClient.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+  const esperarLock = async (pid: number, descricao: string) => {
+    const limite = Date.now() + 5000;
+    while (Date.now() < limite) {
+      const estado = await query(
+        `SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1`,
+        [pid]
+      );
+      if (estado.rows[0]?.wait_event_type === 'Lock') return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(`Timeout aguardando lock PostgreSQL: ${descricao}`);
+  };
+
+  try {
+    // Caso 1: o item trava a venda em FOR SHARE. A troca de empresa espera;
+    // depois do COMMIT do item, a troca retoma e é rejeitada pelo guard.
+    const saleItemFirst = await criarVendaVazia('RACE-ITEM-FIRST');
+    await itemClient.query('BEGIN');
+    await inserirItem(saleItemFirst, 'RACE-ITEM');
+    let erroTroca: any = null;
+    const trocaPendente = saleClient.query(
+      'UPDATE sales SET empresa_id = $2 WHERE id = $1',
+      [saleItemFirst, b.empresaId]
+    ).then(() => null, (error: any) => error);
+    await esperarLock(salePid, 'UPDATE sales aguardando item');
+    await itemClient.query('COMMIT');
+    erroTroca = await trocaPendente;
+    assert.equal(erroTroca?.code, '23514', 'a troca não pode passar após um item da Empresa A ser confirmado');
+    const empresaAposItem = await query('SELECT empresa_id FROM sales WHERE id = $1', [saleItemFirst]);
+    assert.equal(Number(empresaAposItem.rows[0].empresa_id), a.empresaId);
+
+    // Caso 2: a troca trava a venda em FOR UPDATE. O item espera; após o
+    // COMMIT da troca, o trigger lê a nova empresa e rejeita o produto de A.
+    const saleUpdateFirst = await criarVendaVazia('RACE-SALE-FIRST');
+    await saleClient.query('BEGIN');
+    await saleClient.query(
+      'UPDATE sales SET empresa_id = $2 WHERE id = $1',
+      [saleUpdateFirst, b.empresaId]
+    );
+    await itemClient.query('BEGIN');
+    let erroItem: any = null;
+    const itemPendente = inserirItem(saleUpdateFirst, 'RACE-SALE-ITEM')
+      .then(() => null, (error: any) => error);
+    await esperarLock(itemPid, 'INSERT sale_items aguardando troca de empresa');
+    await saleClient.query('COMMIT');
+    erroItem = await itemPendente;
+    assert.equal(erroItem?.code, '23514', 'o item da Empresa A não pode entrar após a venda mudar para B');
+    await itemClient.query('ROLLBACK');
+    const itemPersistido = await query('SELECT COUNT(*)::int AS n FROM sale_items WHERE sale_id = $1', [saleUpdateFirst]);
+    assert.equal(Number(itemPersistido.rows[0].n), 0);
+    const empresaAposTroca = await query('SELECT empresa_id FROM sales WHERE id = $1', [saleUpdateFirst]);
+    assert.equal(Number(empresaAposTroca.rows[0].empresa_id), b.empresaId);
+
+    // Caso 3: a reatribuição do produto começa primeiro. O INSERT espera pelo
+    // FOR SHARE do produto e, após o COMMIT, precisa rejeitar a empresa nova.
+    const saleProdutoFirst = await criarVendaVazia('RACE-PRODUCT-FIRST');
+    await saleClient.query('BEGIN');
+    await saleClient.query(
+      'UPDATE produtos SET empresa_id = $2 WHERE id = $1',
+      [produtoReassignId, b.empresaId]
+    );
+    await itemClient.query('BEGIN');
+    const itemAposReassign = inserirItem(saleProdutoFirst, 'RACE-PRODUCT-ITEM', produtoReassignId)
+      .then(() => null, (error: any) => error);
+    await esperarLock(itemPid, 'INSERT sale_items aguardando reatribuição do produto');
+    await saleClient.query('COMMIT');
+    const erroItemAposReassign = await itemAposReassign;
+    assert.equal(erroItemAposReassign?.code, '23514', 'item não pode ser associado depois que o produto muda de empresa');
+    await itemClient.query('ROLLBACK');
+    const empresaProdutoAposReassign = await query('SELECT empresa_id FROM produtos WHERE id = $1', [produtoReassignId]);
+    assert.equal(Number(empresaProdutoAposReassign.rows[0].empresa_id), b.empresaId);
+
+    // Caso 4: o item começa primeiro. A troca do produto espera pelo FOR SHARE
+    // e, após o COMMIT do item, é rejeitada pelo trigger de produtos.
+    await query('UPDATE produtos SET empresa_id = $2 WHERE id = $1', [produtoReassignId, a.empresaId]);
+    const saleItemProductFirst = await criarVendaVazia('RACE-ITEM-PRODUCT-FIRST');
+    await itemClient.query('BEGIN');
+    await inserirItem(saleItemProductFirst, 'RACE-ITEM-PRODUCT', produtoReassignId);
+    await saleClient.query('BEGIN');
+    const reassignPendente = saleClient.query(
+      'UPDATE produtos SET empresa_id = $2 WHERE id = $1',
+      [produtoReassignId, b.empresaId]
+    ).then(() => null, (error: any) => error);
+    await esperarLock(salePid, 'UPDATE produtos aguardando item');
+    await itemClient.query('COMMIT');
+    const erroReassign = await reassignPendente;
+    assert.equal(erroReassign?.code, '23514', 'produto não pode mudar de empresa depois que um item o referencia');
+    await saleClient.query('ROLLBACK');
+    const produtoMantidoA = await query('SELECT empresa_id FROM produtos WHERE id = $1', [produtoReassignId]);
+    assert.equal(Number(produtoMantidoA.rows[0].empresa_id), a.empresaId);
+  } finally {
+    await itemClient.query('ROLLBACK').catch(() => undefined);
+    await saleClient.query('ROLLBACK').catch(() => undefined);
+    await Promise.all([itemClient.end(), saleClient.end()]);
+  }
 });
 
 // ---------------------------------------------------------------------------

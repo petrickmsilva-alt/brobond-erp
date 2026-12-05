@@ -58,6 +58,7 @@ let EMPRESA_A = 0;
 let EMPRESA_B = 0;
 let EMPRESA_C = 0;
 let PRODUTO = 0;
+let PRODUTO_B = 0;
 
 type Sessao = { token: string; userId: number };
 
@@ -108,12 +109,12 @@ async function emailDe(userId: number): Promise<string> {
 }
 
 /** Venda manual pela API (o caminho real de registro). */
-async function venderPela(sessao: Sessao, empresaId: number | null, valorCents: number, dia = '2026-06-10') {
+async function venderPela(sessao: Sessao, empresaId: number | null, valorCents: number, produtoId = PRODUTO, dia = '2026-06-10') {
   const body: Record<string, unknown> = {
     canal: 'LOJA_FISICA',
     status: 'PAID',
     occurred_at: dia,
-    itens: [{ product_id: PRODUTO, quantity: 1, unit_price_cents: valorCents }],
+    itens: [{ product_id: produtoId, quantity: 1, unit_price_cents: valorCents }],
   };
   if (empresaId !== null) body.empresa_id = empresaId;
   return request(app).post('/api/negocios/vendas').set('Authorization', `Bearer ${sessao.token}`).send(body);
@@ -131,6 +132,12 @@ before(async () => {
     { ...admMemoria, empresa_id: EMPRESA_A, empresas: [EMPRESA_A] } as any
   );
   PRODUTO = Number(produto.id);
+  const produtoB = await createRecord(
+    RESOURCES.produtos,
+    { sku: 'SEC-B-1', nome: 'Produto Empresa B', ncm: '6109.10.00', custo: 12, preco_venda: 60 },
+    { ...admMemoria, empresa_id: EMPRESA_B, empresas: [EMPRESA_B] } as any
+  );
+  PRODUTO_B = Number(produtoB.id);
 });
 
 // ----------------------------------------------------------------------------
@@ -157,7 +164,7 @@ test('A) empresa autorizada: GET /api/negocios/resumo?empresa_id=A → 200 só c
   const { ana, multi } = await prepararAtores();
   await venderPela(ana, EMPRESA_A, 10_000);
   // venda da B registrada por quem tem concessão à B
-  await venderPela(multi, EMPRESA_B, 99_000);
+  await venderPela(multi, EMPRESA_B, 99_000, PRODUTO_B);
 
   const r = await request(app).get(`/api/negocios/resumo?empresa_id=${EMPRESA_A}`).set('Authorization', `Bearer ${ana.token}`);
   assert.equal(r.status, 200);
@@ -176,6 +183,20 @@ test('B) empresa NÃO autorizada: GET /api/negocios/resumo?empresa_id=B → 403 
   assert.equal(r.status, 403);
   assert.match(r.body.error, /acesso a esta empresa/);
   assert.equal(r.body.kpis, undefined, 'a resposta negada não traz KPIs');
+});
+
+test('A) venda não pode referenciar produto de outra empresa, mesmo quando a venda é da empresa ativa', async () => {
+  __reiniciarMemoriaNegocios();
+  const { ana } = await prepararAtores();
+  const antes = await request(app).get(`/api/negocios/resumo?empresa_id=${EMPRESA_A}`).set('Authorization', `Bearer ${ana.token}`);
+  assert.equal(antes.body.kpis.pedidos, 0);
+
+  const tentativa = await venderPela(ana, EMPRESA_A, 12_000, PRODUTO_B);
+  assert.equal(tentativa.status, 400);
+  assert.match(tentativa.body.error, /produto.*inexistente/i);
+
+  const depois = await request(app).get(`/api/negocios/resumo?empresa_id=${EMPRESA_A}`).set('Authorization', `Bearer ${ana.token}`);
+  assert.equal(depois.body.kpis.pedidos, 0, 'a venda inválida não pode ser persistida');
 });
 
 test('B) empresa NÃO autorizada: GET /api/negocios/abc?empresa_id=B → 403', async () => {
@@ -241,7 +262,7 @@ test('C) sem empresa_id, usuário com várias concessões vê SÓ a empresa ativ
   __reiniciarMemoriaNegocios();
   const { ana, multi } = await prepararAtores();
   await venderPela(ana, EMPRESA_A, 10_000);
-  await venderPela(multi, EMPRESA_B, 70_000);
+  await venderPela(multi, EMPRESA_B, 70_000, PRODUTO_B);
 
   const r = await request(app).get('/api/negocios/resumo').set('Authorization', `Bearer ${multi.token}`);
   assert.equal(r.status, 200);
@@ -269,7 +290,7 @@ test('C) troca de empresa ativa na sessão muda o recorte padrão — sem consol
   __reiniciarMemoriaNegocios();
   const { ana, multi } = await prepararAtores();
   await venderPela(ana, EMPRESA_A, 10_000);
-  await venderPela(multi, EMPRESA_B, 70_000);
+  await venderPela(multi, EMPRESA_B, 70_000, PRODUTO_B);
 
   const troca = await request(app).post('/api/empresas/ativa').set('Authorization', `Bearer ${multi.token}`).send({ empresa_id: EMPRESA_B });
   assert.equal(troca.status, 200);
@@ -293,7 +314,7 @@ test('C) consolidação só com pode_consolidar + ?consolidado=1 (privilégio ex
   __reiniciarMemoriaNegocios();
   const { ana, auditor } = await prepararAtores();
   await venderPela(ana, EMPRESA_A, 10_000);
-  await venderPela(auditor, EMPRESA_B, 70_000);
+  await venderPela(auditor, EMPRESA_B, 70_000, PRODUTO_B);
 
   const r = await request(app).get('/api/negocios/resumo?consolidado=1').set('Authorization', `Bearer ${auditor.token}`);
   assert.equal(r.status, 200);
@@ -305,7 +326,7 @@ test('C) venda sem empresa_id no corpo é gravada na empresa ativa, nunca na 1 p
   __reiniciarMemoriaNegocios();
   const multi = await prepararAtores().then((a) => a.multi);
   const troca = await request(app).post('/api/empresas/ativa').set('Authorization', `Bearer ${multi.token}`).send({ empresa_id: EMPRESA_B });
-  const r = await venderPela({ ...multi, token: troca.body.token }, null, 3_000);
+  const r = await venderPela({ ...multi, token: troca.body.token }, null, 3_000, PRODUTO_B);
   assert.equal(r.status, 201);
   assert.equal(r.body.venda.empresaId, EMPRESA_B);
 });
