@@ -17,7 +17,7 @@ import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { currentUser, signToken } from './auth';
 import { escopoDoAtor, exigirEmpresaPermitida, podeAcessarEmpresa } from './empresa';
-import { empresasDoUsuario, invalidarCacheEmpresas } from './empresasAcesso';
+import { empresasDoUsuario as empresasDoUsuarioCacheSafe, invalidarCacheEmpresas } from './empresasAcesso';
 import { getResource } from './resources';
 import { getStore } from './services';
 import { parseId } from './validate';
@@ -49,14 +49,16 @@ function exigirAdminNaEmpresa(actor: ReturnType<typeof currentUser>, empresaId: 
   return alvo;
 }
 
-function exigirAdminSobreUsuario(actor: ReturnType<typeof currentUser>, usuario: Row): number {
+async function exigirAdminSobreUsuario(actor: ReturnType<typeof currentUser>, usuario: Row): Promise<number> {
   const empresaId = Number(usuario.empresa_id) > 0 ? Number(usuario.empresa_id) : 1;
-  try {
-    exigirAdminNaEmpresa(actor, empresaId);
-  } catch (error) {
-    // Não confirma a existência de usuários pertencentes a outro tenant.
-    if (error instanceof HttpError && error.status === 403) throw new HttpError(404, 'Usuário não encontrado.');
-    throw error;
+  const empresasDoUsuario = await empresasDoUsuarioCacheSafe(Number(usuario.id), empresaId);
+  const escopo = escopoDoAtor(actor as any);
+  const todasPermitidas = empresasDoUsuario.every((id) => podeAcessarEmpresa(actor as any, id));
+  const atravessaEmpresas = empresasDoUsuario.some((id) => id !== escopo.empresaId);
+  if (!todasPermitidas || (atravessaEmpresas && !escopo.consolidado)) {
+    // Não confirma a existência de usuários pertencentes a outro tenant nem
+    // permite administrar uma conta compartilhada por empresas fora do escopo.
+    throw new HttpError(404, 'Usuário não encontrado.');
   }
   return empresaId;
 }
