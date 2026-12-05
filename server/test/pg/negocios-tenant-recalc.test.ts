@@ -188,6 +188,13 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
 
     const margens = await chamar(negociosMargensRecalcular as any, mockReq(atorA));
     assert.equal(margens.status, 200);
+    const vendaADepoisMargens = await pool!.query(
+      `SELECT cmv_cents, tax_cents, gross_profit_cents FROM sales WHERE id = $1`,
+      [`erp:venda:${vendaOperacionalA}`]
+    );
+    assert.equal(Number(vendaADepoisMargens.rows[0].cmv_cents), 0, 'produto de outra empresa não entra no CMV');
+    assert.equal(Number(vendaADepoisMargens.rows[0].tax_cents), 0, 'produto de outra empresa não recebe alíquota da venda A');
+    assert.equal(Number(vendaADepoisMargens.rows[0].gross_profit_cents), 2350, 'margem não incorpora item de produto alheio');
     const vendaBDepoisMargens = await pool!.query(
       `SELECT gross_profit_cents, margem_calculada_em FROM sales WHERE id = $1`,
       [vendaB]
