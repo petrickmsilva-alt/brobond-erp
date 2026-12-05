@@ -38,7 +38,7 @@ import {
   resolverFunilPadrao,
 } from './crm';
 import { notificarAtividadeAtualizada, notificarAtividadeCriada } from './crmNotificacoes';
-import { invalidarCacheCarteira, invalidarCacheEmpresas } from './empresasAcesso';
+import { invalidarCacheCarteira } from './empresasAcesso';
 import {
   aplicarFiltroEmpresa,
   aplicarFiltroCarteira,
