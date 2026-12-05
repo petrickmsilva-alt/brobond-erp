@@ -1539,7 +1539,7 @@ export async function negociosMargensRecalcular(req: Request, res: Response) {
   });
   const idsEmpresa = vendasEmpresa.rows.map((v) => Number(v.id)).filter((id) => Number.isSafeInteger(id) && id > 0);
   const projecao = idsEmpresa.length
-    ? await projetarVendasErp(idsEmpresa)
+    ? await projetarVendasErp(idsEmpresa, escopo.empresaId)
     : { vendas: 0, itens: 0, canceladas: 0, removidas: 0, empresas: 0, idsProjetados: [] };
   const { atualizadas } = await repoNegocios().recalcularMargens(undefined, escopo.empresaId);
   res.json({
@@ -1704,8 +1704,8 @@ async function idsOperacionaisJaRepresentados(): Promise<Set<number>> {
 }
 
 /** Projeção no modo demonstração: espelha `vendas`/`itens_venda` do store. */
-async function projetarVendasErpMemoria(escopo: number[] | null): Promise<ProjecaoErpResultado> {
-  const vendas = (await listarRecursoCompleto(RESOURCES.vendas)).filter((v) => !escopo || escopo.includes(Number(v.id)));
+async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: number): Promise<ProjecaoErpResultado> {
+  const vendas = (await listarRecursoCompleto(RESOURCES.vendas)).filter((v) => (!escopo || escopo.includes(Number(v.id))) && (empresaId === undefined || Number(v.empresa_id) === empresaId));
   const itens = await listarRecursoCompleto(RESOURCES.itens_venda);
   const itensPorVenda = new Map<number, Row[]>();
   for (const item of itens) {
@@ -1816,16 +1816,27 @@ async function projetarVendasErpMemoria(escopo: number[] | null): Promise<Projec
  * Sincroniza `vendas` → `sales` (idempotente; `ids` limita a vendas específicas).
  * Com PostgreSQL roda numa transação; o ciclo do motor chama sem `ids`.
  */
-export async function projetarVendasErp(ids?: number[]): Promise<ProjecaoErpResultado> {
+export async function projetarVendasErp(ids?: number[], empresaId?: number): Promise<ProjecaoErpResultado> {
   const escopo = ids && ids.length ? [...new Set(ids.filter((n) => Number.isInteger(n) && n > 0))] : null;
-  if (!hasDatabaseUrl()) return projetarVendasErpMemoria(escopo);
+  if (empresaId !== undefined && (!Number.isSafeInteger(empresaId) || empresaId <= 0)) throw new Error('empresaId inválido na projeção ERP.');
+  if (!hasDatabaseUrl()) return projetarVendasErpMemoria(escopo, empresaId);
 
-  const filtroVendas = escopo ? 'AND v.id = ANY($1::int[])' : '';
+  const filtroVendas = [
+    escopo ? 'AND v.id = ANY($1::int[])' : '',
+    empresaId !== undefined ? `AND v.empresa_id = ${(escopo ? 1 : 0) + 1}::int` : '',
+  ].filter(Boolean).join(' ');
   const idsTexto = escopo ? escopo.map((id) => `${ERP_ID_PREFIXO_VENDA}${id}`) : null;
-  const filtroProjecao = idsTexto ? 'AND s.id = ANY($1::text[])' : '';
+  const paramsProjecao: unknown[] = idsTexto ? [idsTexto] : [];
+  const filtroProjecaoParts = idsTexto ? ['AND s.id = ANY($1::text[])'] : [];
+  if (empresaId !== undefined) {
+    paramsProjecao.push(empresaId);
+    filtroProjecaoParts.push(`AND s.empresa_id = ${paramsProjecao.length}::int`);
+  }
+  const filtroProjecao = filtroProjecaoParts.join(' ');
 
   return withTransaction(async (tx) => {
     const params: unknown[] = escopo ? [escopo] : [];
+    if (empresaId !== undefined) params.push(empresaId);
 
     // 1) Vendas faturadas/entregues → linhas PAID do namespace `erp:`.
     //    O responsável (`usuario_id`, NOT NULL no schema do Commerce) é o
@@ -1931,7 +1942,7 @@ export async function projetarVendasErp(ids?: number[]): Promise<ProjecaoErpResu
             WHERE '${ERP_ID_PREFIXO_VENDA}' || v.id = s.id
               AND v.status = 'cancelada'
          )`,
-      idsTexto ? [idsTexto] : []
+      paramsProjecao
     );
 
     // 4) Projeção órfã (venda que deixou de ser venda) é removida.
@@ -1945,7 +1956,7 @@ export async function projetarVendasErp(ids?: number[]): Promise<ProjecaoErpResu
             WHERE '${ERP_ID_PREFIXO_VENDA}' || v.id = s.id
               AND v.status IN ('faturada', 'entregue', 'cancelada')
          )`,
-      idsTexto ? [idsTexto] : []
+      paramsProjecao
     );
 
     const idsProjetados = projetadas.map((r: Row) => String(r.id));
