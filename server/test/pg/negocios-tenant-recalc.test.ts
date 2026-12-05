@@ -49,6 +49,9 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
   let produtoA = 0;
   let produtoB = 0;
   let vendaOperacionalA = 0;
+  let vendaOperacionalA2 = 0;
+  let vendaOperacionalA3 = 0;
+  let vendaOperacionalA4 = 0;
   const vendaB = `bi-tenant-b-${sufixo}`;
   const itemB = `bi-tenant-item-b-${sufixo}`;
   const itemCrossTenant = `bi-cross-tenant-item-${sufixo}`;
@@ -177,6 +180,74 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
     );
     assert.equal(Number(itensInvalidosPersistidos.rows[0].n), 0, 'reprojeção remove vínculo antigo que deixou de ser válido');
 
+    // Um item operacional movido entre duas vendas da mesma empresa precisa
+    // acompanhar a nova venda no modelo analítico, sem ficar preso à anterior.
+    const opA2 = await pool!.query(
+      `INSERT INTO vendas (empresa_id, data, status, total)
+       VALUES ($1, CURRENT_DATE, 'faturada', 20.00) RETURNING id`,
+      [empresaA]
+    );
+    vendaOperacionalA2 = Number(opA2.rows[0].id);
+    const opA3 = await pool!.query(
+      `INSERT INTO vendas (empresa_id, data, status, total)
+       VALUES ($1, CURRENT_DATE, 'faturada', 20.00) RETURNING id`,
+      [empresaA]
+    );
+    vendaOperacionalA3 = Number(opA3.rows[0].id);
+    const itemMovido = await pool!.query(
+      `INSERT INTO itens_venda (venda_id, produto_id, quantidade, preco_unitario, subtotal)
+       VALUES ($1, $2, 1, 20.00, 20.00) RETURNING id`,
+      [vendaOperacionalA2, produtoA]
+    );
+    const itemMovidoId = Number(itemMovido.rows[0].id);
+    const projecaoOrigem = await projetarVendasErp([vendaOperacionalA2], empresaA);
+    assert.equal(projecaoOrigem.itens, 1);
+    await pool!.query(`UPDATE itens_venda SET venda_id = $1 WHERE id = $2`, [vendaOperacionalA3, itemMovidoId]);
+    const projecaoDestino = await projetarVendasErp([vendaOperacionalA3], empresaA);
+    assert.equal(projecaoDestino.itens, 1, 'a projeção de destino deve aceitar a transferência dentro do tenant');
+    const itemDepoisDaMudanca = await pool!.query(
+      `SELECT sale_id FROM sale_items WHERE id = $1`,
+      [`erp:item:${itemMovidoId}`]
+    );
+    assert.equal(itemDepoisDaMudanca.rows[0].sale_id, `erp:venda:${vendaOperacionalA3}`);
+    const itemNaVendaAntiga = await pool!.query(
+      `SELECT COUNT(*)::int AS n FROM sale_items WHERE id = $1 AND sale_id = $2`,
+      [`erp:item:${itemMovidoId}`, `erp:venda:${vendaOperacionalA2}`]
+    );
+    assert.equal(Number(itemNaVendaAntiga.rows[0].n), 0, 'a venda antiga não pode reter o item movido');
+
+    // Colisão de ID entre empresas: mesmo ID analítico não pode mover um item
+    // que pertence à Empresa B para a venda projetada da Empresa A.
+    const opA4 = await pool!.query(
+      `INSERT INTO vendas (empresa_id, data, status, total)
+       VALUES ($1, CURRENT_DATE, 'faturada', 20.00) RETURNING id`,
+      [empresaA]
+    );
+    vendaOperacionalA4 = Number(opA4.rows[0].id);
+    const itemColisao = await pool!.query(
+      `INSERT INTO itens_venda (venda_id, produto_id, quantidade, preco_unitario, subtotal)
+       VALUES ($1, $2, 1, 20.00, 20.00) RETURNING id`,
+      [vendaOperacionalA4, produtoA]
+    );
+    const itemColisaoId = Number(itemColisao.rows[0].id);
+    await projetarVendasErp([vendaOperacionalA4], empresaA);
+    await pool!.query('ALTER TABLE sale_items DISABLE TRIGGER trg_sale_items_tenant_guard');
+    try {
+      await pool!.query(
+        `UPDATE sale_items SET sale_id = $1, product_id = $2 WHERE id = $3`,
+        [vendaB, produtoB, `erp:item:${itemColisaoId}`]
+      );
+    } finally {
+      await pool!.query('ALTER TABLE sale_items ENABLE TRIGGER trg_sale_items_tenant_guard');
+    }
+    await projetarVendasErp([vendaOperacionalA4], empresaA);
+    const itemColidido = await pool!.query(
+      `SELECT sale_id, product_id FROM sale_items WHERE id = $1`,
+      [`erp:item:${itemColisaoId}`]
+    );
+    assert.equal(itemColidido.rows[0].sale_id, vendaB, 'ID de item pertencente à Empresa B não pode ser reassociado à Empresa A');
+    assert.equal(Number(itemColidido.rows[0].product_id), produtoB);
+
     // Defesa em profundidade: simula uma linha legada inválida que escapou
     // dos guards de escrita. O agregado ABC não pode associar produto B à empresa A.
     await pool!.query('ALTER TABLE sale_items DISABLE TRIGGER trg_sale_items_tenant_guard');
@@ -241,7 +312,8 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
   } finally {
     if (empresaA || empresaB) {
       await pool!.query(`DELETE FROM sales WHERE empresa_id = ANY($1::int[])`, [[empresaA, empresaB]]).catch(() => undefined);
-      if (vendaOperacionalA) await pool!.query(`DELETE FROM vendas WHERE id = $1`, [vendaOperacionalA]).catch(() => undefined);
+      const vendasOperacionais = [vendaOperacionalA, vendaOperacionalA2, vendaOperacionalA3, vendaOperacionalA4].filter(Boolean);
+      if (vendasOperacionais.length) await pool!.query(`DELETE FROM vendas WHERE id = ANY($1::int[])`, [vendasOperacionais]).catch(() => undefined);
       await pool!.query(`DELETE FROM produto_abc WHERE empresa_id = ANY($1::int[])`, [[empresaA, empresaB]]).catch(() => undefined);
     }
     if (produtoA || produtoB) {
