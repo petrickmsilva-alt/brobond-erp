@@ -228,6 +228,13 @@ test('refresh concorrente: somente uma requisição consome o token', async () =
   const sucesso = sucessos[0];
   assert.ok(sucesso && sucesso.status === 'fulfilled');
   assert.ok(sucesso.value.access_token && sucesso.value.refresh_token);
+  // A segunda troca é reuse detectado após a primeira concluir; a família
+  // derivada inteira deve ser revogada, inclusive o par recém-emitido.
+  assert.equal((await validarAccessToken(sucesso.value.access_token)).ok, false);
+  await assert.rejects(
+    () => trocarRefreshToken(sucesso.value.refresh_token, CLIENTE),
+    /reutilizado|família de tokens revogada/i,
+  );
 });
 
 test('refresh: reutilização do token anterior revoga toda a família derivada', async () => {
