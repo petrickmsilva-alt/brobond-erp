@@ -339,7 +339,9 @@ export async function resumoUsuarios(req: Request, res: Response) {
 
   const rows = await listarUsuariosVisiveis(actor);
   const escopo = escopoDoAtor(actor);
-  const filtroEmpresa = escopo.consolidado ? {} : { empresa_id: escopo.empresaId };
+  const empresasAuditoria = [...new Set(escopo.consolidado ? escopo.permitidas : [escopo.empresaId])]
+    .filter((empresaId) => Number.isSafeInteger(Number(empresaId)) && Number(empresaId) > 0);
+  if (!empresasAuditoria.length) empresasAuditoria.push(escopo.empresaId);
   const politica = await obterPolitica();
 
   const t = {
@@ -432,19 +434,26 @@ export async function resumoUsuarios(req: Request, res: Response) {
   }
   const porDia = new Map(serie_logins_7d.map((d) => [d.dia, d]));
   try {
-    const [ok, falhas] = await Promise.all([
-      store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login', ...filtroEmpresa } }),
-      store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login_falha', ...filtroEmpresa } }),
-    ]);
-    for (const e of ok.rows) {
-      const b = porDia.get(diaISO(e.data));
-      if (b) b.logins++;
+    const consultas = await Promise.all(empresasAuditoria.map(async (empresaId) => {
+      const [ok, falhas] = await Promise.all([
+        store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login', empresa_id: empresaId } }),
+        store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login_falha', empresa_id: empresaId } }),
+      ]);
+      return { ok: ok.rows, falhas: falhas.rows };
+    }));
+    for (const consulta of consultas) {
+      for (const e of consulta.ok) {
+        const b = porDia.get(diaISO(e.data));
+        if (b) b.logins++;
+      }
     }
     let f24 = 0;
-    for (const e of falhas.rows) {
-      const b = porDia.get(diaISO(e.data));
-      if (b) b.falhas++;
-      if (agora - new Date(String(e.data)).getTime() < 86400000) f24++;
+    for (const consulta of consultas) {
+      for (const e of consulta.falhas) {
+        const b = porDia.get(diaISO(e.data));
+        if (b) b.falhas++;
+        if (agora - new Date(String(e.data)).getTime() < 86400000) f24++;
+      }
     }
     t.falhas_24h = f24;
   } catch { /* gráfico vazio não pode quebrar o painel */ }
