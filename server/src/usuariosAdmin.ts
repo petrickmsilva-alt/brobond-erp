@@ -347,7 +347,7 @@ export async function exigirAdminSobreUsuario(actor: { perfil: string; empresa_i
     throw new HttpError(403, 'Conta com privilégio de consolidação exige administrador de grupo para consulta.');
   }
   if (escopo.consolidado && modo === 'escrita') {
-    throw new HttpError(403, 'A visão consolidada é somente leitura. Alterações em identidades exigem autorização de escrita específica.');
+    throw new HttpError(403, 'A consolidação é somente leitura. Alterações em identidades exigem autorização de escrita específica.');
   }
   if ((atravessaEmpresas || row.pode_consolidar === true) && modo === 'escrita' && !adminGrupo) {
     // A visão consolidada não concede autoridade para alterar identidade,
