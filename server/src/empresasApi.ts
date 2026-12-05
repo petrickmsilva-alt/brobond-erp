@@ -17,7 +17,7 @@ import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { currentUser, signToken } from './auth';
 import { escopoDoAtor, exigirEmpresaPermitida, podeAcessarEmpresa } from './empresa';
-import { empresasDoUsuario as empresasDoUsuarioCacheSafe, invalidarCacheEmpresas } from './empresasAcesso';
+import { empresasDoUsuarioEstrito, invalidarCacheEmpresas } from './empresasAcesso';
 import { getResource } from './resources';
 import { getStore } from './services';
 import { parseId } from './validate';
@@ -51,7 +51,7 @@ function exigirAdminNaEmpresa(actor: ReturnType<typeof currentUser>, empresaId: 
 
 async function exigirAdminSobreUsuario(actor: ReturnType<typeof currentUser>, usuario: Row): Promise<number> {
   const empresaId = Number(usuario.empresa_id) > 0 ? Number(usuario.empresa_id) : 1;
-  const empresasDoUsuario = await empresasDoUsuarioCacheSafe(Number(usuario.id), empresaId);
+  const empresasDoUsuario = await empresasDoUsuarioEstrito(Number(usuario.id), empresaId);
   const escopo = escopoDoAtor(actor as any);
   const todasPermitidas = empresasDoUsuario.every((id) => podeAcessarEmpresa(actor as any, id));
   const atravessaEmpresas = empresasDoUsuario.some((id) => id !== escopo.empresaId);
@@ -136,7 +136,7 @@ export async function listarEmpresasDoUsuario(req: Request, res: Response) {
   const padrao = Number(usuario.empresa_id) || 1;
   await exigirAdminSobreUsuario(actor, usuario);
   const escopo = escopoDoAtor(actor as any);
-  const ids = (await empresasDoUsuarioCacheSafe(usuarioId, padrao)).filter(
+  const ids = (await empresasDoUsuarioEstrito(usuarioId, padrao)).filter(
     (id) => id === escopo.empresaId || (escopo.consolidado && podeAcessarEmpresa(actor as any, id))
   );
   const mapa = await empresasPorId(ids);
