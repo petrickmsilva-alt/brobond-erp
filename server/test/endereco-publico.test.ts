@@ -197,7 +197,7 @@ const { obterEnderecoPublico, salvarEnderecoPublico, removerEnderecoPublico } = 
 
 describe('Endpoint de administração — quem pode mudar o endereço', () => {
   function reqDe(perfil: string): any {
-    return { ...reqPublico(), user: { id: 1, name: 'Admin Teste', perfil }, sid: 'test-session-1', params: {}, body: {}, query: {} };
+    return { ...reqPublico(), user: { id: 1, name: 'Admin Teste', perfil, empresa_id: 1, empresas: [1], pode_consolidar: perfil === 'admin', consolidar: false }, sid: 'test-session-1', params: {}, body: {}, query: {} };
   }
   /** Resposta falsa: `saida.json` guarda o payload que o handler devolveu. */
   function resFake(): { res: any; saida: { json?: any; status?: number } } {
@@ -215,6 +215,25 @@ describe('Endpoint de administração — quem pode mudar o endereço', () => {
     await assert.rejects(
       () => salvarEnderecoPublico({ ...reqDe('gerente'), body: { valor: ENDERECO } }, res),
       (e: any) => e.status === 403
+    );
+    const adminLocal = reqDe('admin');
+    adminLocal.user.empresa_id = 2;
+    adminLocal.user.empresas = [2];
+    adminLocal.user.pode_consolidar = false;
+    adminLocal.user.consolidar = false;
+    await assert.rejects(
+      () => obterEnderecoPublico(adminLocal, res),
+      (e: any) => e.status === 403
+    );
+  });
+
+  test('consolidação de leitura não autoriza alterar o endereço público', async () => {
+    const { res } = resFake();
+    const adminConsolidado = reqDe('admin');
+    adminConsolidado.user.consolidar = true;
+    await assert.rejects(
+      () => salvarEnderecoPublico({ ...adminConsolidado, body: { valor: ENDERECO } }, res),
+      (e: any) => e.status === 403 && /somente leitura/i.test(e.message)
     );
   });
 

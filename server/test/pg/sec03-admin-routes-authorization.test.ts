@@ -249,7 +249,10 @@ test('SEC-03/P1-02: /api/admin/* exige administrador (HTTP real + PostgreSQL)', 
   // A) ADMIN → cada endpoint alcança o handler (comportamento legítimo).
   // ------------------------------------------------------------------------
   for (const { metodo, rota } of ROTAS_ADMIN) {
-    const rotaTeste = ['/admin/backup/info', '/admin/backup', '/admin/backup/xlsx'].includes(rota) ? `${rota}?consolidado=1` : rota;
+    const precisaConsolidacaoLeitura =
+      (metodo === 'GET' && ['/admin/auditoria/verificar', '/admin/config/endereco-publico', '/admin/scheduled/status', '/admin/backup/info', '/admin/backup', '/admin/backup/xlsx'].includes(rota)) ||
+      (metodo === 'POST' && rota === '/admin/webhooks/reconciliacao'); // POST sem `aplicar` é dry-run de leitura.
+    const rotaTeste = precisaConsolidacaoLeitura ? `${rota}?consolidado=1` : rota;
     const r = await req(baseUrl, metodo, rotaTeste, metodo === 'GET' ? undefined : {}, adminToken);
     // Legítimo = o guard deixou passar. Handlers podem responder 200/409/400/
     // 403-de-reauth (config) — o que NÃO pode é 401/403 de autorização do guard.
@@ -261,6 +264,8 @@ test('SEC-03/P1-02: /api/admin/* exige administrador (HTTP real + PostgreSQL)', 
       // autorização do guard ("permiss").
       assert.equal(r.status, 403, `ADMIN ${metodo} ${rota} (config) → 403 do handler esperado: ${r.texto}`);
       assert.doesNotMatch(String(r.body?.error || ''), /permiss/i, `o 403 do config não pode ser o do guard: ${r.texto}`);
+    } else if (rota === '/admin/financeiro/gateway/webhooks/processar') {
+      assert.equal(r.status, 200, `ADMIN autenticado deve conseguir processar retry de webhooks: ${r.texto}`);
     } else if (rota === '/admin/financeiro/recorrencias') {
       // Recorrências financeiras exigem confirmação própria (PROCESSAR_RECORRENCIAS). Sem ela, o handler recusa
       // com 400 e nada é processado. O teste NÃO envia a confirmação (isso executaria recorrências financeiras).
@@ -354,7 +359,7 @@ test('SEC-03/P1-02: /api/admin/* exige administrador (HTTP real + PostgreSQL)', 
   registra('F) GERENTE de outra empresa (B) em /admin/auditoria/verificar (com e sem empresa_id/consolidado) → 403');
 
   // ADMIN global segue com o comportamento legítimo (a política global é do admin).
-  const adminGlobal = await req(baseUrl, 'GET', alvo, undefined, adminToken);
+  const adminGlobal = await req(baseUrl, 'GET', `${alvo}?consolidado=1`, undefined, adminToken);
   assert.equal(adminGlobal.status, 200, `ADMIN continua acessando o global: ${adminGlobal.texto}`);
   registra('F) ADMIN /admin/auditoria/verificar (global, legítimo) → 200');
 

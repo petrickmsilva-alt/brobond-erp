@@ -282,6 +282,16 @@ export default function Settings() {
 // faz a requisição — confiar nele permitiria apontar links com token de acesso
 // para outro domínio.
 // ----------------------------------------------------------------------------
+const GLOBAL_ADMIN_REQUEST: RequestInit = { headers: { 'x-empresa-consolidado': '1' } };
+function obterEscopoLeituraGlobal(user: { empresa_id?: number; empresa_sessao?: number | null; pode_consolidar?: boolean } | null) {
+  const padrao = Number(user?.empresa_id) > 0 ? Number(user?.empresa_id) : 1;
+  const ativa = Number(user?.empresa_sessao) > 0 ? Number(user?.empresa_sessao) : padrao;
+  // Admin da raiz na raiz já opera no escopo de grupo próprio; os demais só
+  // pedem consolidação quando têm a permissão explícita.
+  const consolidar = user?.pode_consolidar === true && !(padrao === 1 && ativa === 1);
+  return { query: consolidar ? '?consolidado=1' : '', request: consolidar ? GLOBAL_ADMIN_REQUEST : undefined };
+}
+
 type StatusEndereco = NonNullable<Meta['emailLinks']>;
 
 const FONTE_TEXTO: Record<string, string> = {
@@ -299,8 +309,10 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
   const { user, meta } = useAuth();
   const toast = useToast();
   const admin = user?.perfil === 'admin';
+  const globalRead = obterEscopoLeituraGlobal(user);
   const [status, setStatus] = useState<StatusEndereco | null>(meta?.emailLinks ?? null);
   const [pendentes, setPendentes] = useState(0);
+  const [podeAlterar, setPodeAlterar] = useState(false);
   const [valor, setValor] = useState('');
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState('');
@@ -309,15 +321,17 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
   const carregar = useCallback(async () => {
     if (!admin) return;
     try {
-      const d = await api.get<{ status: StatusEndereco; convitesPendentes: number }>('/admin/config/endereco-publico');
+      const d = await api.get<{ status: StatusEndereco; convitesPendentes: number; pode_alterar?: boolean }>(`/admin/config/endereco-publico${globalRead.query}`, globalRead.request);
       setStatus(d.status);
       setPendentes(Number(d.convitesPendentes) || 0);
+      setPodeAlterar(d.pode_alterar === true);
       // Não sobrescreve o que o admin já está digitando.
       setValor((v) => v || d.status.doBanco || d.status.sugerida || '');
     } catch {
       setStatus(meta?.emailLinks ?? null);
+      setPodeAlterar(false);
     }
-  }, [admin, meta?.emailLinks]);
+  }, [admin, meta?.emailLinks, globalRead.query, globalRead.request]);
 
   useEffect(() => {
     void carregar();
@@ -393,7 +407,7 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
             placeholder="https://erp.brobond.com.br"
             value={valor}
             onChange={(e) => setValor(e.target.value)}
-            disabled={busy}
+            disabled={busy || !podeAlterar}
           />
           {sugerida && sugerida !== valor && (
             <button type="button" className="mt-1 text-xs text-navy-600 underline underline-offset-2 hover:text-navy-800" onClick={() => setValor(sugerida)}>
@@ -402,14 +416,17 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
           )}
         </div>
         {erro && <Alert tone="red">{erro}</Alert>}
+        {!podeAlterar && (
+          <Alert tone="amber">Visualização global somente leitura. Para alterar o endereço público, entre na empresa-raiz com a autorização administrativa correspondente.</Alert>
+        )}
         <div className="flex items-center justify-between gap-2">
           <div className="flex gap-2">
-            <button className="btn-primary" type="button" disabled={busy || !valor.trim()} onClick={() => void executar(false)}>
+            <button className="btn-primary" type="button" disabled={busy || !podeAlterar || !valor.trim()} onClick={() => void executar(false)}>
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}
               <Save className="h-4 w-4" /> Salvar endereço
             </button>
             {status?.doBanco && (
-              <button className="btn-secondary" type="button" disabled={busy} onClick={() => void executar(true)}>
+              <button className="btn-secondary" type="button" disabled={busy || !podeAlterar} onClick={() => void executar(true)}>
                 <Trash2 className="h-4 w-4" /> Remover salvo
               </button>
             )}
@@ -1045,14 +1062,20 @@ function PreferenciasCard() {
 // Backup do banco (admin)
 // ---------------------------------------------------------------------------
 function BackupCard() {
+  const { user } = useAuth();
+  // Backup é leitura global protegida pelo privilégio explícito de consolidação,
+  // inclusive quando o administrador da raiz está com a empresa-raiz ativa.
+  const globalRead = user?.pode_consolidar === true
+    ? { query: '?consolidado=1', request: GLOBAL_ADMIN_REQUEST }
+    : { query: '', request: undefined };
   const toast = useToast();
   const [info, setInfo] = useState<{ kind: string; registros?: number; tabelas?: number } | null>(null);
   useEffect(() => {
     api
-      .get<{ kind: string; registros?: number; tabelas?: number }>('/admin/backup/info')
+      .get<{ kind: string; registros?: number; tabelas?: number }>(`/admin/backup/info${globalRead.query}`, globalRead.request)
       .then(setInfo)
       .catch(() => {});
-  }, []);
+  }, [globalRead.query, globalRead.request]);
 
   if (!info) return null;
   return (
@@ -1071,7 +1094,7 @@ function BackupCard() {
           <button
             className="btn-secondary w-full justify-start text-xs"
             onClick={() =>
-              downloadFile('/admin/backup', `brobond-backup-${new Date().toISOString().slice(0, 10)}.sql`).catch((e) => toast.error(e.message || 'Falha no backup.'))
+              downloadFile(`/admin/backup${globalRead.query}`, `brobond-backup-${new Date().toISOString().slice(0, 10)}.sql`, globalRead.request?.headers).catch((e) => toast.error(e.message || 'Falha no backup.'))
             }
           >
             <Download className="h-4 w-4" /> Baixar backup (.sql)
@@ -1079,7 +1102,7 @@ function BackupCard() {
         )}
         <button
           className="btn-secondary w-full justify-start text-xs"
-          onClick={() => downloadFile('/admin/backup/xlsx', `brobond-completo-${new Date().toISOString().slice(0, 10)}.xlsx`).catch((e) => toast.error(e.message || 'Falha na exportação.'))}
+          onClick={() => downloadFile(`/admin/backup/xlsx${globalRead.query}`, `brobond-completo-${new Date().toISOString().slice(0, 10)}.xlsx`, globalRead.request?.headers).catch((e) => toast.error(e.message || 'Falha na exportação.'))}
         >
           <FileSpreadsheet className="h-4 w-4 text-emerald-600" /> Exportar tudo (.xlsx)
         </button>

@@ -168,6 +168,7 @@ import {
   cancelarCobranca,
   configurarGateway,
   criarCobranca,
+  autenticarCronWebhooksSecret,
   cronWebhooks,
   detalheCobranca,
   estornarCobranca,
@@ -877,6 +878,9 @@ app.post('/api/print/agent/jobs/:id/lease', autenticarAgente, exigirNonceAgente,
 // `/cron` executa só o processo `relatorios`; `/cron/:processo` executa um processo por chamada.
 // Recorrências financeiras não têm rota de cron (somente /api/admin/financeiro/recorrencias, com confirmação).
 app.post('/api/admin/scheduled/cron', wrap(cronScheduled));
+// O CRON_SECRET usa header próprio e é validado antes do guard JWT. Sem esse
+// header, a rota segue para a versão autenticada por sessão mais abaixo.
+app.post('/api/admin/financeiro/gateway/webhooks/processar', autenticarCronWebhooksSecret, wrap(cronWebhooks));
 app.post('/api/admin/scheduled/cron/:processo', wrap(cronProcesso));
 
 // ---- OPERATIONAL CONTROL PLANE (modules/operational-control) ---------------
@@ -988,7 +992,7 @@ app.use('/api/admin', requireRole('admin'));
 // exige confirmação. Montada DEPOIS de requireAuth + requireRole('admin') de
 // propósito: antes da Fase 1 ela vivia acima do requireAuth e respondia 200
 // (inclusive no modo "aplicar") para qualquer cliente anônimo.
-app.post('/api/admin/webhooks/reconciliacao', wrap(reconciliarWebhooksLegados));
+app.post('/api/admin/webhooks/reconciliacao', requireRole('admin'), wrap(reconciliarWebhooksLegados));
 
 app.get('/api/auth/me', me);
 app.post('/api/auth/change-password', wrap(changePassword));
@@ -1023,9 +1027,9 @@ app.get('/api/usuarios/certificacao/export', wrap(exportarCertificacao));
 app.post('/api/usuarios/:id/certificar', wrap(certificarUsuario));
 // Endereço público do ERP (base dos links de e-mail/portal/QR) — configuração
 // self-service do admin: resolve o "URL inválida" sem redeploy (configSistema.ts).
-app.get('/api/admin/config/endereco-publico', wrap(obterEnderecoPublico));
-app.put('/api/admin/config/endereco-publico', wrap(salvarEnderecoPublico));
-app.delete('/api/admin/config/endereco-publico', wrap(removerEnderecoPublico));
+app.get('/api/admin/config/endereco-publico', requireRole('admin'), wrap(obterEnderecoPublico));
+app.put('/api/admin/config/endereco-publico', requireRole('admin'), wrap(salvarEnderecoPublico));
+app.delete('/api/admin/config/endereco-publico', requireRole('admin'), wrap(removerEnderecoPublico));
 // Onda 4: webhooks de eventos de usuário (admin)
 app.get('/api/webhooks', wrap(listarWebhooks));
 app.post('/api/webhooks', wrap(criarWebhook));
@@ -1044,7 +1048,7 @@ app.post('/api/usuarios/:id/encerrar-sessoes', wrap(encerrarSessoesUsuario));
 app.post('/api/usuarios/:id/sessoes/:sid/encerrar', wrap(revogarSessaoUsuario));
 app.post('/api/usuarios/:id/forcar-troca-senha', wrap(forcarTrocaSenha));
 // Auditoria segura: verificação da cadeia de hashes (admin)
-app.get('/api/admin/auditoria/verificar', wrap(verificarAuditoriaHandler));
+app.get('/api/admin/auditoria/verificar', requireRole('admin'), wrap(verificarAuditoriaHandler));
 
 // Metadados dos módulos (campos, tipos, opções) — o front monta formulários com isso
 app.get(
@@ -1103,7 +1107,7 @@ app.post('/api/financeiro/recorrencias/gerar', wrap(gerarRecorrencias));
 app.get('/api/financeiro/rentabilidade', wrap(rentabilidade));
 app.get('/api/financeiro/investidores', wrap(resumoInvestidores));
 app.post('/api/financeiro/conciliacao', wrap(conciliarExtrato));
-app.post('/api/admin/financeiro/recorrencias', wrap(cronRecorrencias));
+app.post('/api/admin/financeiro/recorrencias', requireRole('admin'), wrap(cronRecorrencias));
 
 // P2 — comissões efetivadas por recebimento
 app.get('/api/financeiro/comissoes', wrap(resumoComissoes));
@@ -1135,7 +1139,7 @@ app.post('/api/financeiro/gateway/cobrancas/:id/cancelar', wrap(cancelarCobranca
 app.post('/api/financeiro/gateway/cobrancas/:id/estornar', wrap(estornarCobranca));
 app.get('/api/financeiro/gateway/webhooks', wrap(listarEventosWebhook));
 app.post('/api/financeiro/gateway/webhooks/:id/reprocessar', wrap(reprocessarEvento));
-app.post('/api/admin/financeiro/gateway/webhooks/processar', wrap(cronWebhooks));
+app.post('/api/admin/financeiro/gateway/webhooks/processar', requireRole('admin'), wrap(cronWebhooks));
 
 // P2 — extrato bancário persistente (OFX/CSV) e conciliação
 app.post('/api/financeiro/extrato/importar', wrap(importarExtrato));
@@ -1223,13 +1227,13 @@ app.get('/api/predicao/demanda', wrap(predicaoDemanda));
 app.get('/api/predicao/insumos', wrap(predicaoInsumos));
 
 // Relatórios agendados (admin)
-app.get('/api/admin/scheduled/status', wrap(scheduledStatus));
-app.get('/api/admin/scheduled/run', wrap(runScheduled));
+app.get('/api/admin/scheduled/status', requireRole('admin'), wrap(scheduledStatus));
+app.get('/api/admin/scheduled/run', requireRole('admin'), wrap(runScheduled));
 
 // Notificações (status)
-app.get('/api/admin/notificacoes/status', (_req, res) => res.json(notificacoesStatus()));
-app.post('/api/admin/notificacoes/smtp/verificar', wrap(verificarSmtpHandler));
-app.post('/api/admin/notificacoes/smtp/teste', wrap(enviarTesteSmtpHandler));
+app.get('/api/admin/notificacoes/status', requireRole('admin'), (_req, res) => res.json(notificacoesStatus()));
+app.post('/api/admin/notificacoes/smtp/verificar', requireRole('admin'), wrap(verificarSmtpHandler));
+app.post('/api/admin/notificacoes/smtp/teste', requireRole('admin'), wrap(enviarTesteSmtpHandler));
 
 // Documentação OpenAPI (pública)
 app.get('/api/docs/openapi.json', wrap(openapiJSON));
@@ -1761,9 +1765,9 @@ app.post('/api/importacao-universal/sessoes/:id/retomar', requireRole('admin','g
 app.get('/api/:resource/export', wrap(async (req, res) => exportarRecurso(req, res, req.params.resource)));
 
 // Fase 6 — backup (admin)
-app.get('/api/admin/backup', wrap(adminBackup));
-app.get('/api/admin/backup/xlsx', wrap(adminBackupXlsx));
-app.get('/api/admin/backup/info', wrap(backupInfo));
+app.get('/api/admin/backup', requireRole('admin'), wrap(adminBackup));
+app.get('/api/admin/backup/xlsx', requireRole('admin'), wrap(adminBackupXlsx));
+app.get('/api/admin/backup/info', requireRole('admin'), wrap(backupInfo));
 
 // DIAGNÓSTICO DE DEPENDÊNCIAS — "por que não posso excluir?".
 // Antes das rotas genéricas /api/:resource/:id. Somente leitura, recortado pela
