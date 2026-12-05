@@ -1541,8 +1541,10 @@ function compararSegredoConstante(recebido: string, esperado: string): boolean {
 /** POST /api/admin/financeiro/gateway/webhooks/processar — cron de retry. */
 export async function cronWebhooks(req: Request, res: Response) {
   const actor = currentUser(req);
-  if (actor.perfil !== 'admin' || !escopoDoAtor(actor as any).consolidado) {
-    throw new HttpError(403, 'O processamento global de webhooks exige administrador com consolidação explicitamente ativada.');
+  const escopo = escopoDoAtor(actor as any);
+  const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
+  if (actor.perfil !== 'admin' || padrao !== 1 || escopo.empresaId !== 1 || escopo.consolidado) {
+    throw new HttpError(403, 'O processamento global de webhooks exige administrador da empresa-raiz, sem modo de consolidação.');
   }
   // A rota já está atrás de requireAuth + requireRole('admin'); o Bearer do
   // cron é defesa em profundidade. Quando CRON_SECRET existe, a comparação é
@@ -1550,7 +1552,8 @@ export async function cronWebhooks(req: Request, res: Response) {
   const cabecalho = String(req.headers.authorization || '');
   const token = cabecalho.startsWith('Bearer ') ? cabecalho.slice(7) : '';
   const secret = process.env.CRON_SECRET || '';
-  if (secret && !compararSegredoConstante(token, secret)) throw new HttpError(401, 'Token inválido.');
+  if (!secret) throw new HttpError(503, 'Processamento desativado: CRON_SECRET não configurado.');
+  if (!compararSegredoConstante(token, secret)) throw new HttpError(401, 'Token inválido.');
   const s = getStore();
   const pendentes = await s.list(R_GATEWAY_WEBHOOK_EVENTS, { page: 1, pageSize: 100, filter: { status: 'erro' } });
   const agora = new Date().toISOString();
