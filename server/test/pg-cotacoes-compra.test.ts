@@ -418,22 +418,22 @@ test('E3-PG ADVERSARIAL: IDs de cotação, item, convite e preço não atravessa
 
   // Prova de ausência de efeitos colaterais: documentos, itens, convites e preços
   // das duas empresas permanecem com os valores originais.
-  const cotacoes = await q(`SELECT id, empresa_id, status, compra_id FROM cotacoes_compra WHERE id = ANY($1::int[]) ORDER BY id`, [[a.cotacaoId, b.cotacaoId]]);
+  const cotacoes = (await q(`SELECT id, empresa_id, status, compra_id FROM cotacoes_compra WHERE id = ANY($1::int[]) ORDER BY id`, [[a.cotacaoId, b.cotacaoId]])).rows;
   assert.equal(cotacoes.length, 2);
   assert.ok(cotacoes.every((x: any) => x.status === 'cotando' && x.compra_id === null));
   assert.ok(cotacoes.every((x: any) => Number(x.empresa_id) === (Number(x.id) === a.cotacaoId ? empA : empB)));
 
-  const itens = await q(`SELECT id, empresa_id, quantidade FROM cotacao_compra_itens WHERE id = ANY($1::int[]) ORDER BY id`, [[a.itemId, b.itemId]]);
+  const itens = (await q(`SELECT id, empresa_id, quantidade FROM cotacao_compra_itens WHERE id = ANY($1::int[]) ORDER BY id`, [[a.itemId, b.itemId]])).rows;
   assert.equal(itens.length, 2);
   assert.equal(Number(itens.find((x: any) => Number(x.id) === a.itemId)?.quantidade), 10);
   assert.equal(Number(itens.find((x: any) => Number(x.id) === b.itemId)?.quantidade), 10);
 
-  const convites = await q(`SELECT id, empresa_id, status FROM cotacao_compra_fornecedores WHERE id = ANY($1::int[]) ORDER BY id`, [[a.conviteId, b.conviteId]]);
+  const convites = (await q(`SELECT id, empresa_id, status FROM cotacao_compra_fornecedores WHERE id = ANY($1::int[]) ORDER BY id`, [[a.conviteId, b.conviteId]])).rows;
   assert.equal(convites.length, 2);
   assert.ok(convites.every((x: any) => x.status === 'convidado'));
   assert.ok(convites.every((x: any) => Number(x.empresa_id) === (Number(x.id) === a.conviteId ? empA : empB)));
 
-  const precos = await q(`SELECT empresa_id, convite_id, item_id, preco_unitario FROM cotacao_compra_precos WHERE convite_id = ANY($1::int[]) ORDER BY convite_id`, [[a.conviteId, b.conviteId]]);
+  const precos = (await q(`SELECT empresa_id, convite_id, item_id, preco_unitario FROM cotacao_compra_precos WHERE convite_id = ANY($1::int[]) ORDER BY convite_id`, [[a.conviteId, b.conviteId]])).rows;
   assert.equal(precos.length, 2);
   assert.ok(precos.every((x: any) => Number(x.empresa_id) === (Number(x.convite_id) === a.conviteId ? empA : empB)));
   assert.equal(Number(precos.find((x: any) => Number(x.convite_id) === a.conviteId)?.preco_unitario), 5);
