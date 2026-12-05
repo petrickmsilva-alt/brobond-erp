@@ -932,21 +932,29 @@ export async function construirFichaUsuarioPrintIR(
   actor: AuthUser,
   opts: { tx?: Tx } = {}
 ): Promise<DocumentoConstruido> {
-  if (actor.perfil !== 'admin' && actor.perfil !== 'gerente') {
-    throw new HttpError(403, 'Apenas administradores e gerentes podem imprimir fichas de usuários.');
+  if (actor.perfil !== 'admin') {
+    throw new HttpError(403, 'Apenas administradores podem imprimir fichas de usuários.');
   }
   const s = getStore();
   const tx = opts.tx;
   const rUsers = getResource('usuarios')!;
   const u = await s.findOneWhere(rUsers, { id: usuarioId }, tx);
   if (!u) throw new HttpError(404, 'Usuário não encontrado nesta empresa.');
-  if (u.empresa_id != null && Number(u.empresa_id) !== escopo.empresaId) {
-    const vinculo = await s.findOneWhere(
-      getResource('usuarios_empresas')!,
-      { usuario_id: usuarioId, empresa_id: escopo.empresaId },
-      tx
-    );
-    if (!vinculo) throw new HttpError(404, 'Usuário não encontrado nesta empresa.');
+  const padrao = Number(u.empresa_id) > 0 ? Number(u.empresa_id) : 1;
+  const vinculos = await s.list(getResource('usuario_empresas')!, {
+    page: 1,
+    pageSize: 1000,
+    filter: { usuario_id: usuarioId },
+  }, tx);
+  const empresasUsuario = new Set<number>([padrao]);
+  for (const vinculo of vinculos.rows) {
+    const empresaId = Number(vinculo.empresa_id);
+    if (Number.isInteger(empresaId) && empresaId > 0) empresasUsuario.add(empresaId);
+  }
+  const todasPermitidas = [...empresasUsuario].every((empresaId) => escopo.permitidas.includes(empresaId));
+  const atravessaEmpresas = [...empresasUsuario].some((empresaId) => empresaId !== escopo.empresaId);
+  if (!todasPermitidas || (atravessaEmpresas && !escopo.consolidado)) {
+    throw new HttpError(404, 'Usuário não encontrado nesta empresa.');
   }
 
   const { blocks: empBlocks } = await cabecalhoEmpresaBlocks(escopo.empresaId, tx);
