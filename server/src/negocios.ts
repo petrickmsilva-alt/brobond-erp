@@ -1599,7 +1599,7 @@ export async function negociosVendaManual(req: Request, res: Response) {
   const repo = repoNegocios();
   const venda = await repo.criarVendaManual(input, actor);
   // Curva ABC atualizada na hora — classificação contínua.
-  await repo.recalcularCurvaABC();
+  await repo.recalcularCurvaABC(undefined, input.empresaId);
   await getStore().audit({
     usuario_id: actor.id || null,
     usuario: actor.name,
