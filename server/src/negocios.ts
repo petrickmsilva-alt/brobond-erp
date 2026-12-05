@@ -1538,7 +1538,9 @@ export async function negociosMargensRecalcular(req: Request, res: Response) {
   checkAccess(RESOURCES.vendas, actor, 'read');
   exigirGerente(actor);
   const inicio = Date.now();
-  const empresaId = escopoDoAtor(actor).empresaId;
+  const escopo = escopoDoAtor(actor);
+  if (escopo.consolidado) throw new HttpError(403, 'A visão consolidada é somente leitura; selecione uma empresa para executar o recálculo.');
+  const empresaId = escopo.empresaId;
   // O comando do usuário projeta e recalcula somente a empresa ativa.
   const projecao = await projetarVendasErp(undefined, empresaId);
   const { atualizadas } = await repoNegocios().recalcularMargens(undefined, empresaId);
@@ -1581,7 +1583,9 @@ export async function negociosABCRecalcular(req: Request, res: Response) {
   checkAccess(RESOURCES.vendas, actor, 'read');
   exigirGerente(actor);
   const janela = parseFiltrosBi(queryDeRequisicao(req));
-  const empresaId = escopoDoAtor(actor).empresaId;
+  const escopo = escopoDoAtor(actor);
+  if (escopo.consolidado) throw new HttpError(403, 'A visão consolidada é somente leitura; selecione uma empresa para executar o recálculo.');
+  const empresaId = escopo.empresaId;
   if (janela.empresaId !== null && janela.empresaId !== empresaId) {
     throw new HttpError(403, 'O recálculo é permitido somente na empresa ativa.');
   }
@@ -1598,6 +1602,7 @@ export async function negociosVendaManual(req: Request, res: Response) {
   const actor = currentUser(req);
   checkAccess(RESOURCES.vendas, actor, 'create');
   if (!actor?.id) throw new HttpError(401, 'Usuário autenticado é obrigatório para registrar uma venda manual.');
+  if (escopoDoAtor(actor).consolidado) throw new HttpError(403, 'A visão consolidada é somente leitura; selecione uma empresa para registrar uma venda.');
   const input = await validarVendaManual(req.body, actor);
   const repo = repoNegocios();
   const venda = await repo.criarVendaManual(input, actor);
