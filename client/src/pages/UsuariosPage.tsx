@@ -510,7 +510,7 @@ export default function UsuariosPage() {
     } finally {
       setResumoLoading(false);
     }
-  }, []);
+  }, [globalRead.query, globalRead.request]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -524,7 +524,7 @@ export default function UsuariosPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, paramsAtuais]);
+  }, [page, pageSize, paramsAtuais, globalRead.query, globalRead.request]);
 
   async function recarregarTudo() {
     await Promise.all([load(), carregarResumo()]);
@@ -2633,6 +2633,8 @@ function FichaUsuarioModal({
   busy: string | null;
   conviteBusyId: number | null;
 }) {
+  const { user: eu } = useAuth();
+  const globalRead = useMemo(() => obterEscopoLeituraGlobal(eu), [eu?.empresa_id, eu?.empresa_sessao, eu?.pode_consolidar]);
   const [tab, setTab] = useState<TabFicha>(tabInicial);
   const [dados, setDados] = useState<Atividade | null>(null);
   const [loading, setLoading] = useState(true);
@@ -2649,7 +2651,7 @@ function FichaUsuarioModal({
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, globalRead.query, globalRead.request]);
 
   useEffect(() => {
     carregar();
