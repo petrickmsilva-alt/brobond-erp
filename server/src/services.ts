@@ -732,7 +732,7 @@ export async function getRecord(r: Resource, id: number, escopoOuAtor?: EscopoOu
   if (!posse) throw new HttpError(404, `${r.singular} não encontrado(a).`);
   const row = await store.get(r, id);
   if (!row) throw new HttpError(404, `${r.singular} não encontrado(a).`);
-  if (r.key === 'usuarios') await exigirUsuarioNoEscopo(store, row, escopo);
+  if (r.key === 'usuarios') await exigirUsuarioNoEscopo(store, row, escopo, undefined, 'leitura');
   // Clientes usam autorização temporal; o assert síncrono legado não é fonte de verdade.
   if (r.key === 'clientes' && escopo && idCarteiraDoEscopo(escopo) !== null) {
     if (!(await clienteNaCarteira(store, id, escopo))) throw new HttpError(404, 'Cliente não encontrado(a).');
@@ -1613,7 +1613,7 @@ export async function updateRecord(r: Resource, id: number, body: unknown, actor
       const filtroAntes = temEscopoEmpresa(r) ? { id, empresa_id: escopo.empresaId } : { id };
       const before = await s.findOneWhere(r, filtroAntes, tx);
       if (!before) throw new HttpError(404, `${r.singular} não encontrado(a).`);
-      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(s, before, escopo, tx);
+      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(s, before, escopo, tx, 'escrita');
       if (r.key === 'clientes' && idCarteiraDoEscopo(escopo) !== null) {
         if (!(await clienteNaCarteiraVigente(s, id, escopo, tx))) throw new HttpError(404, 'Cliente não encontrado(a).');
       } else {
@@ -1936,7 +1936,7 @@ export async function diagnosticarDependencias(
   const filtro = temEscopoEmpresa(r) ? { id, empresa_id: escopo.empresaId } : { id };
   const row = await s.findOneWhere(r, filtro, tx);
   if (!row) throw new HttpError(404, `${r.singular} não encontrado(a).`);
-  if (r.key === 'usuarios') await exigirUsuarioNoEscopo(s, row, escopo, tx);
+  if (r.key === 'usuarios') await exigirUsuarioNoEscopo(s, row, escopo, tx, 'leitura');
   const empresaId = Number(row.empresa_id ?? escopo.empresaId);
   const relacoes = await s.dependenciasDe(r, id, empresaId, tx);
   return montarDiagnostico(r, row, relacoes, { origem: s.kind === 'postgres' ? 'postgresql' : 'memoria', empresaId });
@@ -1960,7 +1960,7 @@ export async function deleteRecord(r: Resource, id: number, actor: Actor, escopo
       const filtroAntes = temEscopoEmpresa(r) ? { id, empresa_id: escopo.empresaId } : { id };
       const before = await s.findOneWhere(r, filtroAntes, tx);
       if (!before) throw new HttpError(404, `${r.singular} não encontrado(a).`);
-      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(s, before, escopo, tx);
+      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(s, before, escopo, tx, 'escrita');
       if (r.key === 'clientes' && idCarteiraDoEscopo(escopo) !== null) {
         if (!(await clienteNaCarteiraVigente(s, id, escopo, tx))) throw new HttpError(404, 'Cliente não encontrado(a).');
       } else {
