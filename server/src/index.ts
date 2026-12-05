@@ -1227,9 +1227,9 @@ app.get('/api/admin/scheduled/status', wrap(scheduledStatus));
 app.get('/api/admin/scheduled/run', wrap(runScheduled));
 
 // Notificações (status)
-app.get('/api/admin/notificacoes/status', (_req, res) => res.json(notificacoesStatus()));
-app.post('/api/admin/notificacoes/smtp/verificar', wrap(verificarSmtpHandler));
-app.post('/api/admin/notificacoes/smtp/teste', wrap(enviarTesteSmtpHandler));
+app.get('/api/admin/notificacoes/status', requireRole('admin'), (_req, res) => res.json(notificacoesStatus()));
+app.post('/api/admin/notificacoes/smtp/verificar', requireRole('admin'), wrap(verificarSmtpHandler));
+app.post('/api/admin/notificacoes/smtp/teste', requireRole('admin'), wrap(enviarTesteSmtpHandler));
 
 // Documentação OpenAPI (pública)
 app.get('/api/docs/openapi.json', wrap(openapiJSON));
