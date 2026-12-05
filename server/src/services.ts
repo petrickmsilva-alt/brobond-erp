@@ -715,7 +715,8 @@ async function usuarioDentroDoEscopo(
   }
   const todasPermitidas = [...empresas].every((id) => escopo.permitidas.includes(id));
   const atravessaEmpresas = [...empresas].some((id) => id !== escopo.empresaId);
-  return todasPermitidas && (!atravessaEmpresas || escopo.consolidado);
+  if (!escopo.consolidado && !escopo.adminGrupo && row.pode_consolidar === true) return false;
+  return todasPermitidas && (!atravessaEmpresas || escopo.consolidado || escopo.adminGrupo);
 }
 
 export async function filtrarUsuariosNoEscopo(rows: Row[], escopo: EscopoEmpresa | undefined): Promise<Row[]> {
@@ -735,13 +736,20 @@ export async function filtrarUsuariosNoEscopo(rows: Row[], escopo: EscopoEmpresa
     const ids = new Set<number>([padrao, ...(porUsuario.get(Number(row.id)) || [])]);
     const todasPermitidas = [...ids].every((id) => escopo.permitidas.includes(id));
     const atravessaEmpresas = [...ids].some((id) => id !== escopo.empresaId);
-    return todasPermitidas && (!atravessaEmpresas || escopo.consolidado);
+    if (!escopo.consolidado && !escopo.adminGrupo && row.pode_consolidar === true) return false;
+    return todasPermitidas && (!atravessaEmpresas || escopo.consolidado || escopo.adminGrupo);
   });
 }
 
-async function exigirUsuarioNoEscopo(row: Row, escopo: EscopoEmpresa | undefined, tx?: Tx): Promise<void> {
+async function exigirUsuarioNoEscopo(row: Row, escopo: EscopoEmpresa | undefined, tx?: Tx, modo: 'leitura' | 'escrita' = 'leitura'): Promise<void> {
+  if (escopo?.consolidado && modo === 'escrita') {
+    throw new HttpError(403, 'A visão consolidada é somente leitura. Altere identidades com a empresa-raiz ativa.');
+  }
   if (!(await usuarioDentroDoEscopo(row, escopo, tx))) {
     throw new HttpError(404, 'Usuário não encontrado(a).');
+  }
+  if (modo === 'escrita' && escopo && !escopo.adminGrupo && row.pode_consolidar === true) {
+    throw new HttpError(403, 'Conta com privilégio de consolidação exige administrador da empresa-raiz para alterações.');
   }
 }
 
@@ -1661,7 +1669,7 @@ export async function updateRecord(r: Resource, id: number, body: unknown, actor
       const filtroAntes = temEscopoEmpresa(r) ? { id, empresa_id: escopo.empresaId } : { id };
       const before = await s.findOneWhere(r, filtroAntes, tx);
       if (!before) throw new HttpError(404, `${r.singular} não encontrado(a).`);
-      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(before, escopo, tx);
+      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(before, escopo, tx, 'escrita');
       if (r.key === 'clientes' && idCarteiraDoEscopo(escopo) !== null) {
         if (!(await clienteNaCarteiraVigente(s, id, escopo, tx))) throw new HttpError(404, 'Cliente não encontrado(a).');
       } else {
@@ -2007,7 +2015,7 @@ export async function deleteRecord(r: Resource, id: number, actor: Actor, escopo
       const filtroAntes = temEscopoEmpresa(r) ? { id, empresa_id: escopo.empresaId } : { id };
       const before = await s.findOneWhere(r, filtroAntes, tx);
       if (!before) throw new HttpError(404, `${r.singular} não encontrado(a).`);
-      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(before, escopo, tx);
+      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(before, escopo, tx, 'escrita');
       if (r.key === 'clientes' && idCarteiraDoEscopo(escopo) !== null) {
         if (!(await clienteNaCarteiraVigente(s, id, escopo, tx))) throw new HttpError(404, 'Cliente não encontrado(a).');
       } else {
