@@ -680,7 +680,7 @@ describe('PostgreSQL startup resilience (10 cenarios)', () => {
       const rMotor = await neg.atualizarMotorNegocios();
       neg.initNegociosEngine();
       neg.agendarRecalculo(['s1'], 1);
-      neg.agendarProjecaoVendasErp(1);
+      neg.agendarProjecaoVendasErp(1, 1);
 
       console.log('__GATES__' + JSON.stringify({
         connected: db.isDbConnected(),
