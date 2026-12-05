@@ -1540,6 +1540,7 @@ export async function negociosMargensRecalcular(req: Request, res: Response) {
     vendas: atualizadas,
     vendasErp: projecao.vendas,
     itensErp: projecao.itens,
+    conflitosTenant: projecao.conflitosTenant ?? 0,
     duracaoMs: Date.now() - inicio,
   });
 }
@@ -1860,6 +1861,19 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
 
   return withTransaction(async (tx) => {
     const params: unknown[] = paramsVendas;
+    // Conta conflitos antes do UPSERT: o WHERE do ON CONFLICT preserva a linha
+    // do tenant proprietário, mas sem esta consulta o SQL ocultaria o no-op.
+    const conflitosResult = await tx.query(
+      `SELECT COUNT(*)::int AS n
+         FROM vendas v
+         JOIN sales s ON s.id = '${ERP_ID_PREFIXO_VENDA}' || v.id
+        WHERE v.status IN ('faturada', 'entregue')
+          ${filtroVendas}
+          AND NOT EXISTS (SELECT 1 FROM sales s_operacional WHERE s_operacional.operational_venda_id = v.id)
+          AND s.empresa_id IS DISTINCT FROM v.empresa_id`,
+      params
+    );
+    const conflitosTenant = Number(conflitosResult.rows[0]?.n ?? 0);
 
     // 1) Vendas faturadas/entregues → linhas PAID do namespace `erp:`.
     //    O responsável (`usuario_id`, NOT NULL no schema do Commerce) é o
@@ -2037,10 +2051,12 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
       await tx.query(margem.sql, margem.params);
     }
     if (itensRejeitados) console.warn(`⚠️  Motor 1. MEU NEGÓCIOS: ${itensRejeitados} item(ns) de venda ignorado(s) por referência de produto fora da empresa.`);
+    if (conflitosTenant) console.warn(`⚠️  Motor 1. MEU NEGÓCIOS: ${conflitosTenant} projeção(ões) ignorada(s) por conflito de ID entre empresas.`);
     return {
       vendas: projetadas.length,
       itens: Number(itensProjetados ?? 0),
       itensRejeitados,
+      conflitosTenant,
       canceladas: Number(canceladas.rowCount ?? 0),
       removidas: Number(removidas.rowCount ?? 0),
       empresas,
