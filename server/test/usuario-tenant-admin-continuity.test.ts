@@ -7,7 +7,7 @@ delete process.env.DATABASE_URL;
 
 const { RESOURCES } = await import('../src/resources');
 const { getStore } = await import('../src/services');
-const { exigirPreservarUltimoAdminConsolidado } = await import('../src/usuarioTenant');
+const { exigirPreservarAdministradoresGlobais, exigirPreservarUltimoAdminConsolidado } = await import('../src/usuarioTenant');
 const { garantirAdmin } = await import('./_p1util');
 
 async function novoAdmin(podeConsolidar: boolean, extra: Record<string, unknown> = {}) {
@@ -22,6 +22,24 @@ async function novoAdmin(podeConsolidar: boolean, extra: Record<string, unknown>
     ...extra,
   });
 }
+
+test('preserva o último administrador de escrita da empresa-raiz', async () => {
+  await garantirAdmin();
+  const store = getStore();
+  const adminBase = await store.findOneWhere(RESOURCES.usuarios, { email: 'admin-p1@brobond.test' });
+  assert.ok(adminBase);
+  await store.update(RESOURCES.usuarios, Number(adminBase.id), { empresa_id: 2, pode_consolidar: false });
+  const alvoRaiz = await novoAdmin(false);
+  try {
+    await assert.rejects(
+      () => exigirPreservarAdministradoresGlobais(store, alvoRaiz, { ativo: false }),
+      (error: any) => error?.status === 409 && /último administrador da empresa-raiz/i.test(error.message),
+    );
+  } finally {
+    await store.remove(RESOURCES.usuarios, Number(alvoRaiz.id)).catch(() => undefined);
+    await store.update(RESOURCES.usuarios, Number(adminBase.id), { empresa_id: 1 });
+  }
+});
 
 test('administrador com acesso expirado não conta como substituto elegível', async () => {
   await garantirAdmin();
