@@ -136,7 +136,7 @@ export async function listarEmpresasDoUsuario(req: Request, res: Response) {
   const padrao = Number(usuario.empresa_id) || 1;
   exigirAdminSobreUsuario(actor, usuario);
   const escopo = escopoDoAtor(actor as any);
-  const ids = (await empresasDoUsuario(usuarioId, padrao)).filter(
+  const ids = (await empresasDoUsuarioCacheSafe(usuarioId, padrao)).filter(
     (id) => id === escopo.empresaId || (escopo.consolidado && podeAcessarEmpresa(actor as any, id))
   );
   const mapa = await empresasPorId(ids);
