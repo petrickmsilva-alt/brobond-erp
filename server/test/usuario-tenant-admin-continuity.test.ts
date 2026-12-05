@@ -41,6 +41,27 @@ test('preserva o último administrador de escrita da empresa-raiz', async () => 
   }
 });
 
+test('administrador-raiz expirado não conta como substituto de escrita', async () => {
+  await garantirAdmin();
+  const store = getStore();
+  const adminBase = await store.findOneWhere(RESOURCES.usuarios, { email: 'admin-p1@brobond.test' });
+  assert.ok(adminBase);
+  const expiracaoOriginal = adminBase.acesso_expira_em ?? null;
+  await store.update(RESOURCES.usuarios, Number(adminBase.id), {
+    acesso_expira_em: new Date(Date.now() - 60_000).toISOString(),
+  });
+  const alvoRaiz = await novoAdmin(false);
+  try {
+    await assert.rejects(
+      () => exigirPreservarAdministradoresGlobais(store, alvoRaiz, { ativo: false }),
+      (error: any) => error?.status === 409 && /último administrador da empresa-raiz/i.test(error.message),
+    );
+  } finally {
+    await store.remove(RESOURCES.usuarios, Number(alvoRaiz.id)).catch(() => undefined);
+    await store.update(RESOURCES.usuarios, Number(adminBase.id), { acesso_expira_em: expiracaoOriginal });
+  }
+});
+
 test('administrador com acesso expirado não conta como substituto elegível', async () => {
   await garantirAdmin();
   const store = getStore();
