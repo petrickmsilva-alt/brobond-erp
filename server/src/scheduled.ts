@@ -82,6 +82,17 @@ function exigirAdminGlobal(req: Request) {
   return actor;
 }
 
+/** runScheduled altera projeções e dispara e-mails: consolidação não autoriza escrita. */
+function exigirAdminGrupoEscrita(req: Request) {
+  const actor = currentUser(req);
+  const escopo = escopoDoAtor(actor as any);
+  const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
+  if (actor.perfil !== 'admin' || padrao !== 1 || escopo.empresaId !== 1 || escopo.consolidado) {
+    throw new HttpError(403, 'A execução global exige administrador da empresa-raiz, sem modo de consolidação.');
+  }
+  return actor;
+}
+
 function getSchedule(tipo: string): string {
   return (process.env[`SCHEDULE_${tipo}`] || 'off').toLowerCase();
 }
@@ -750,7 +761,7 @@ export async function executarProcessoCron(
 
 /** GET /api/admin/scheduled/run — sessão de administrador. Executa SOMENTE relatórios e o motor de negócios. */
 export async function runScheduled(req: Request, res: Response) {
-  exigirAdminGlobal(req);
+  exigirAdminGrupoEscrita(req);
 
   const relatorios = await executarProcessoCron('relatorios');
   const resultados = [...relatorios.detalhes];
