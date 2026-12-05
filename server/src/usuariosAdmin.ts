@@ -341,7 +341,9 @@ export async function exigirAdminSobreUsuario(actor: { perfil: string; empresa_i
     throw new HttpError(404, 'Usuário não encontrado.');
   }
   if (atravessaEmpresas && !escopo.consolidado && !adminGrupo) {
-    throw new HttpError(403, 'A consulta cross-tenant exige ativação explícita da visão consolidada; escritas exigem administrador de grupo.');
+    // A resposta deve ser indistinguível de um ID inexistente quando a
+    // identidade compartilhada não está visível na visão consolidada.
+    throw new HttpError(404, 'Usuário não encontrado.');
   }
   if (row.pode_consolidar === true && !escopo.consolidado && !adminGrupo) {
     throw new HttpError(403, 'Conta com privilégio de consolidação exige administrador de grupo para consulta.');
