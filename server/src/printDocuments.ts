@@ -68,6 +68,7 @@ async function construirDocumentoPorTipo(
       checkAccess(getResource('ordens')!, actor, 'read');
       return construirOrdemProducaoPrintIR(id, escopo);
     case 'usuarios':
+      checkAccess(getResource('usuarios')!, actor, 'read');
       return construirFichaUsuarioPrintIR(id, escopo, actor);
     default:
       throw new HttpError(400, `Tipo de documento desconhecido: "${tipo}".`);
