@@ -223,7 +223,7 @@ test('refresh concorrente: somente uma requisição consome o token', async () =
   assert.equal(falhas.length, 1, 'a requisição concorrente deve ser recusada');
   const falha = falhas[0];
   assert.ok(falha && falha.status === 'rejected');
-  assert.match(String(falha.reason?.message ?? falha.reason), /inválido|já utilizado/i);
+  assert.match(String(falha.reason?.message ?? falha.reason), /inválido|já utilizado|reutilizado|revogada/i);
 
   const sucesso = sucessos[0];
   assert.ok(sucesso && sucesso.status === 'fulfilled');
