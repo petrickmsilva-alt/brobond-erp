@@ -470,14 +470,30 @@ export async function atividadeUsuario(req: Request, res: Response) {
   await exigirUsuarioDaEmpresa(row, actor, 'leitura');
   const vencSenha = vencimentoSenha(row, await obterPolitica());
   const escopo = escopoDoAtor(actor);
-  const filtroEmpresa = escopo.consolidado ? {} : { empresa_id: escopo.empresaId };
-
-  const [sessoes, historico, acessos, acessosAmplos] = await Promise.all([
+  // Mesmo na visão consolidada, a auditoria fica limitada às empresas que
+  // continuam autorizadas ao ator. Histórico de vínculos revogados não entra.
+  const empresasAuditoria = [...new Set(escopo.consolidado ? escopo.permitidas : [escopo.empresaId])]
+    .filter((empresaId) => Number.isSafeInteger(Number(empresaId)) && Number(empresaId) > 0);
+  if (!empresasAuditoria.length) empresasAuditoria.push(escopo.empresaId);
+  const [sessoes, consultasAuditoria] = await Promise.all([
     store.listSessoesAtivas(id).catch((): never[] => []),
-    store.list(RESOURCES.auditoria, { page: 1, pageSize: 50, sort: 'data', dir: 'desc', filter: { recurso: 'usuarios', registro_id: id, ...filtroEmpresa } }).catch(() => ({ rows: [], total: 0 })),
-    store.list(RESOURCES.auditoria, { page: 1, pageSize: 20, sort: 'data', dir: 'desc', filter: { usuario_id: id, acao: 'login', ...filtroEmpresa } }).catch(() => ({ rows: [], total: 0 })),
-    store.list(RESOURCES.auditoria, { page: 1, pageSize: 500, sort: 'data', dir: 'desc', filter: { usuario_id: id, ...filtroEmpresa } }).catch(() => ({ rows: [], total: 0 })),
+    Promise.all(empresasAuditoria.map(async (empresaId) => {
+      const [historicoEmpresa, acessosEmpresa, acessosAmplosEmpresa] = await Promise.all([
+        store.list(RESOURCES.auditoria, { page: 1, pageSize: 50, sort: 'data', dir: 'desc', filter: { recurso: 'usuarios', registro_id: id, empresa_id: empresaId } }).catch(() => ({ rows: [], total: 0 })),
+        store.list(RESOURCES.auditoria, { page: 1, pageSize: 20, sort: 'data', dir: 'desc', filter: { usuario_id: id, acao: 'login', empresa_id: empresaId } }).catch(() => ({ rows: [], total: 0 })),
+        store.list(RESOURCES.auditoria, { page: 1, pageSize: 500, sort: 'data', dir: 'desc', filter: { usuario_id: id, empresa_id: empresaId } }).catch(() => ({ rows: [], total: 0 })),
+      ]);
+      return { historicoEmpresa, acessosEmpresa, acessosAmplosEmpresa };
+    })),
   ]);
+  const ordenarAuditoria = (a: Record<string, any>, b: Record<string, any>) =>
+    new Date(String(b.data || 0)).getTime() - new Date(String(a.data || 0)).getTime();
+  const historicoRows = consultasAuditoria.flatMap((c) => c.historicoEmpresa.rows || []).sort(ordenarAuditoria);
+  const acessosRows = consultasAuditoria.flatMap((c) => c.acessosEmpresa.rows || []).sort(ordenarAuditoria);
+  const acessosAmplosRows = consultasAuditoria.flatMap((c) => c.acessosAmplosEmpresa.rows || []).sort(ordenarAuditoria);
+  const historico = { rows: historicoRows.slice(0, 50), total: consultasAuditoria.reduce((n, c) => n + Number(c.historicoEmpresa.total || 0), 0) };
+  const acessos = { rows: acessosRows.slice(0, 20), total: consultasAuditoria.reduce((n, c) => n + Number(c.acessosEmpresa.total || 0), 0) };
+  const acessosAmplos = { rows: acessosAmplosRows.slice(0, 500), total: consultasAuditoria.reduce((n, c) => n + Number(c.acessosAmplosEmpresa.total || 0), 0) };
 
   let criador: { id: number; nome: string; email: string } | null = null;
   if (row.criado_por) {
@@ -485,7 +501,7 @@ export async function atividadeUsuario(req: Request, res: Response) {
       const c = await store.findOneWhere(RESOURCES.usuarios, { id: Number(row.criado_por) });
       if (c) {
         try {
-          await exigirUsuarioDaEmpresa(c, actor);
+          await exigirUsuarioDaEmpresa(c, actor, 'leitura');
           criador = { id: Number(c.id), nome: String(c.nome || ''), email: String(c.email || '') };
         } catch { /* não expõe criador de outra empresa ou conta compartilhada */ }
       }
