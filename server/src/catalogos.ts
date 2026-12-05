@@ -692,7 +692,7 @@ export async function inteligenciaCatalogos(req: Request, res: Response) {
   // O autor é validado contra a empresa do catálogo de cada compartilhamento.
   // Na visão consolidada, a empresa ativa não representa todos os registros.
   const usuariosVisiveis = new Map<string, Row>();
-  const usuarioPorId = new Map(usuariosRows.map((u) => [Number(u.id), u]));
+  const usuarioPorId = new Map<number, Row>(usuariosRows.map((u) => [Number(u.id), u] as const));
   const empresasPorUsuario = new Map<number, Set<number>>();
   for (const vinculo of vinculosUsuarios) {
     const usuarioId = Number(vinculo.usuario_id);
