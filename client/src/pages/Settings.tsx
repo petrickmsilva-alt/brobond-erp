@@ -283,7 +283,14 @@ export default function Settings() {
 // para outro domínio.
 // ----------------------------------------------------------------------------
 const GLOBAL_ADMIN_REQUEST: RequestInit = { headers: { 'x-empresa-consolidado': '1' } };
-const GLOBAL_ADMIN_QUERY = '?consolidado=1';
+function obterEscopoLeituraGlobal(user: { empresa_id?: number; empresa_sessao?: number | null; pode_consolidar?: boolean } | null) {
+  const padrao = Number(user?.empresa_id) > 0 ? Number(user?.empresa_id) : 1;
+  const ativa = Number(user?.empresa_sessao) > 0 ? Number(user?.empresa_sessao) : padrao;
+  // Admin da raiz na raiz já opera no escopo de grupo próprio; os demais só
+  // pedem consolidação quando têm a permissão explícita.
+  const consolidar = user?.pode_consolidar === true && !(padrao === 1 && ativa === 1);
+  return { query: consolidar ? '?consolidado=1' : '', request: consolidar ? GLOBAL_ADMIN_REQUEST : undefined };
+}
 
 type StatusEndereco = NonNullable<Meta['emailLinks']>;
 
@@ -302,6 +309,7 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
   const { user, meta } = useAuth();
   const toast = useToast();
   const admin = user?.perfil === 'admin';
+  const globalRead = obterEscopoLeituraGlobal(user);
   const [status, setStatus] = useState<StatusEndereco | null>(meta?.emailLinks ?? null);
   const [pendentes, setPendentes] = useState(0);
   const [podeAlterar, setPodeAlterar] = useState(false);
@@ -313,7 +321,7 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
   const carregar = useCallback(async () => {
     if (!admin) return;
     try {
-      const d = await api.get<{ status: StatusEndereco; convitesPendentes: number; pode_alterar?: boolean }>(`/admin/config/endereco-publico${GLOBAL_ADMIN_QUERY}`, GLOBAL_ADMIN_REQUEST);
+      const d = await api.get<{ status: StatusEndereco; convitesPendentes: number; pode_alterar?: boolean }>(`/admin/config/endereco-publico${globalRead.query}`, globalRead.request);
       setStatus(d.status);
       setPendentes(Number(d.convitesPendentes) || 0);
       setPodeAlterar(d.pode_alterar === true);
@@ -323,7 +331,7 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
       setStatus(meta?.emailLinks ?? null);
       setPodeAlterar(false);
     }
-  }, [admin, meta?.emailLinks]);
+  }, [admin, meta?.emailLinks, globalRead.query, globalRead.request]);
 
   useEffect(() => {
     void carregar();
@@ -1054,14 +1062,20 @@ function PreferenciasCard() {
 // Backup do banco (admin)
 // ---------------------------------------------------------------------------
 function BackupCard() {
+  const { user } = useAuth();
+  // Backup é leitura global protegida pelo privilégio explícito de consolidação,
+  // inclusive quando o administrador da raiz está com a empresa-raiz ativa.
+  const globalRead = user?.pode_consolidar === true
+    ? { query: '?consolidado=1', request: GLOBAL_ADMIN_REQUEST }
+    : { query: '', request: undefined };
   const toast = useToast();
   const [info, setInfo] = useState<{ kind: string; registros?: number; tabelas?: number } | null>(null);
   useEffect(() => {
     api
-      .get<{ kind: string; registros?: number; tabelas?: number }>(`/admin/backup/info${GLOBAL_ADMIN_QUERY}`, GLOBAL_ADMIN_REQUEST)
+      .get<{ kind: string; registros?: number; tabelas?: number }>(`/admin/backup/info${globalRead.query}`, globalRead.request)
       .then(setInfo)
       .catch(() => {});
-  }, []);
+  }, [globalRead.query, globalRead.request]);
 
   if (!info) return null;
   return (
@@ -1080,7 +1094,7 @@ function BackupCard() {
           <button
             className="btn-secondary w-full justify-start text-xs"
             onClick={() =>
-              downloadFile(`/admin/backup${GLOBAL_ADMIN_QUERY}`, `brobond-backup-${new Date().toISOString().slice(0, 10)}.sql`, GLOBAL_ADMIN_REQUEST.headers).catch((e) => toast.error(e.message || 'Falha no backup.'))
+              downloadFile(`/admin/backup${globalRead.query}`, `brobond-backup-${new Date().toISOString().slice(0, 10)}.sql`, globalRead.request?.headers).catch((e) => toast.error(e.message || 'Falha no backup.'))
             }
           >
             <Download className="h-4 w-4" /> Baixar backup (.sql)
@@ -1088,7 +1102,7 @@ function BackupCard() {
         )}
         <button
           className="btn-secondary w-full justify-start text-xs"
-          onClick={() => downloadFile(`/admin/backup/xlsx${GLOBAL_ADMIN_QUERY}`, `brobond-completo-${new Date().toISOString().slice(0, 10)}.xlsx`, GLOBAL_ADMIN_REQUEST.headers).catch((e) => toast.error(e.message || 'Falha na exportação.'))}
+          onClick={() => downloadFile(`/admin/backup/xlsx${globalRead.query}`, `brobond-completo-${new Date().toISOString().slice(0, 10)}.xlsx`, globalRead.request?.headers).catch((e) => toast.error(e.message || 'Falha na exportação.'))}
         >
           <FileSpreadsheet className="h-4 w-4 text-emerald-600" /> Exportar tudo (.xlsx)
         </button>
