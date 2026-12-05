@@ -287,6 +287,46 @@ test('GOLIVE-03: ator de outra empresa não converte a ordem e nada é escrito n
 });
 
 // ---------------------------------------------------------------------------
+// 4.1) Consolidação é somente leitura — não pode disparar efeito operacional
+// ---------------------------------------------------------------------------
+test('GOLIVE-03: ator em visão consolidada não converte ordem de outra empresa', async () => {
+  const a = await novoTenant();
+  const b = await novoTenant();
+  const produto = await produtoComSaldo(a.empresaId, 80, 6, 'M');
+  const pedidoExterno = unico('CONSOLIDATED-READONLY');
+  const saleId = await ingerirOrdem({
+    empresaId: a.empresaId,
+    usuarioId: a.ator.id,
+    channel: 'MERCADOLIVRE',
+    externalOrderId: pedidoExterno,
+    itens: [await itemCasado(produto, 2, 8000)],
+  });
+
+  // B tem privilégio de leitura consolidada, mas não pode converter a ordem A.
+  const atorConsolidado = {
+    ...b.ator,
+    empresas: [a.empresaId, b.empresaId],
+    pode_consolidar: true,
+    consolidar: true,
+  } as any;
+  await assert.rejects(
+    () => converter(saleId, atorConsolidado),
+    (e: any) => (e?.status ?? e?.statusCode) === 403
+  );
+
+  assert.equal(await contar('vendas', 'pedido_externo_canal = $1 AND pedido_externo_id = $2', ['MERCADOLIVRE', pedidoExterno]), 0);
+  assert.equal(await contar('movimentacoes', 'empresa_id = $1 AND produto_id = $2 AND tipo = $3', [a.empresaId, produto.produtoId, 'saida']), 0, 'nenhuma movimentação de saída pode ser criada');
+  assert.equal(await contar('lancamentos_financeiros', "referencia_tipo = 'venda' AND referencia_id IN (SELECT id FROM vendas WHERE pedido_externo_canal = $1 AND pedido_externo_id = $2)", ['MERCADOLIVRE', pedidoExterno]), 0);
+  const tamanho = await novoTamanho(produto.tamanhoCodigo);
+  assert.equal(await saldoDe(produto.produtoId, Number(tamanho.id), produto.local), 6, 'nenhuma baixa de estoque pode ocorrer na visão consolidada');
+
+  // O mesmo pedido continua conversível quando o ator seleciona a empresa dona.
+  const convertido = await converter(saleId, a.ator);
+  assert.equal(convertido.empresaId, a.empresaId);
+  assert.equal(await contar('movimentacoes', 'venda_id = $1', [convertido.vendaId]), 1);
+});
+
+// ---------------------------------------------------------------------------
 // 5) Fail closed — SKU ambíguo ou inexistente nunca vira venda errada
 // ---------------------------------------------------------------------------
 test('GOLIVE-03: SKU inexistente rejeita a conversão (fail closed, nada é criado)', async () => {
