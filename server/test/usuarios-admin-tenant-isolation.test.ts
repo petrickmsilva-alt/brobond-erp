@@ -58,12 +58,14 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
   const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
   let empresaA = 0;
   let empresaB = 0;
+  let empresaC = 0;
   const idsUsuarios: number[] = [];
   const idsVinculos: number[] = [];
 
   try {
     empresaA = Number((await store.insert(RESOURCES.empresas, { nome: `Tenant A ${suffix}` })).id);
     empresaB = Number((await store.insert(RESOURCES.empresas, { nome: `Tenant B ${suffix}` })).id);
+    empresaC = Number((await store.insert(RESOURCES.empresas, { nome: `Tenant C ${suffix}` })).id);
 
     const admin = await store.insert(RESOURCES.usuarios, {
       nome: 'Admin Tenant A', email: `admin-a-${suffix}@teste.local`, perfil: 'admin',
@@ -86,12 +88,16 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
       nome: 'Admin Tenant B', email: `foreign-admin-b-${suffix}@teste.local`, perfil: 'admin',
       ativo: true, empresa_id: empresaB,
     });
+    const foreignC = await store.insert(RESOURCES.usuarios, {
+      nome: 'Operador Tenant C', email: `foreign-c-${suffix}@teste.local`, perfil: 'operador',
+      ativo: true, empresa_id: empresaC,
+    });
     const shared = await store.insert(RESOURCES.usuarios, {
       nome: 'Conta compartilhada', email: `shared-${suffix}@teste.local`, perfil: 'operador',
       ativo: true, empresa_id: empresaA, senha_definida_em: new Date().toISOString(),
       bloqueio_manual: true, motivo_bloqueio: 'teste shared',
     });
-    idsUsuarios.push(Number(admin.id), Number(globalAdminA.id), Number(local.id), Number(foreign.id), Number(foreignAdmin.id), Number(shared.id));
+    idsUsuarios.push(Number(admin.id), Number(globalAdminA.id), Number(local.id), Number(foreign.id), Number(foreignAdmin.id), Number(foreignC.id), Number(shared.id));
 
     const link = await store.insert(grants, { usuario_id: Number(shared.id), empresa_id: empresaB });
     idsVinculos.push(Number(link.id));
@@ -137,6 +143,18 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
       empresa_id: empresaB, empresa_sessao: empresaA, empresas: [empresaA, empresaB],
       pode_consolidar: true, consolidar: true,
     };
+    const listaConsolidada = await listRecords(RESOURCES.usuarios, { page: 1, pageSize: 100, filter: {} }, atorConsolidadoB as any);
+    const idsConsolidados = listaConsolidada.rows.map((x: any) => Number(x.id));
+    assert.ok(idsConsolidados.includes(Number(admin.id)), 'consolidação lista identidades da empresa A autorizada');
+    assert.ok(idsConsolidados.includes(Number(foreignAdmin.id)), 'consolidação lista identidades da empresa B autorizada');
+    assert.ok(idsConsolidados.includes(Number(shared.id)), 'consolidação lista conta compartilhada apenas entre empresas autorizadas');
+    assert.ok(!idsConsolidados.includes(Number(foreignC.id)), 'consolidação não atravessa empresa C fora das permissões');
+    const leituraCompartilhada = await getRecord(RESOURCES.usuarios, Number(shared.id), atorConsolidadoB as any);
+    assert.equal(Number(leituraCompartilhada.id), Number(shared.id));
+    await assert.rejects(
+      () => getRecord(RESOURCES.usuarios, Number(foreignC.id), atorConsolidadoB as any),
+      (erro: any) => erro?.status === 404,
+    );
     await assert.rejects(
       () => updateRecord(RESOURCES.usuarios, Number(globalAdminA.id), { ativo: false }, atorConsolidadoB as any),
       (erro: any) => erro?.status === 403,
