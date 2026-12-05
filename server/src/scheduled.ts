@@ -737,9 +737,10 @@ export async function executarProcessoCron(
 /** GET /api/admin/scheduled/run — sessão de administrador. Executa SOMENTE relatórios e o motor de negócios. */
 export async function runScheduled(req: Request, res: Response) {
   const actor = currentUser(req);
-  if (actor.id <= 0 || actor.perfil !== 'admin') throw new HttpError(403, 'Apenas administradores autenticados.');
-  if (!escopoDoAtor(actor).consolidado) {
-    throw new HttpError(403, 'A execução global de relatórios e rotinas exige permissão de consolidação e ativação explícita da visão consolidada.');
+  const escopo = escopoDoAtor(actor);
+  const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
+  if (actor.id <= 0 || actor.perfil !== 'admin' || padrao !== 1 || escopo.empresaId !== 1 || escopo.consolidado) {
+    throw new HttpError(403, 'A execução global de relatórios e rotinas exige administrador da empresa-raiz, com a empresa-raiz ativa e fora do modo consolidado.');
   }
 
   const relatorios = await executarProcessoCron('relatorios');
