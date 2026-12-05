@@ -197,7 +197,7 @@ const { obterEnderecoPublico, salvarEnderecoPublico, removerEnderecoPublico } = 
 
 describe('Endpoint de administração — quem pode mudar o endereço', () => {
   function reqDe(perfil: string): any {
-    return { ...reqPublico(), user: { id: 1, name: 'Admin Teste', perfil }, sid: 'test-session-1', params: {}, body: {}, query: {} };
+    return { ...reqPublico(), user: { id: 1, name: 'Admin Teste', perfil, empresa_id: 1, empresas: [1], pode_consolidar: perfil === 'admin', consolidar: perfil === 'admin' }, sid: 'test-session-1', params: {}, body: {}, query: {} };
   }
   /** Resposta falsa: `saida.json` guarda o payload que o handler devolveu. */
   function resFake(): { res: any; saida: { json?: any; status?: number } } {
