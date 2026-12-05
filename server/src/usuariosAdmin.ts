@@ -323,9 +323,10 @@ export function exigirAdminGrupoEscrita(actor: { perfil: string; empresa_id?: nu
 /**
  * A conta de usuário é global ao grupo, mesmo quando possui empresa padrão.
  * Um admin local só administra contas restritas à sua empresa ativa. Se o
- * usuário possui vínculos com outras empresas, a operação exige visão de grupo
- * explicitamente ativada e acesso autorizado a TODAS as empresas do usuário.
- * Isso protege sessões, MFA, credenciais e ciclo de vida compartilhados.
+ * usuário possui vínculos com outras empresas, a escrita exige administrador
+ * da empresa-raiz, empresa-raiz ativa e autorização para TODAS as empresas do
+ * usuário. A consolidação continua sendo somente leitura. Isso protege sessões,
+ * MFA, credenciais e ciclo de vida compartilhados.
  */
 export async function exigirAdminSobreUsuario(actor: { perfil: string; empresa_id?: number; empresa_sessao?: number | null }, row: Record<string, any>, modo: 'leitura' | 'escrita' = 'escrita'): Promise<void> {
   const empresaPadrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : 1;
