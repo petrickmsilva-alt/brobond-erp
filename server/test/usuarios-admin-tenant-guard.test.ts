@@ -180,6 +180,11 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
     descricao: 'Evento permitido no tenant A', data: '2026-12-05T08:00:00.100Z',
   });
   await s.insert(RESOURCES.auditoria, {
+    empresa_id: empresaBId, usuario_id: usuarioMultiId, usuario: String(usuarioMulti.email),
+    acao: 'login', recurso: 'usuarios', registro_id: usuarioMultiId,
+    descricao: 'Evento permitido no tenant B', data: '2026-12-05T08:00:00.900Z',
+  });
+  await s.insert(RESOURCES.auditoria, {
     empresa_id: empresaCId, usuario_id: usuarioMultiId, usuario: String(usuarioMulti.email),
     acao: 'login', recurso: 'usuarios', registro_id: usuarioMultiId,
     descricao: 'Evento histórico fora do escopo', data: '2026-12-05T08:00:00.500Z',
@@ -190,10 +195,10 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   const ficha = await chamar(atividadeUsuario, reqDe({}, { params: { id: usuarioMultiId }, user: adminGlobal }));
   assert.equal(Number(ficha.usuario.id), usuarioMultiId);
   assert.ok(Number(ficha.historico_total) >= 1);
-  assert.equal(Number(ficha.acessos_total), 1);
+  assert.equal(Number(ficha.acessos_total), 2);
   assert.ok(ficha.historico.every((evento: any) => Number(evento.empresa_id) !== empresaCId));
   assert.ok(ficha.acessos.every((evento: any) => Number(evento.empresa_id) !== empresaCId));
-  assert.equal(Number(ficha.historico[0].empresa_id), empresaAId, 'a ordenação usa a precisão do timestamp mesmo quando o PG retorna Date');
+  assert.equal(Number(ficha.historico[0].empresa_id), empresaBId, 'o evento mais novo vence mesmo quando os timestamps diferem apenas em milissegundos');
   const fichaImpressao = await construirFichaUsuarioPrintIR(usuarioMultiId, escopoDe(adminGlobal), adminGlobal as any);
   assert.equal(fichaImpressao.docType, 'ficha_usuario');
 
