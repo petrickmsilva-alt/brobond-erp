@@ -15,7 +15,7 @@ process.env.SCHEDULE_VENDAS = 'off';
 process.env.SCHEDULE_ALERTAS = 'off';
 
 const { scheduledStatus, runScheduled } = await import('../src/scheduled');
-const { cronWebhooks } = await import('../src/gateway');
+const { cronWebhooks, autenticarCronWebhooksSecret } = await import('../src/gateway');
 const { reconciliarWebhooksLegados } = await import('../src/webhookReconciliacao');
 const { verificarAuditoriaHandler } = await import('../src/auth');
 const { ADMIN, reqDe, chamar, esperarErro } = await import('./_p1util');
@@ -83,11 +83,22 @@ test('operações globais separam leitura consolidada de escrita da empresa-raiz
   try {
     const reqBearer = reqDe({}, { user: adminLocal }) as any;
     reqBearer.headers = { authorization: 'Bearer segredo-cron-apenas-teste' };
+    let bearerNext: unknown;
+    autenticarCronWebhooksSecret(reqBearer, {} as any, (arg?: any) => { bearerNext = arg; });
+    assert.equal(bearerNext, 'route', 'Bearer de sessão não autentica a rota de cron');
+    assert.notEqual(reqBearer.cronSecretAuthenticated, true);
     await esperarErro(
       () => chamar(cronWebhooks, reqBearer),
       403,
       /empresa-raiz/i
     );
+
+    const reqCron = reqDe({}, { user: adminLocal }) as any;
+    reqCron.headers = { 'x-cron-secret': 'segredo-cron-apenas-teste' };
+    let cronNext = false;
+    autenticarCronWebhooksSecret(reqCron, {} as any, () => { cronNext = true; });
+    assert.equal(cronNext, true);
+    assert.equal(reqCron.cronSecretAuthenticated, true, 'apenas o header dedicado autentica o cron');
   } finally {
     if (cronSecretAnterior === undefined) delete process.env.CRON_SECRET;
     else process.env.CRON_SECRET = cronSecretAnterior;
