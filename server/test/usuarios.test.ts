@@ -19,15 +19,15 @@ const { getStore } = await import('../src/services');
 const sessoesTeste = new Map<number, string>();
 
 function mockReq(user: any, body: any = {}, params: any = {}, ip = '198.51.100.20', headers: any = {}): any {
-  // Os testes de painel/política/certificação representam um administrador
-  // global; os testes de admin local exercitam a restrição em suite própria.
+  // Os testes representam o administrador da empresa-raiz com escrita ativa.
+  // A consolidação é ativada explicitamente apenas nos testes de leitura.
   const actor = user?.perfil === 'admin'
     ? {
         ...user,
         empresa_id: user.empresa_id ?? 1,
         empresas: user.empresas ?? [user.empresa_id ?? 1],
         pode_consolidar: user.pode_consolidar ?? true,
-        consolidar: user.consolidar ?? true,
+        consolidar: user.consolidar ?? false,
       }
     : user;
   return { user: actor, sid: sessoesTeste.get(Number(user?.id)), body, params, headers, socket: { remoteAddress: ip } };
