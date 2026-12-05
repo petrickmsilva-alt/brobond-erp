@@ -6,7 +6,6 @@ const skip = process.env.DATABASE_URL ? false : 'requer DATABASE_URL (job testes
 
 test('Propostas PostgreSQL adversarial: leitura, workflow, subitens e conversão respeitam tenant', { skip }, async () => {
   const { migrate, pool } = await import('../../src/db');
-  const { getStore } = await import('../../src/services');
   const propostas = await import('../../src/propostas');
   const { criarAtor, novoCliente, novoProduto, reqDe, resFake, chamar, esperarErro } = await import('../_p1util');
   await migrate();
@@ -14,7 +13,6 @@ test('Propostas PostgreSQL adversarial: leitura, workflow, subitens e conversão
   const pg: any = pool;
   const query = async <T extends Record<string, unknown> = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
     pg.query(sql, [...params]) as Promise<{ rows: T[]; rowCount: number }>;
-  const s = getStore();
   const sufixo = randomUUID().replace(/-/g, '');
   const empresas: number[] = [];
   const propostaIds: number[] = [];
