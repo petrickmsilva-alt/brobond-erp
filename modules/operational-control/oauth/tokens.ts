@@ -149,16 +149,18 @@ export async function trocarRefreshToken(refresh: string, clientId: string): Pro
     throw new OperationalError('NAO_AUTENTICADO', 'Refresh token inválido ou expirado.');
   }
   if (String(row.client_id) !== String(clientId)) throw new OperationalError('NAO_AUTENTICADO', 'Refresh token de outro cliente.');
-  // Rotação: o refresh usado é revogado imediatamente.
-  await revogarPorJti(String(row.jti));
+  // Consumo atômico: somente a requisição que venceu o compare-and-swap
+  // pode emitir o novo par. Requisições concorrentes/replays falham fechadas.
+  const consumido = await revogarPorJti(String(row.jti));
+  if (!consumido) throw new OperationalError('NAO_AUTENTICADO', 'Refresh token inválido, expirado ou já utilizado.');
   const scopes = String(row.scope ?? '').split(/\s+/).filter(Boolean);
   const access = await emitirAccessToken({ usuarioId: Number(row.usuario_id), empresaId: Number(row.empresa_id), clientId, scopes });
   const novoRefresh = await emitirRefreshToken({ usuarioId: Number(row.usuario_id), empresaId: Number(row.empresa_id), clientId, scopes, parentJti: String(row.jti) });
   return { access_token: access.token, refresh_token: novoRefresh.token, expires_in: access.expires_in, scope: access.scope };
 }
 
-async function revogarPorJti(jti: string): Promise<void> {
-  await revogarToken(jti);
+async function revogarPorJti(jti: string): Promise<boolean> {
+  return revogarToken(jti);
 }
 
 /**
