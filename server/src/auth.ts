@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import { createHash, randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import { HttpError } from './errors';
-import { empresaDoAtorAudit, empresaExplicitaAudit } from './empresa';
+import { empresaDoAtorAudit, empresaExplicitaAudit, escopoDoAtor } from './empresa';
 import { limparToken } from './validate';
 import { avisarOrigemIndefinida, linkPublicoAsync, urlAbsoluta } from './urlPublica';
 import { getStore } from './services';
