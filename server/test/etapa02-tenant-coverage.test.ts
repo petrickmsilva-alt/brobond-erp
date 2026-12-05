@@ -322,7 +322,7 @@ test('tenant: oauth_authorization_codes e oauth_tokens — código/token carrega
   assert.equal(Number(linhaA!.empresa_id), 1);
   assert.equal(Number(linhaB!.empresa_id), 2);
   // Revogar o token de A não revoga o de B.
-  await revogarToken(tokA.token);
+  await revogarToken(tokA.token, cliente);
   assert.equal((await validarAccessToken(tokA.token)).ok, false);
   assert.equal((await validarAccessToken(tokB.token)).ok, true, 'revogação em A não alcança token de B');
   // Refresh de B mantém a empresa de B.
