@@ -178,7 +178,7 @@ describe('Reconciliação de eventos de pagamento legados', () => {
     await cobranca(2, 'ORDE_REF_HTTP2');
     const e = await eventoLegado('pagbank', 'EV-HTTP-2', 'ORDE_REF_HTTP2', { cliente_cpf: '000.000.000-00' });
     let corpo: Record<string, unknown> = {};
-    const req = { body: {}, user: { id: 1, name: 'Admin', perfil: 'admin', empresa_id: 1, empresas: [1], pode_consolidar: false, consolidar: false } } as never;
+    const req = { body: {}, user: { id: 1, name: 'Admin', perfil: 'admin', empresa_id: 1, empresas: [1], pode_consolidar: true, consolidar: true } } as never;
     const res = { setHeader() {}, json(b: Record<string, unknown>) { corpo = b; } } as never;
     await reconciliarWebhooksLegados(req, res);
     const texto = JSON.stringify(corpo);
