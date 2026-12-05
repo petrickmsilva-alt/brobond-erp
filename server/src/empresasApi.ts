@@ -17,6 +17,7 @@ import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { currentUser, signToken } from './auth';
 import { escopoDoAtor, exigirEmpresaPermitida, podeAcessarEmpresa } from './empresa';
+import { exigirAdminGrupoEscrita, exigirAdminSobreUsuario } from './usuariosAdmin';
 import { empresasDoUsuario, invalidarCacheEmpresas } from './empresasAcesso';
 import { getResource } from './resources';
 import { getStore } from './services';
@@ -28,6 +29,13 @@ function exigirAdmin(req: Request) {
   const actor = currentUser(req);
   if (actor.perfil !== 'admin') throw new HttpError(403, 'Apenas administradores administram o acesso a empresas.');
   return actor;
+}
+
+function exigirAdminNaEmpresa(actor: ReturnType<typeof currentUser>, empresaId: number, acao: string): void {
+  const escopo = escopoDoAtor(actor as any);
+  if (!podeAcessarEmpresa(actor as any, empresaId)) throw new HttpError(404, 'Empresa não encontrada.');
+  if (escopo.consolidado) throw new HttpError(403, 'A consolidação é somente leitura.');
+  if (Number(empresaId) !== escopo.empresaId) exigirAdminGrupoEscrita(actor, acao);
 }
 
 async function empresasPorId(ids: number[]): Promise<Map<number, Row>> {
@@ -77,7 +85,7 @@ export async function trocarEmpresaAtiva(req: Request, res: Response) {
   const sid = (req as any).sid as string | undefined;
   if (!sid) throw new HttpError(401, 'Sessão inválida. Entre novamente.');
 
-  const token = signToken({ ...actor, empresa_sessao: alvo }, { sid, emp: alvo });
+  const token = signToken({ ...actor, empresa_sessao: alvo, consolidar: false }, { sid, emp: alvo });
 
   await getStore().audit({
     usuario_id: actor.id || null,
@@ -99,6 +107,7 @@ export async function listarEmpresasDoUsuario(req: Request, res: Response) {
   const usuarioId = parseId(req.params.id);
   const usuario = await getStore().findOneWhere(getResource('usuarios')!, { id: usuarioId });
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, usuario, 'leitura');
 
   const padrao = Number(usuario.empresa_id) || 1;
   const ids = await empresasDoUsuario(usuarioId, padrao);
@@ -132,11 +141,14 @@ export async function concederEmpresa(req: Request, res: Response) {
   ]);
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
   if (!empresa) throw new HttpError(404, 'Empresa não encontrada.');
+  exigirAdminNaEmpresa(actor, empresaId, 'concedem acesso a outras empresas.');
+  await exigirAdminSobreUsuario(actor, usuario, 'escrita');
 
   const r = getResource('usuario_empresas')!;
   const existente = await s.findOneWhere(r, { usuario_id: usuarioId, empresa_id: empresaId });
   if (!existente) {
     await s.insert(r, { usuario_id: usuarioId, empresa_id: empresaId });
+    invalidarCacheEmpresas(usuarioId);
     await s.audit({
       usuario_id: actor.id || null,
       usuario: actor.name,
@@ -157,13 +169,16 @@ export async function configurarAlcadaCompra(req: Request, res: Response) {
   const actor = exigirAdmin(req);
   const usuarioId = parseId(req.params.id);
   const empresaId = parseId(req.params.empresaId);
-  exigirEmpresaPermitida(actor, empresaId);
+  exigirAdminNaEmpresa(actor, empresaId, 'configuram alçadas de aprovação de outras empresas.');
   const body = (req.body || {}) as Record<string, unknown>;
   if (!Object.prototype.hasOwnProperty.call(body, 'limite_aprovacao_compra')) throw new HttpError(400, 'Informe a alçada ou null para removê-la.');
   const raw = body.limite_aprovacao_compra;
   if (raw !== null && (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0 || raw > 999_999_999_999.99 || Math.abs(raw * 100 - Math.round(raw * 100)) > 1e-5))
     throw new HttpError(400, 'Alçada inválida: informe valor não negativo em reais com até dois decimais.');
   const s = getStore(); const r = getResource('usuario_empresas')!;
+  const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId });
+  if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
+  await exigirAdminSobreUsuario(actor, usuario, 'escrita');
   const updated = await s.transaction(async (tx) => {
     const link = await s.findOneWhere(r, { usuario_id: usuarioId, empresa_id: empresaId }, tx);
     if (!link) throw new HttpError(404, 'Concessão de empresa não encontrada.');
@@ -185,6 +200,8 @@ export async function revogarEmpresa(req: Request, res: Response) {
   const s = getStore();
   const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId });
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
+  exigirAdminNaEmpresa(actor, empresaId, 'revogam acesso a outras empresas.');
+  await exigirAdminSobreUsuario(actor, usuario, 'escrita');
 
   // A empresa padrão não é revogável: deixaria o usuário sem lugar algum.
   if (Number(usuario.empresa_id || 1) === empresaId) {
@@ -195,6 +212,7 @@ export async function revogarEmpresa(req: Request, res: Response) {
   const vinculo = await s.findOneWhere(r, { usuario_id: usuarioId, empresa_id: empresaId });
   if (vinculo) {
     await s.remove(r, Number(vinculo.id));
+    invalidarCacheEmpresas(usuarioId);
     await s.audit({
       usuario_id: actor.id || null,
       usuario: actor.name,
