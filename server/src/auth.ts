@@ -1210,6 +1210,10 @@ export async function savePreferences(req: Request, res: Response) {
 }
 
 /** GET /api/admin/auditoria/verificar — confere a cadeia de hashes (integridade). */
-export async function verificarAuditoriaHandler(_req: Request, res: Response) {
+export async function verificarAuditoriaHandler(req: Request, res: Response) {
+  const actor = currentUser(req);
+  if (actor.perfil !== 'admin' || !escopoDoAtor(actor as any).consolidado) {
+    throw new HttpError(403, 'A verificação global da auditoria exige administrador com consolidação explicitamente ativada.');
+  }
   res.json(await getStore().verificarAuditoria());
 }
