@@ -54,7 +54,7 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
     adminA
   );
   const usuarioBId = Number(usuarioB.id);
-  await s.update(RESOURCES.usuarios, usuarioBId, { empresa_id: empresaAId, senha_definida_em: new Date().toISOString(), trocar_senha: false });
+  await s.update(RESOURCES.usuarios, usuarioBId, { empresa_id: empresaAId, perfil: 'admin', pode_consolidar: true, senha_definida_em: new Date().toISOString(), trocar_senha: false });
   await s.insert(RESOURCES.usuario_empresas, { usuario_id: usuarioBId, empresa_id: empresaBId });
   invalidarCacheEmpresas(usuarioBId);
 
