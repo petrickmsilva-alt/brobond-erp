@@ -16,7 +16,7 @@
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { currentUser, signToken } from './auth';
-import { escopoDoAtor, exigirEmpresaPermitida, podeAcessarEmpresa } from './empresa';
+import { EMPRESA_PADRAO, escopoDoAtor, exigirEmpresaPermitida, podeAcessarEmpresa } from './empresa';
 import { empresasDoUsuarioEstrito, invalidarCacheEmpresas } from './empresasAcesso';
 import { getResource } from './resources';
 import { getStore } from './services';
@@ -38,19 +38,24 @@ function exigirAdmin(req: Request) {
  * vigentes do próprio ator. Ser admin local, isoladamente, não é autoridade
  * para conceder/remover acesso em outro tenant.
  */
+function exigirAdminGrupoEscrita(actor: ReturnType<typeof currentUser>): void {
+  const escopo = escopoDoAtor(actor as any);
+  const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : EMPRESA_PADRAO;
+  if (actor.perfil !== 'admin' || padrao !== EMPRESA_PADRAO || escopo.empresaId !== EMPRESA_PADRAO || escopo.consolidado) {
+    throw new HttpError(403, 'A consolidação é somente leitura. A administração de vínculos entre empresas exige administrador da empresa-raiz, com a empresa-raiz ativa.');
+  }
+}
+
 function exigirAdminNaEmpresa(actor: ReturnType<typeof currentUser>, empresaId: number): number {
   const alvo = Number(empresaId);
   if (!Number.isInteger(alvo) || alvo <= 0) throw new HttpError(400, 'Empresa inválida.');
   const escopo = escopoDoAtor(actor as any);
-  if (alvo === escopo.empresaId) return alvo;
-  if (!escopo.consolidado || !podeAcessarEmpresa(actor as any, alvo)) {
-    throw new HttpError(403, 'Administração de acesso fora da empresa ativa exige consolidação autorizada e explicitamente ativada.');
-  }
+  if (alvo !== escopo.empresaId) exigirAdminGrupoEscrita(actor);
   return alvo;
 }
 
-async function exigirAdminSobreUsuario(actor: ReturnType<typeof currentUser>, usuario: Row): Promise<number> {
-  const empresaId = Number(usuario.empresa_id) > 0 ? Number(usuario.empresa_id) : 1;
+async function exigirAdminSobreUsuario(actor: ReturnType<typeof currentUser>, usuario: Row, modo: 'leitura' | 'escrita' = 'escrita'): Promise<number> {
+  const empresaId = Number(usuario.empresa_id) > 0 ? Number(usuario.empresa_id) : EMPRESA_PADRAO;
   const empresasDoUsuario = await empresasDoUsuarioEstrito(Number(usuario.id), empresaId);
   const escopo = escopoDoAtor(actor as any);
   const todasPermitidas = empresasDoUsuario.every((id) => podeAcessarEmpresa(actor as any, id));
@@ -60,6 +65,7 @@ async function exigirAdminSobreUsuario(actor: ReturnType<typeof currentUser>, us
     // permite administrar uma conta compartilhada por empresas fora do escopo.
     throw new HttpError(404, 'Usuário não encontrado.');
   }
+  if (atravessaEmpresas && modo === 'escrita') exigirAdminGrupoEscrita(actor);
   return empresaId;
 }
 
@@ -134,7 +140,7 @@ export async function listarEmpresasDoUsuario(req: Request, res: Response) {
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
 
   const padrao = Number(usuario.empresa_id) || 1;
-  await exigirAdminSobreUsuario(actor, usuario);
+  await exigirAdminSobreUsuario(actor, usuario, 'leitura');
   const escopo = escopoDoAtor(actor as any);
   const ids = (await empresasDoUsuarioEstrito(usuarioId, padrao)).filter(
     (id) => id === escopo.empresaId || (escopo.consolidado && podeAcessarEmpresa(actor as any, id))
@@ -241,6 +247,8 @@ export async function revogarEmpresa(req: Request, res: Response) {
   const vinculo = await s.findOneWhere(r, { usuario_id: usuarioId, empresa_id: empresaId });
   if (vinculo) {
     await s.remove(r, Number(vinculo.id));
+    // Revogação é efetiva no banco; invalide antes da auditoria, que pode falhar.
+    invalidarCacheEmpresas(usuarioId);
     await s.audit({
       usuario_id: actor.id || null,
       usuario: actor.name,
