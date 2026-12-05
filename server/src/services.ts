@@ -2427,7 +2427,7 @@ async function ensureNotLastAdmin(before: Row, data: Payload, tx: Tx | null, esc
   if (!losingAdmin) return;
   const usuarios = getResource('usuarios')!;
   const admins = await s.list(usuarios, { page: 1, pageSize: 50_000 }, tx ?? undefined);
-  const visiveis = await filtrarUsuariosNoEscopo(s, admins.rows, escopo, tx ?? undefined);
+  const visiveis = await filtrarUsuariosNoEscopo(admins.rows, escopo);
   const others = visiveis.filter((u) => Number(u.id) !== Number(before.id) && administradorElegivelParaContinuidade(u));
   if (!others.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
 }
