@@ -6,6 +6,7 @@ import { validarLote } from './loteValidacao';
 // (estoque, movimentações, ordens, usuários) + auditoria.
 import { randomBytes } from 'node:crypto';
 import { HttpError } from './errors';
+import { exigirPreservarAdministradoresGlobais, administradorElegivelParaContinuidade } from './usuarioTenant';
 import { MemStore } from './memdb';
 import { PgStore, isPgAvailable, translatePgError } from './pgstore';
 import { hasDatabaseUrl } from './db';
@@ -1442,7 +1443,7 @@ export async function createRecord(r: Resource, body: unknown, actor: Actor, ctx
         // A conta nasce vinculada à empresa ativa do criador; o cliente não
         // escolhe nem injeta empresa_id no formulário.
         (data as Record<string, unknown>).empresa_id = escopo.empresaId;
-        await prepareUserPayload(data, null, actor);
+        await prepareUserPayload(data, null, actor, tx, escopo);
       }
       if (r.key === 'catalogos') await prepareCatalogosPayload(data, null, actor);
       if (r.key === 'politicas_comerciais') prepararPoliticaComercial(data, null);
@@ -1716,7 +1717,7 @@ export async function updateRecord(r: Resource, id: number, body: unknown, actor
       if (r.key === 'cotacoes_compra' && before.requisicao_estado) throw new HttpError(409, 'Requisição enviada é imutável; use o fluxo de aprovação.');
       await validarRegrasComerciais(r, data, before, s, escopo, tx);
 
-      if (r.key === 'usuarios') await prepareUserPayload(data, before, actor);
+      if (r.key === 'usuarios') await prepareUserPayload(data, before, actor, tx, escopo);
       if (r.key === 'catalogos') await prepareCatalogosPayload(data, before, actor);
       if (r.key === 'politicas_comerciais') prepararPoliticaComercial(data, before);
       if (r.key === 'crm_atividades') normalizarAtividadeCrm(data, before);
@@ -2030,7 +2031,7 @@ export async function deleteRecord(r: Resource, id: number, actor: Actor, escopo
 
       if (r.key === 'usuarios') {
         if (Number(before.id) === Number(actor.id)) throw new HttpError(400, 'Você não pode excluir o seu próprio usuário.');
-        await ensureNotLastAdmin(before, { ativo: false, perfil: 'x' }, tx);
+        await ensureNotLastAdmin(before, { ativo: false, perfil: 'x' }, tx, escopo);
         // Conta que já foi usada não é apagada: a trilha de auditoria precisa
         // dela. Desative em vez de excluir. Só contas virgens — que nunca
         // acessaram, nunca agiram no sistema e nunca tiveram senha definida
@@ -2278,7 +2279,7 @@ export function validarPoliticaSenha(senha: string, email?: string): string | nu
   return null;
 }
 
-async function prepareUserPayload(data: Payload, before: Row | null, actor: Actor) {
+async function prepareUserPayload(data: Payload, before: Row | null, actor: Actor, tx: Tx | null, escopo: EscopoEmpresa) {
   const { invalidateUserCache } = await import('./auth');
   // A senha NUNCA é digitada pelo admin no cadastro/edição: novos usuários
   // recebem um convite por e-mail e o admin pode gerar senha temporária de
@@ -2298,7 +2299,7 @@ async function prepareUserPayload(data: Payload, before: Row | null, actor: Acto
     if (data.ativo === false) throw new HttpError(400, 'Você não pode desativar o seu próprio usuário.');
     if (data.perfil && data.perfil !== 'admin') throw new HttpError(400, 'Você não pode remover o seu próprio perfil de administrador.');
   }
-  await ensureNotLastAdmin(before, data, null);
+  await ensureNotLastAdmin(before, data, tx, escopo);
   invalidateUserCache(Number(before.id));
 }
 
@@ -2415,14 +2416,17 @@ async function prepareCatalogosPayload(data: Payload, before: Row | null, _actor
   }
 }
 
-async function ensureNotLastAdmin(before: Row, data: Payload, tx: Tx) {
-  const losingAdmin = before.perfil === 'admin' && before.ativo !== false && ((data.perfil !== undefined && data.perfil !== 'admin') || data.ativo === false);
-  if (!losingAdmin) return;
+async function ensureNotLastAdmin(before: Row, data: Payload, tx: Tx | null, escopo?: EscopoEmpresa) {
   const s = getStore();
+  await exigirPreservarAdministradoresGlobais(s, before, data, tx ?? undefined);
+  const depois = { ...before, ...data };
+  const losingAdmin = administradorElegivelParaContinuidade(before) && !administradorElegivelParaContinuidade(depois);
+  if (!losingAdmin) return;
   const usuarios = getResource('usuarios')!;
-  const admins = await s.list(usuarios, { page: 1, pageSize: 1000 }, tx ?? undefined);
-  const others = admins.rows.filter((u) => u.perfil === 'admin' && u.ativo !== false && Number(u.id) !== Number(before.id));
-  if (!others.length) throw new HttpError(400, 'Este é o único administrador ativo. Cadastre outro administrador antes.');
+  const admins = await s.list(usuarios, { page: 1, pageSize: 50_000 }, tx ?? undefined);
+  const visiveis = await filtrarUsuariosNoEscopo(s, admins.rows, escopo, tx ?? undefined);
+  const others = visiveis.filter((u) => Number(u.id) !== Number(before.id) && administradorElegivelParaContinuidade(u));
+  if (!others.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
 }
 
 /**
