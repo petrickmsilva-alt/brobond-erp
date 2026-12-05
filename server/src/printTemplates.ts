@@ -12,6 +12,7 @@ import type { AuthUser } from './auth';
 import { formatarDocumento, formatarTelefone } from './documentos';
 import { assertRegistroDaEmpresa, type EscopoEmpresa } from './empresa';
 import { HttpError } from './errors';
+import { usuarioPertenceEmpresa } from './empresasAcesso';
 import { getResource, RESOURCES } from './resources';
 import { getStore } from './services';
 import type { Row, Tx } from './store';
@@ -145,6 +146,9 @@ export async function construirCupomPdvPrintIR(
   const operador = operadorId
     ? await s.findOneWhere(getResource('usuarios')!, { id: Number(operadorId) }, tx)
     : null;
+  if (operador && !(await usuarioPertenceEmpresa(Number(operador.id), escopo.empresaId, tx))) {
+    throw new HttpError(404, 'Operador não encontrado nesta empresa.');
+  }
   const cliente = venda.cliente_id
     ? await s.findOneWhere(getResource('clientes')!, { id: Number(venda.cliente_id), empresa_id: escopo.empresaId }, tx)
     : null;
@@ -860,6 +864,9 @@ export async function construirOrdemProducaoPrintIR(
   const responsavel = ordem.responsavel_id
     ? await s.findOneWhere(getResource('usuarios')!, { id: Number(ordem.responsavel_id) }, tx)
     : null;
+  if (responsavel && !(await usuarioPertenceEmpresa(Number(responsavel.id), escopo.empresaId, tx))) {
+    throw new HttpError(404, 'Responsável não encontrado nesta empresa.');
+  }
 
   const titulo = `ORDEM DE PRODUÇÃO #${ordem.id}`;
   const blocks: PrintBlock[] = [
