@@ -63,6 +63,12 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   await s.update(RESOURCES.usuarios, usuarioMultiId, { empresa_id: 1, senha_definida_em: new Date().toISOString(), trocar_senha: false });
   await s.insert(RESOURCES.usuario_empresas, { usuario_id: usuarioMultiId, empresa_id: empresaBId });
   invalidarCacheEmpresas(usuarioMultiId);
+  const usuarioExclusivoA = await createRecord(
+    RESOURCES.usuarios,
+    { nome: 'Conta exclusiva A', email: `conta-exclusiva-a-${Date.now()}@test.local`, perfil: 'operador', ativo: true },
+    adminA
+  );
+  const usuarioExclusivoAId = Number(usuarioExclusivoA.id);
 
   // Admin local A não consulta ficha/sessões de conta pertencente a B.
   await esperarErro(
@@ -148,6 +154,11 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
     () => chamar(forcarTrocaSenha, reqDe({}, { params: { id: usuarioMultiId }, user: adminGlobal })),
     403,
     /consolidação é somente leitura/i
+  );
+  await esperarErro(
+    () => chamar(forcarTrocaSenha, reqDe({}, { params: { id: usuarioExclusivoAId }, user: adminGlobal })),
+    403,
+    /visão consolidada é somente leitura/i
   );
   const depois = await s.findOneWhere(RESOURCES.usuarios, { id: usuarioMultiId });
   assert.equal(depois?.trocar_senha, false, 'consolidação não pode alterar credenciais de outro tenant');
