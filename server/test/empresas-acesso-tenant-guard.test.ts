@@ -25,20 +25,29 @@ test('administração de concessões respeita o tenant do administrador e exige 
   await garantirAdmin();
   const s = getStore();
 
+  const empresaA = await createRecord(RESOURCES.empresas, { nome: `TENANT A ${Date.now()}` }, ADMIN);
+  const empresaAId = Number(empresaA.id);
   const empresaB = await createRecord(RESOURCES.empresas, { nome: `TENANT B ${Date.now()}` }, ADMIN);
   const empresaBId = Number(empresaB.id);
 
-  const adminA = { ...ADMIN, empresa_id: 1, empresas: [1] };
+  const adminA = { ...ADMIN, perfil: 'admin' as const, empresa_id: empresaAId, empresa_sessao: empresaAId, empresas: [empresaAId], pode_consolidar: false, consolidar: false };
   const adminConsolidado = {
     ...ADMIN,
-    empresa_id: 1,
-    empresa_sessao: 1,
-    empresas: [1, empresaBId],
+    perfil: 'admin' as const,
+    empresa_id: empresaAId,
+    empresa_sessao: empresaAId,
+    empresas: [empresaAId, empresaBId],
     pode_consolidar: true,
     consolidar: true,
   };
-  const adminSemAtivacao = {
-    ...adminConsolidado,
+  const adminSemAtivacao = { ...adminConsolidado, consolidar: false };
+  const adminRaiz = {
+    ...ADMIN,
+    perfil: 'admin' as const,
+    empresa_id: 1,
+    empresa_sessao: 1,
+    empresas: [1, empresaAId, empresaBId],
+    pode_consolidar: false,
     consolidar: false,
   };
 
@@ -48,7 +57,7 @@ test('administração de concessões respeita o tenant do administrador e exige 
     adminA
   );
   const usuarioAId = Number(usuarioA.id);
-  await s.update(RESOURCES.usuarios, usuarioAId, { empresa_id: 1 });
+  await s.update(RESOURCES.usuarios, usuarioAId, { empresa_id: empresaAId });
 
   const usuarioB = await createRecord(
     RESOURCES.usuarios,
@@ -66,18 +75,19 @@ test('administração de concessões respeita o tenant do administrador e exige 
     /Usuário não encontrado/i
   );
 
-  // A flag de consolidação sozinha não basta: a sessão também precisa ativá-la.
+  // Um administrador com acesso aos dois tenants, mas sem autoridade da raiz,
+  // não pode gravar vínculos cross-tenant só por possuir pode_consolidar.
   await esperarErro(
     () => chamar(concederEmpresa, reqDe({ empresa_id: empresaBId }, { params: { id: usuarioAId }, user: adminSemAtivacao }), 201),
     403,
     /consolidação autorizada/i
   );
 
-  // Admin A não pode criar uma concessão de acesso a B para usuário algum.
+  // Admin A local não pode criar uma concessão de acesso a B.
   await esperarErro(
     () => chamar(concederEmpresa, reqDe({ empresa_id: empresaBId }, { params: { id: usuarioAId }, user: adminA }), 201),
-    403,
-    /consolidação autorizada/i
+    404,
+    /Empresa não encontrada/i
   );
   assert.equal(
     (await s.findOneWhere(RESOURCES.usuario_empresas, { usuario_id: usuarioAId, empresa_id: empresaBId })) ?? null,
@@ -85,10 +95,17 @@ test('administração de concessões respeita o tenant do administrador e exige 
     'a tentativa negada não cria vínculo cross-tenant'
   );
 
-  // A consolidação autorizada permite administrar explicitamente o vínculo B.
+  // A visão consolidada é somente leitura, mesmo com todas as empresas autorizadas.
+  await esperarErro(
+    () => chamar(concederEmpresa, reqDe({ empresa_id: empresaBId }, { params: { id: usuarioAId }, user: adminConsolidado }), 201),
+    403,
+    /consolidação é somente leitura/i
+  );
+
+  // Escrita cross-tenant é uma autoridade separada, reservada ao admin da raiz.
   const concedida = await chamar(
     concederEmpresa,
-    reqDe({ empresa_id: empresaBId }, { params: { id: usuarioAId }, user: adminConsolidado }),
+    reqDe({ empresa_id: empresaBId }, { params: { id: usuarioAId }, user: adminRaiz }),
     201
   );
   assert.equal(concedida.empresa_id, empresaBId);
@@ -96,13 +113,13 @@ test('administração de concessões respeita o tenant do administrador e exige 
   // Admin local não pode revogar o vínculo de B nem alterar sua alçada.
   await esperarErro(
     () => chamar(revogarEmpresa, reqDe({}, { params: { id: usuarioAId, empresaId: empresaBId }, user: adminA })),
-    403,
-    /consolidação autorizada/i
+    404,
+    /Usuário não encontrado/i
   );
   await esperarErro(
     () => chamar(configurarAlcadaCompra, reqDe({ limite_aprovacao_compra: 5000 }, { params: { id: usuarioAId, empresaId: empresaBId }, user: adminA })),
-    403,
-    /consolidação autorizada/i
+    404,
+    /Usuário não encontrado/i
   );
 
   // A conta agora é compartilhada por A e B; admin local não pode consultar
@@ -113,17 +130,27 @@ test('administração de concessões respeita o tenant do administrador e exige 
     /Usuário não encontrado/i
   );
 
-  // Visão consolidada explicitamente ativada permite consultar e administrar B.
+  // Visão consolidada permite consultar os vínculos autorizados, mas não gravar.
   const listaGlobal = await chamar(listarEmpresasDoUsuario, reqDe({}, { params: { id: usuarioAId }, user: adminConsolidado }));
   assert.ok(listaGlobal.empresas.some((e: any) => Number(e.id) === empresaBId));
+  await esperarErro(
+    () => chamar(configurarAlcadaCompra, reqDe({ limite_aprovacao_compra: 5000 }, { params: { id: usuarioAId, empresaId: empresaBId }, user: adminConsolidado })),
+    403,
+    /consolidação é somente leitura/i
+  );
+  await esperarErro(
+    () => chamar(revogarEmpresa, reqDe({}, { params: { id: usuarioAId, empresaId: empresaBId }, user: adminConsolidado })),
+    403,
+    /consolidação é somente leitura/i
+  );
 
   const alcada = await chamar(
     configurarAlcadaCompra,
-    reqDe({ limite_aprovacao_compra: 5000 }, { params: { id: usuarioAId, empresaId: empresaBId }, user: adminConsolidado })
+    reqDe({ limite_aprovacao_compra: 5000 }, { params: { id: usuarioAId, empresaId: empresaBId }, user: adminRaiz })
   );
   assert.equal(Number(alcada.limite_aprovacao_compra), 5000);
 
-  await chamar(revogarEmpresa, reqDe({}, { params: { id: usuarioAId, empresaId: empresaBId }, user: adminConsolidado }));
+  await chamar(revogarEmpresa, reqDe({}, { params: { id: usuarioAId, empresaId: empresaBId }, user: adminRaiz }));
   assert.equal(
     await s.findOneWhere(RESOURCES.usuario_empresas, { usuario_id: usuarioAId, empresa_id: empresaBId }),
     null,
