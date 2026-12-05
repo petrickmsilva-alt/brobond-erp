@@ -41,7 +41,7 @@
 import type { Request, Response } from 'express';
 import type { PoolClient } from 'pg';
 import { hasDatabaseUrl, isDbConnected, query, withTransaction } from './db';
-import { empresaExplicitaAudit, escopoDoAtor, exigirEmpresaPermitida } from './empresa';
+import { empresaExplicitaAudit, escopoDoAtor } from './empresa';
 import { RESOURCES, type Resource } from './resources';
 import { checkAccess, getStore } from './services';
 import { currentUser, type AuthUser } from './auth';
@@ -396,7 +396,7 @@ export type VendaManualInput = {
 export interface NegociosRepo {
   readonly kind: 'postgres' | 'memory';
   recalcularMargens(ids?: string[], empresaId?: number): Promise<{ atualizadas: number }>;
-  recalcularCurvaABC(janela?: JanelaAbc): Promise<{ classificados: number; empresas: number }>;
+  recalcularCurvaABC(janela?: JanelaAbc, empresaId?: number): Promise<{ classificados: number; empresas: number }>;
   listarVendas(f: FiltrosBi, limit?: number | null, offset?: number): Promise<VendaNegocios[]>;
   contarVendas(f: FiltrosBi): Promise<number>;
   listarItensVenda(f: FiltrosBi): Promise<ItemVendaNegocios[]>;
@@ -623,9 +623,14 @@ const sqlRepo: NegociosRepo = {
     return { atualizadas: Number(rowCount ?? 0) };
   },
 
-  async recalcularCurvaABC(janela?: JanelaAbc): Promise<{ classificados: number; empresas: number }> {
+  async recalcularCurvaABC(janela?: JanelaAbc, empresaId?: number): Promise<{ classificados: number; empresas: number }> {
     const params: unknown[] = [];
     const janelaConds: string[] = [];
+    if (empresaId !== undefined) {
+      if (!Number.isSafeInteger(empresaId) || empresaId <= 0) throw new Error('empresaId inválido no recálculo da curva ABC.');
+      params.push(empresaId);
+      janelaConds.push(`s.empresa_id = ${params.length}::int`);
+    }
     if (janela?.de) {
       params.push(inicioDiaNegocio(janela.de).toISOString());
       janelaConds.push(`s.occurred_at >= $${params.length}::timestamptz`);
@@ -650,7 +655,8 @@ const sqlRepo: NegociosRepo = {
     }
 
     return withTransaction(async (tx) => {
-      await tx.query('DELETE FROM produto_abc');
+      if (empresaId === undefined) await tx.query('DELETE FROM produto_abc');
+      else await tx.query('DELETE FROM produto_abc WHERE empresa_id = $1', [empresaId]);
       const { rows, rowCount } = await tx.query(
         `
         WITH faturamento AS (
@@ -1033,9 +1039,10 @@ const memRepo: NegociosRepo = {
     return { atualizadas };
   },
 
-  async recalcularCurvaABC(janela?: JanelaAbc): Promise<{ classificados: number; empresas: number }> {
+  async recalcularCurvaABC(janela?: JanelaAbc, empresaId?: number): Promise<{ classificados: number; empresas: number }> {
     const faturamento = new Map<string, { empresa_id: number; produto_id: number; faturamento_cents: number }>();
     for (const v of memoria.vendas) {
+      if (empresaId !== undefined && v.empresa_id !== empresaId) continue;
       if (v.status !== STATUS_FATURAMENTO) continue;
       // Mesma semântica do SQL: dia civil de Brasília entre De e Até (inclusivos).
       const data = diaDoNegocio(v.occurred_at);
@@ -1073,7 +1080,9 @@ const memRepo: NegociosRepo = {
         });
       }
     }
-    memoria.abc = linhas;
+    memoria.abc = empresaId === undefined
+      ? linhas
+      : [...memoria.abc.filter((linha) => linha.empresa_id !== empresaId), ...linhas];
     return { classificados: linhas.length, empresas: porEmpresa.size };
   },
 
@@ -1325,7 +1334,11 @@ export async function validarVendaManual(body: unknown, actor: AuthUser): Promis
   const escopo = escopoDoAtor(actor);
   let empresaId = escopo.empresaId;
   if (payload.empresa_id !== undefined && payload.empresa_id !== null && payload.empresa_id !== '') {
-    empresaId = exigirEmpresaPermitida(actor, inteiroObrigatorio(payload.empresa_id, 'empresa_id', 1));
+    const solicitada = inteiroObrigatorio(payload.empresa_id, 'empresa_id', 1);
+    if (solicitada !== escopo.empresaId) {
+      throw new HttpError(403, 'Venda manual só pode ser registrada na empresa ativa da sessão.');
+    }
+    empresaId = escopo.empresaId;
   }
 
   const statusBruto = String(payload.status || 'PAID').trim();
@@ -1388,7 +1401,7 @@ export async function validarVendaManual(body: unknown, actor: AuthUser): Promis
     return { productId, sizeId, quantity, unitPriceCents, discountCents, subtotalCents };
   });
 
-  const produtos = await s.list(RESOURCES.produtos, { page: 1, pageSize: 100000 });
+  const produtos = await s.list(RESOURCES.produtos, { page: 1, pageSize: 100000, filter: { empresa_id: empresaId } });
   const produtosExistentes = new Set(produtos.rows.map((p) => Number(p.id)));
   const faltando = [...new Set(itens.map((i) => i.productId))].filter((id) => !produtosExistentes.has(id));
   if (faltando.length) {
@@ -1515,10 +1528,20 @@ export async function negociosMargensRecalcular(req: Request, res: Response) {
   checkAccess(RESOURCES.vendas, actor, 'read');
   exigirGerente(actor);
   const inicio = Date.now();
-  // ERP-04: recalcular sob demanda também sincroniza a projeção das vendas do
-  // ERP — é a terceira via (além do gancho pós-faturamento e do ciclo do motor).
-  const projecao = await projetarVendasErp();
-  const { atualizadas } = await repoNegocios().recalcularMargens();
+  const escopo = escopoDoAtor(actor);
+  // A projeção sob demanda é uma escrita: limita IDs à empresa ativa da sessão.
+  // O ciclo automático de grupo continua usando o caminho interno global.
+  const store = getStore();
+  const vendasEmpresa = await store.list(RESOURCES.vendas, {
+    page: 1,
+    pageSize: 100000,
+    filter: { empresa_id: escopo.empresaId },
+  });
+  const idsEmpresa = vendasEmpresa.rows.map((v) => Number(v.id)).filter((id) => Number.isSafeInteger(id) && id > 0);
+  const projecao = idsEmpresa.length
+    ? await projetarVendasErp(idsEmpresa)
+    : { vendas: 0, itens: 0, canceladas: 0, removidas: 0, empresas: 0, idsProjetados: [] };
+  const { atualizadas } = await repoNegocios().recalcularMargens(undefined, escopo.empresaId);
   res.json({
     ok: true,
     vendas: atualizadas,
@@ -1562,7 +1585,8 @@ export async function negociosABCRecalcular(req: Request, res: Response) {
   const de = janela.de || (typeof body.de === 'string' ? parseDataEstrita(body.de, 'De') : null);
   const ate = janela.ate || (typeof body.ate === 'string' ? parseDataEstrita(body.ate, 'Até') : null);
   const inicio = Date.now();
-  const { classificados, empresas } = await repoNegocios().recalcularCurvaABC(de || ate ? { de, ate } : undefined);
+  const escopo = escopoDoAtor(actor);
+  const { classificados, empresas } = await repoNegocios().recalcularCurvaABC(de || ate ? { de, ate } : undefined, escopo.empresaId);
   res.json({ ok: true, produtos: classificados, empresas, janela: { de, ate }, duracaoMs: Date.now() - inicio });
 }
 
