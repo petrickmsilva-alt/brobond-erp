@@ -1,0 +1,59 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+
+process.env.NODE_ENV = 'test';
+delete process.env.DATABASE_URL;
+
+const { RESOURCES } = await import('../src/resources');
+const { getStore } = await import('../src/services');
+const { exigirPreservarUltimoAdminConsolidado } = await import('../src/usuarioTenant');
+const { garantirAdmin } = await import('./_p1util');
+
+async function novoAdmin(podeConsolidar: boolean, extra: Record<string, unknown> = {}) {
+  return getStore().insert(RESOURCES.usuarios, {
+    nome: 'Admin continuidade',
+    email: 'continuidade-' + randomUUID() + '@brobond.test',
+    perfil: 'admin',
+    ativo: true,
+    empresa_id: 1,
+    pode_consolidar: podeConsolidar,
+    bloqueio_manual: false,
+    ...extra,
+  });
+}
+
+test('administrador com acesso expirado não conta como substituto elegível', async () => {
+  await garantirAdmin();
+  const store = getStore();
+  const alvo = await novoAdmin(true);
+  const expirado = await novoAdmin(true, { acesso_expira_em: new Date(Date.now() - 60_000).toISOString() });
+  try {
+    await assert.rejects(
+      () => exigirPreservarUltimoAdminConsolidado(store, alvo, { ativo: false }),
+      (erro: any) => erro?.status === 409,
+    );
+  } finally {
+    await store.remove(RESOURCES.usuarios, Number(alvo.id)).catch(() => undefined);
+    await store.remove(RESOURCES.usuarios, Number(expirado.id)).catch(() => undefined);
+  }
+});
+
+test('a continuidade revalida o alvo depois do lock, ignorando snapshot obsoleto', async () => {
+  await garantirAdmin();
+  const store = getStore();
+  const alvo = await novoAdmin(false);
+  const expirado = await novoAdmin(true, { acesso_expira_em: new Date(Date.now() - 60_000).toISOString() });
+  const snapshotAntigo = { ...alvo };
+  try {
+    await store.update(RESOURCES.usuarios, Number(alvo.id), { pode_consolidar: true });
+    await assert.rejects(
+      () => exigirPreservarUltimoAdminConsolidado(store, snapshotAntigo, { bloqueio_manual: true }),
+      (erro: any) => erro?.status === 409,
+      'a função deve reler o alvo e não retornar antecipadamente com base no snapshot sem privilégio',
+    );
+  } finally {
+    await store.remove(RESOURCES.usuarios, Number(alvo.id)).catch(() => undefined);
+    await store.remove(RESOURCES.usuarios, Number(expirado.id)).catch(() => undefined);
+  }
+});
