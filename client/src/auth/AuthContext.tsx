@@ -13,10 +13,6 @@ export type User = {
   empresa_id?: number;
   empresa_sessao?: number | null;
   pode_consolidar?: boolean;
-  /** Contexto multiempresa autenticado pelo servidor. */
-  empresa_id?: number;
-  empresa_sessao?: number | null;
-  pode_consolidar?: boolean;
   /** Conta de acesso exclusivo ao Portal do Representante. */
   portal_representante?: boolean;
   /** Identificador da carteira resolvido pelo servidor na empresa ativa. */
