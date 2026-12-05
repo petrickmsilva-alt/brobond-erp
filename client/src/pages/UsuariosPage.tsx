@@ -72,8 +72,13 @@ import { DocumentPrintButton } from '../components/DocumentPrintButton';
 import ReauthModal from '../components/ReauthModal';
 
 // Leituras de grupo exigem opt-in explícito por requisição; mutações nunca usam este header.
-const GLOBAL_READ_QUERY = 'consolidado=1';
 const GLOBAL_READ_REQUEST = { headers: { 'x-empresa-consolidado': '1' } };
+function obterEscopoLeituraGlobal(user: { empresa_id?: number; empresa_sessao?: number | null; pode_consolidar?: boolean } | null) {
+  const padrao = Number(user?.empresa_id) > 0 ? Number(user?.empresa_id) : 1;
+  const ativa = Number(user?.empresa_sessao) > 0 ? Number(user?.empresa_sessao) : padrao;
+  const consolidar = user?.pode_consolidar === true && !(padrao === 1 && ativa === 1);
+  return { query: consolidar ? 'consolidado=1' : '', request: consolidar ? GLOBAL_READ_REQUEST : undefined };
+}
 
 type Usuario = Record<string, any>;
 
@@ -399,6 +404,7 @@ export default function UsuariosPage() {
   // `meta` vem do contexto de auth: é dele que lemos smtp/emailLinks (diagnóstico
   // dos links de convite) — null durante o carregamento, por isso o uso é todo opcional.
   const { user: eu, meta } = useAuth();
+  const globalRead = useMemo(() => obterEscopoLeituraGlobal(eu), [eu?.empresa_id, eu?.empresa_sessao, eu?.pode_consolidar]);
   const toast = useToast();
 
   // Painel
@@ -498,7 +504,7 @@ export default function UsuariosPage() {
   const carregarResumo = useCallback(async () => {
     setResumoLoading(true);
     try {
-      setResumo(await api.get(`/usuarios/resumo?${GLOBAL_READ_QUERY}`, GLOBAL_READ_REQUEST));
+      setResumo(await api.get(`/usuarios/resumo${globalRead.query ? `?${globalRead.query}` : ''}`, globalRead.request));
     } catch {
       setResumo(null);
     } finally {
@@ -510,7 +516,7 @@ export default function UsuariosPage() {
     setLoading(true);
     setError('');
     try {
-      const d = await api.get<ListResult<Usuario>>(`/usuarios?page=${page}&pageSize=${pageSize}${paramsAtuais ? `&${paramsAtuais}` : ''}&${GLOBAL_READ_QUERY}`, GLOBAL_READ_REQUEST);
+      const d = await api.get<ListResult<Usuario>>(`/usuarios?page=${page}&pageSize=${pageSize}${paramsAtuais ? `&${paramsAtuais}` : ''}${globalRead.query ? `&${globalRead.query}` : ''}`, globalRead.request);
       setData(d);
       if (d.total > 0 && d.rows.length === 0 && page > 1) setPage(Math.max(1, Math.ceil(d.total / pageSize)));
     } catch (e: any) {
@@ -555,7 +561,7 @@ export default function UsuariosPage() {
 
   async function exportarLista(formato: 'csv' | 'xlsx') {
     try {
-      await downloadFile(`/usuarios/export?format=${formato}&${paramsAtuais}&${GLOBAL_READ_QUERY}`, `usuarios.${formato}`);
+      await downloadFile(`/usuarios/export?format=${formato}&${paramsAtuais}${globalRead.query ? `&${globalRead.query}` : ''}`, `usuarios.${formato}`);
       toast.success(`Exportação ${formato.toUpperCase()} gerada.`);
     } catch (e: any) {
       toast.error(e.message || 'Não foi possível exportar.');
@@ -723,7 +729,7 @@ export default function UsuariosPage() {
 
   async function exportarSelecao(formato: 'csv' | 'xlsx' = 'csv') {
     try {
-      await downloadFile(`/usuarios/export?format=${formato}&ids=${selecao.map((u) => Number(u.id)).join(',')}&${GLOBAL_READ_QUERY}`, `usuarios-selecao.${formato}`);
+      await downloadFile(`/usuarios/export?format=${formato}&ids=${selecao.map((u) => Number(u.id)).join(',')}${globalRead.query ? `&${globalRead.query}` : ''}`, `usuarios-selecao.${formato}`);
       toast.success(`Seleção exportada (${selecao.length} conta(s)).`);
     } catch (e: any) {
       toast.error(e.message || 'Não foi possível exportar a seleção.');
@@ -738,7 +744,7 @@ export default function UsuariosPage() {
     setPoliticaLoading(true);
     setPoliticaErro('');
     try {
-      const d = await api.get<{ politica: PoliticaSenha; limites: NonNullable<typeof politicaLimites>; pode_alterar?: boolean }>(`/usuarios/politica-senha?${GLOBAL_READ_QUERY}`, GLOBAL_READ_REQUEST);
+      const d = await api.get<{ politica: PoliticaSenha; limites: NonNullable<typeof politicaLimites>; pode_alterar?: boolean }>(`/usuarios/politica-senha${globalRead.query ? `?${globalRead.query}` : ''}`, globalRead.request);
       setPoliticaForm(d.politica);
       setPoliticaLimites(d.limites);
       setPoliticaPodeAlterar(d.pode_alterar === true);
@@ -774,7 +780,7 @@ export default function UsuariosPage() {
   async function recarregarCert() {
     setCertLoading(true);
     try {
-      setCertDados(await api.get<NonNullable<typeof certDados>>(`/usuarios/certificacao?${GLOBAL_READ_QUERY}`, GLOBAL_READ_REQUEST));
+      setCertDados(await api.get<NonNullable<typeof certDados>>(`/usuarios/certificacao${globalRead.query ? `?${globalRead.query}` : ''}`, globalRead.request));
     } catch (e: any) {
       toast.error(e instanceof ApiError ? e.message : 'Não foi possível carregar a certificação.');
     } finally {
@@ -790,7 +796,7 @@ export default function UsuariosPage() {
 
   async function exportarCertificacao(formato: 'csv' | 'xlsx') {
     try {
-      await downloadFile(`/usuarios/certificacao/export?format=${formato}&${GLOBAL_READ_QUERY}`, `certificacao-acessos.${formato}`);
+      await downloadFile(`/usuarios/certificacao/export?format=${formato}${globalRead.query ? `&${globalRead.query}` : ''}`, `certificacao-acessos.${formato}`);
       toast.success('Matriz de certificação exportada.');
     } catch (e: any) {
       toast.error(e.message || 'Não foi possível exportar.');
@@ -842,7 +848,7 @@ export default function UsuariosPage() {
   async function abrirEdicao(id: number, chaveBusy: string) {
     setAlertaBusy(chaveBusy);
     try {
-      const row = await api.get<Usuario>(`/usuarios/${id}?${GLOBAL_READ_QUERY}`, GLOBAL_READ_REQUEST);
+      const row = await api.get<Usuario>(`/usuarios/${id}${globalRead.query ? `?${globalRead.query}` : ''}`, globalRead.request);
       navigate(`/usuarios/${row.id}/editar`);
     } catch (e: any) {
       toast.error(e instanceof ApiError ? e.message : 'Não foi possível abrir o cadastro.');
@@ -2637,7 +2643,7 @@ function FichaUsuarioModal({
     setLoading(true);
     setErro('');
     try {
-      setDados(await api.get<Atividade>(`/usuarios/${id}/atividade?${GLOBAL_READ_QUERY}`, GLOBAL_READ_REQUEST));
+      setDados(await api.get<Atividade>(`/usuarios/${id}/atividade${globalRead.query ? `?${globalRead.query}` : ''}`, globalRead.request));
     } catch (e: any) {
       setErro(e.message || 'Não foi possível carregar a ficha.');
     } finally {
