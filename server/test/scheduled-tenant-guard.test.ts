@@ -76,6 +76,22 @@ test('operações globais separam leitura consolidada de escrita da empresa-raiz
   );
   const retryRaiz = await chamar(cronWebhooks, reqDe({}, { user: adminRaizEscrita }));
   assert.equal(retryRaiz.ok, true, 'admin raiz autenticado pode processar retries sem reutilizar o Bearer como CRON_SECRET');
+
+  // Bearer de sessão nunca é segredo de cron, mesmo quando CRON_SECRET existe.
+  const cronSecretAnterior = process.env.CRON_SECRET;
+  process.env.CRON_SECRET = 'segredo-cron-apenas-teste';
+  try {
+    const reqBearer = reqDe({}, { user: adminLocal }) as any;
+    reqBearer.headers = { authorization: 'Bearer segredo-cron-apenas-teste' };
+    await esperarErro(
+      () => chamar(cronWebhooks, reqBearer),
+      403,
+      /empresa-raiz/i
+    );
+  } finally {
+    if (cronSecretAnterior === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = cronSecretAnterior;
+  }
   await esperarErro(
     () => chamar(reconciliarWebhooksLegados, reqDe({ aplicar: true, confirmar: 'RECONCILIAR_WEBHOOKS' }, { user: adminGlobal })),
     403,
