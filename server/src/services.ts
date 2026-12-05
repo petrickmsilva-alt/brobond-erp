@@ -2416,7 +2416,7 @@ async function prepareCatalogosPayload(data: Payload, before: Row | null, _actor
   }
 }
 
-async function ensureNotLastAdmin(before: Row, data: Payload, tx: Tx | null, escopo?: EscopoEmpresa) {
+async function ensureNotLastAdmin(before: Row, data: Payload, tx: Tx | null, escopo: EscopoEmpresa) {
   const s = getStore();
   const camposElegibilidade = ['perfil', 'ativo', 'pode_consolidar', 'bloqueio_manual', 'bloqueado_ate', 'acesso_expira_em', 'empresa_id'];
   if (Object.keys(data).some((campo) => camposElegibilidade.includes(campo))) {
