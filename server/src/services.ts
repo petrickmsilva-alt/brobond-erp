@@ -742,11 +742,13 @@ export async function filtrarUsuariosNoEscopo(rows: Row[], escopo: EscopoEmpresa
 }
 
 async function exigirUsuarioNoEscopo(row: Row, escopo: EscopoEmpresa | undefined, tx?: Tx, modo: 'leitura' | 'escrita' = 'leitura'): Promise<void> {
-  if (escopo?.consolidado && modo === 'escrita') {
-    throw new HttpError(403, 'A visão consolidada é somente leitura. Altere identidades com a empresa-raiz ativa.');
-  }
+  // Resolve primeiro a cobertura completa do ator para não diferenciar uma
+  // identidade inexistente de outra existente fora das empresas autorizadas.
   if (!(await usuarioDentroDoEscopo(row, escopo, tx))) {
     throw new HttpError(404, 'Usuário não encontrado(a).');
+  }
+  if (escopo?.consolidado && modo === 'escrita') {
+    throw new HttpError(403, 'A visão consolidada é somente leitura. Altere identidades com a empresa-raiz ativa.');
   }
   if (modo === 'escrita' && escopo && !escopo.adminGrupo && row.pode_consolidar === true) {
     throw new HttpError(403, 'Conta com privilégio de consolidação exige administrador da empresa-raiz para alterações.');
