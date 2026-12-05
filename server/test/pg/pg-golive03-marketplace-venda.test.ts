@@ -507,7 +507,47 @@ test('GOLIVE-03: o BI conta a venda do marketplace UMA vez (sem linha duplicada 
 });
 
 // ---------------------------------------------------------------------------
-// 7) Rollback — falha no meio não deixa estado parcial
+// 7) Conflito de ID entre tenants é reportado no caminho PostgreSQL
+// ---------------------------------------------------------------------------
+test('GOLIVE-03: projeção SQL reporta conflito de ID sem reescrever a empresa proprietária', async () => {
+  const a = await novoTenant();
+  const b = await novoTenant();
+  const venda = await query(
+    `INSERT INTO vendas (empresa_id, status, total, data, criado_em, canal_venda)
+     VALUES ($1, 'faturada', 125.00, now(), now(), 'site_varejo')
+     RETURNING id`,
+    [a.empresaId]
+  );
+  const vendaId = Number(venda.rows[0].id);
+  const projectionId = `erp:venda:${vendaId}`;
+  const amountOriginal = 77777;
+  await query(
+    `INSERT INTO sales (id, reference, quantity, amount_cents, currency, status, occurred_at,
+                        channel, external_order_id, usuario_id, empresa_id, freight_cents, created_at, updated_at)
+     VALUES ($1, $2, 1, $3, 'BRL', 'PAID'::sale_status, now(), 'BROBOND'::sale_channel,
+             NULL, $4, $5, 0, now(), now())`,
+    [projectionId, unico('TENANT-OWNER-PROJECTION'), amountOriginal, b.ator.id, b.empresaId]
+  );
+  const itemId = `erp:item:${unico('TENANT-CONFLICT-ITEM')}`;
+  await query(
+    `INSERT INTO sale_items (id, sale_id, product_id, size_id, variacao_externa, quantity,
+                             unit_price_cents, discount_cents, subtotal_cents, created_at)
+     VALUES ($1, $2, NULL, NULL, 'B-variant', 1, $3, 0, $3, now())`,
+    [itemId, projectionId, amountOriginal]
+  );
+
+  const resultado = await projetarVendasErp([vendaId], a.empresaId);
+  assert.equal(resultado.vendas, 0, 'a projeção conflitante não pode reescrever a linha existente');
+  assert.equal(resultado.conflitosTenant, 1, 'o conflito deve ser reportado também em PostgreSQL');
+  const preservada = await query('SELECT empresa_id, amount_cents FROM sales WHERE id = $1', [projectionId]);
+  assert.equal(Number(preservada.rows[0].empresa_id), b.empresaId);
+  assert.equal(Number(preservada.rows[0].amount_cents), amountOriginal);
+  const itemPreservado = await query('SELECT COUNT(*)::int AS n FROM sale_items WHERE id = $1', [itemId]);
+  assert.equal(Number(itemPreservado.rows[0].n), 1, 'itens do tenant proprietário não podem ser removidos por uma projeção conflitante');
+});
+
+// ---------------------------------------------------------------------------
+// 8) Rollback — falha no meio não deixa estado parcial
 // ---------------------------------------------------------------------------
 test('GOLIVE-03: falha de conversão (ordem sem itens) não deixa venda nem baixa parciais', async () => {
   const t = await novoTenant();
