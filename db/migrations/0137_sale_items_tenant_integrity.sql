@@ -53,7 +53,7 @@ CREATE TRIGGER trg_sale_items_tenant_guard
 -- Impede mover um produto para outra empresa enquanto houver vendas
 -- analíticas que o referenciem. O FOR SHARE no trigger de sale_items e o lock
 -- exclusivo implícito do UPDATE serializam as duas direções da corrida.
-CREATE OR REPLACE FUNCTION brobond_validar_produto_sale_items_tenant_update() RETURNS trigger AS $
+CREATE OR REPLACE FUNCTION brobond_validar_produto_sale_items_tenant_update() RETURNS trigger AS $$
 BEGIN
   IF NEW.empresa_id IS DISTINCT FROM OLD.empresa_id THEN
     IF EXISTS (SELECT 1 FROM sale_items WHERE product_id = OLD.id) THEN
@@ -63,7 +63,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS trg_produtos_sale_items_tenant_update_guard ON produtos;
 CREATE TRIGGER trg_produtos_sale_items_tenant_update_guard
