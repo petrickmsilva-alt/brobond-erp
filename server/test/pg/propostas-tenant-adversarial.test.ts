@@ -21,7 +21,7 @@ test('Propostas PostgreSQL adversarial: leitura, workflow, subitens e conversão
 
   try {
     for (let i = 0; i < 2; i += 1) {
-      const cnpj = `${String(Date.now()).slice(-12)}${i + 1}`;
+      const cnpj = `${String(Date.now()).slice(-13)}${i + 1}`;
       const empresa = await query<{ id: number }>(
         'INSERT INTO empresas (nome, cnpj, ativo) VALUES ($1, $2, true) RETURNING id',
         [`Propostas adversarial ${i} ${sufixo}`, cnpj]
