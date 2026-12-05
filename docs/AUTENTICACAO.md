@@ -20,7 +20,8 @@
 13. [Variáveis de ambiente](#13-variáveis-de-ambiente)
 14. [Migração e operação (o que muda no deploy)](#14-migração-e-operação)
 15. [Recuperação de emergência](#15-recuperação-de-emergência)
-16. [Testes](#16-testes)
+16. [OAuth 2.1 / MCP — identidade separada](#16-oauth-21--mcp--identidade-separada)
+17. [Testes](#17-testes)
 
 ---
 
@@ -233,7 +234,41 @@ Consequências para usuários existentes:
 - **Banco fora do ar**: o login emergencial é **desabilitado por padrão**. Para habilitá-lo temporariamente, configure `EMERGENCY_ADMIN_LOGIN_ENABLED=true` e `EMERGENCY_ADMIN_ALLOWED_IPS` com IPs públicos fixos e confiáveis (separados por vírgula, sem CIDR). Sem opt-in ou sem correspondência exata do IP do cliente, a resposta permanece 503. Quando habilitado, o token de 1 h continua limitado às rotas de diagnóstico; o fallback de rate limit é por processo, portanto a allowlist é obrigatória e a habilitação deve ser temporária. Desabilite novamente após a recuperação.
 - **`JWT_SECRET`/`MFA_ENCRYPTION_KEY` trocados**: todos os tokens caem (esperado); segredos TOTP ficam indecifráveis → resetar MFA por usuário.
 
-## 16. Testes
+## 16. OAuth 2.1 / MCP — identidade separada
+
+O Authorization Server do MCP é uma **segunda superfície de identidade**, não uma extensão do JWT de sessão do ERP. O código fica em `modules/operational-control/oauth/`; `oauthRouter` e `mcpRouter` são montados na raiz antes do `requireAuth` de `/api` (`server/src/index.ts`). O consentimento do usuário, porém, é confirmado pela sessão normal do ERP.
+
+### Fluxo
+
+1. O cliente solicita autorização pelo fluxo **Authorization Code + PKCE S256**. O servidor exige `code_challenge_method=S256` e confere `redirect_uri` por igualdade exata com o cadastro do cliente.
+2. O usuário autentica-se no ERP e concede os escopos solicitados. O servidor calcula a interseção entre os escopos pedidos e os permitidos ao cliente.
+3. O código de autorização é de uso único e vinculado a cliente, redirect URI e `code_verifier`.
+4. `POST /oauth/token` troca o código por access token e refresh token. Clientes confidenciais também precisam apresentar `client_secret`; o segredo é verificado contra hash, nunca comparado com valor em claro armazenado.
+5. O Resource Server valida o access token OAuth com a chave pública RS256, `iss`, `aud`, expiração e registro do `jti` não revogado. O escopo e a empresa (`emp`) limitam a operação.
+
+### Tipos de token
+
+| Credencial | Formato e validade padrão | Persistência e validação |
+|---|---|---|
+| Sessão do ERP | JWT HS256; 8 h ou 30 dias com “Lembrar-me” | `JWT_SECRET`, `sid`, `token_versao` e registro em `sessoes`; validado por `requireAuth` |
+| Ticket MFA | JWT HS256, `typ=mfa`; 10 min | Só conclui o segundo fator; não é aceito como token de API |
+| Access OAuth | JWT RS256; 15 min | `jti` registrado em `oauth_tokens`; revogável e validado por assinatura, issuer, audience e estado do registro |
+| Refresh OAuth | Valor opaco aleatório de 32 bytes; 30 dias | Apenas SHA-256 do valor é armazenado; cada uso revoga atomicamente o token anterior e emite um novo par |
+
+**Rotação de refresh:** o consumo usa atualização condicional de `revoked_at IS NULL`. Se duas requisições tentarem usar o mesmo refresh simultaneamente, apenas a que conseguir revogá-lo primeiro pode emitir o novo par; a concorrente é recusada. Reutilização posterior também falha.
+
+**Revogação OAuth:** `POST /oauth/revoke` exige `client_id` de cliente ativo e, para cliente confidencial, `client_secret` válido. Um cliente só pode revogar tokens associados ao próprio `client_id`. Conforme RFC 7009, a resposta permanece HTTP 200 quando o token é desconhecido ou pertence a outro cliente, sem revelar sua existência.
+
+### Chaves e variáveis
+
+- O access token OAuth usa **RS256**, nunca `JWT_SECRET`. As chaves podem vir de `OAUTH_JWT_PRIVATE_KEY` e `OAUTH_JWT_PUBLIC_KEY` (PEM); sem ambas, o sistema lê `configuracoes.oauth_signing_keys`, mantendo a chave privada cifrada, ou gera um par RSA 2048 e tenta persistir.
+- Em produção com múltiplas instâncias, mantenha o mesmo par de chaves em todas elas ou garanta a persistência compartilhada de `oauth_signing_keys`. Se a persistência falhar, o par recém-gerado permanece apenas no processo e outra instância não conseguirá validar os tokens emitidos por ele.
+- `OAUTH_ACCESS_TTL_SECONDS` (padrão `900`), `OAUTH_REFRESH_TTL_SECONDS` (padrão `2592000`), `OAUTH_ISSUER`, `OAUTH_RESOURCE` e `OAUTH_CIMD_ENABLED` controlam validade, issuer, audience e descoberta de clientes.
+- Segredos de clientes confidenciais ficam em `secret_hash` e são verificados com o mecanismo de hash de senha do ERP. A chave privada nunca é publicada no JWKS nem registrada em log.
+
+**Não misturar os planos:** o JWT HS256 do ERP não é aceito como access token OAuth RS256; o access token OAuth não é uma sessão de usuário do ERP. O router operacional identifica explicitamente qual dos dois mecanismos autenticou a chamada.
+
+## 17. Testes
 
 - `server/test/auth-fluxo.test.ts` — 25 testes do fluxo completo: Argon2id + migração bcrypt; fim do cofre (arquivo/rotas/payload); convites (validade, aceite, uso único, política); senha temporária (reauth, exibição única, hash no banco); TOTP (RFC 6238, cadastro guiado, `mfa_required`, rate limit de códigos, MFA por escolha do operador, segredo cifrado); sessões (criação, logout, token sem `sid`, troca de senha, revogação); reset por token; reautenticação; rate limit persistente; cadeia de auditoria (integridade + detecção de adulteração).
 - `server/test/api.test.ts`, `regras.test.ts`, `relatorios.test.ts` — atualizados ao novo fluxo (rate limit assíncrono/persistente, status `convite_pendente`).

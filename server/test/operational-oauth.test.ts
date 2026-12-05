@@ -170,6 +170,22 @@ test('access token: RS256 válido é aceito; token de outro audience é recusado
   assert.equal(v.motivo, 'audience');
 });
 
+test('revogação: um cliente não revoga tokens pertencentes a outro cliente', async () => {
+  const uid = await usuario();
+  const eid = await empresa();
+  const emitido = await emitirAccessToken({
+    usuarioId: uid,
+    empresaId: eid,
+    clientId: CLIENTE,
+    scopes: [SCOPES.githubRead],
+  });
+
+  assert.equal(await revogarToken(emitido.token, 'outro-cliente'), false);
+  assert.equal((await validarAccessToken(emitido.token)).ok, true);
+  assert.equal(await revogarToken(emitido.token, CLIENTE), true);
+  assert.equal((await validarAccessToken(emitido.token)).ok, false);
+});
+
 test('access token: expirado e revogado são recusados', async () => {
   const uid = await usuario();
   const eid = await empresa();
@@ -191,17 +207,57 @@ test('access token: expirado e revogado são recusados', async () => {
 // ---------------------------------------------------------------------------
 // 5) REFRESH — rotação invalida o anterior
 // ---------------------------------------------------------------------------
-test('refresh: a troca devolve novo par e REVOGA o refresh usado', async () => {
+test('refresh concorrente: somente uma requisição consome o token', async () => {
   const uid = await usuario();
   const eid = await empresa();
   const refresh = await emitirRefreshToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes: [SCOPES.githubRead] });
 
-  const par = await trocarRefreshToken(refresh.token, CLIENTE);
-  assert.ok(par.access_token && par.refresh_token);
-  assert.notEqual(par.refresh_token, refresh.token);
-  assert.equal((await validarAccessToken(par.access_token)).ok, true);
+  const resultados = await Promise.allSettled([
+    trocarRefreshToken(refresh.token, CLIENTE),
+    trocarRefreshToken(refresh.token, CLIENTE),
+  ]);
+  const sucessos = resultados.filter((r) => r.status === 'fulfilled');
+  const falhas = resultados.filter((r) => r.status === 'rejected');
 
-  await assert.rejects(() => trocarRefreshToken(refresh.token, CLIENTE), /inválido ou expirado/i);
+  assert.equal(sucessos.length, 1, 'exatamente uma requisição pode consumir o refresh token');
+  assert.equal(falhas.length, 1, 'a requisição concorrente deve ser recusada');
+  const falha = falhas[0];
+  assert.ok(falha && falha.status === 'rejected');
+  assert.match(String(falha.reason?.message ?? falha.reason), /inválido|já utilizado|reutilizado|revogada/i);
+
+  const sucesso = sucessos[0];
+  assert.ok(sucesso && sucesso.status === 'fulfilled');
+  assert.ok(sucesso.value.access_token && sucesso.value.refresh_token);
+  // A segunda troca é reuse detectado após a primeira concluir; a família
+  // derivada inteira deve ser revogada, inclusive o par recém-emitido.
+  assert.equal((await validarAccessToken(sucesso.value.access_token)).ok, false);
+  await assert.rejects(
+    () => trocarRefreshToken(sucesso.value.refresh_token, CLIENTE),
+    /reutilizado|família de tokens revogada/i,
+  );
+});
+
+test('refresh: reutilização do token anterior revoga toda a família derivada', async () => {
+  const uid = await usuario();
+  const eid = await empresa();
+  const refreshInicial = await emitirRefreshToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes: [SCOPES.githubRead] });
+
+  const par1 = await trocarRefreshToken(refreshInicial.token, CLIENTE);
+  assert.equal((await validarAccessToken(par1.access_token)).ok, true);
+  const par2 = await trocarRefreshToken(par1.refresh_token, CLIENTE);
+  assert.equal((await validarAccessToken(par2.access_token)).ok, true);
+
+  await assert.rejects(
+    () => trocarRefreshToken(refreshInicial.token, CLIENTE),
+    /família de tokens revogada/i,
+  );
+  assert.equal((await validarAccessToken(par1.access_token)).ok, false, 'access derivado do refresh reutilizado foi revogado');
+  assert.equal((await validarAccessToken(par2.access_token)).ok, false, 'access da geração seguinte também foi revogado');
+  await assert.rejects(
+    () => trocarRefreshToken(par2.refresh_token, CLIENTE),
+    /inválido|reutilizado|revogada/i,
+    'nenhum descendente da família comprometida pode continuar emitindo tokens',
+  );
 });
 
 // ---------------------------------------------------------------------------

@@ -15,11 +15,12 @@
 import jwt from 'jsonwebtoken';
 import { createHash, randomBytes } from 'node:crypto';
 import { getStore } from '../../../server/src/services';
+import { withTransaction } from '../../../server/src/db';
 import { R_OAUTH_TOKENS } from '../infrastructure/resources';
 import { obterChaves } from './keys';
 import { OperationalError } from '../domain/errors';
 import { normalizarEscopos } from '../domain/scopes';
-import type { Row } from '../../../server/src/store';
+import type { Row, Tx } from '../../../server/src/store';
 
 export const TTL_ACCESS_S = Number(process.env.OAUTH_ACCESS_TTL_SECONDS ?? 900);
 export const TTL_REFRESH_S = Number(process.env.OAUTH_REFRESH_TTL_SECONDS ?? 30 * 24 * 3600);
@@ -61,7 +62,8 @@ export async function emitirAccessToken(dados: {
   empresaId: number;
   clientId: string;
   scopes: readonly string[];
-}): Promise<{ token: string; expires_in: number; jti: string; scope: string }> {
+  parentJti?: string;
+}, tx?: Tx): Promise<{ token: string; expires_in: number; jti: string; scope: string }> {
   const chaves = await obterChaves();
   const scope = normalizarEscopos(dados.scopes).join(' ');
   const agora = Math.floor(Date.now() / 1000);
@@ -88,8 +90,9 @@ export async function emitirAccessToken(dados: {
     empresa_id: dados.empresaId,
     scope,
     tipo: 'access',
+    parent_jti: dados.parentJti ?? null,
     expires_at: new Date((agora + TTL_ACCESS_S) * 1000).toISOString(),
-  });
+  }, tx);
   return { token, expires_in: TTL_ACCESS_S, jti, scope };
 }
 
@@ -100,7 +103,7 @@ export async function emitirRefreshToken(dados: {
   clientId: string;
   scopes: readonly string[];
   parentJti?: string;
-}): Promise<{ token: string; expires_in: number }> {
+}, tx?: Tx): Promise<{ token: string; expires_in: number }> {
   const valor = randomBytes(32).toString('base64url');
   await getStore().insert(R_OAUTH_TOKENS, {
     jti: novoJti(),
@@ -112,7 +115,7 @@ export async function emitirRefreshToken(dados: {
     parent_jti: dados.parentJti ?? null,
     refresh_hash: hashRefresh(valor),
     expires_at: new Date(Date.now() + TTL_REFRESH_S * 1000).toISOString(),
-  });
+  }, tx);
   return { token: valor, expires_in: TTL_REFRESH_S };
 }
 
@@ -141,24 +144,175 @@ export async function validarAccessToken(token: string): Promise<ValidacaoToken>
   return { ok: true, claims };
 }
 
-/** Troca um refresh token válido por um novo par (rotação: invalida o antigo). */
+/** Troca um refresh token válido por um novo par, sob lock transacional. */
 export async function trocarRefreshToken(refresh: string, clientId: string): Promise<{ access_token: string; refresh_token: string; expires_in: number; scope: string }> {
+  const store = getStore();
   const hash = hashRefresh(String(refresh ?? ''));
-  const row = await getStore().findOneWhere(R_OAUTH_TOKENS, { refresh_hash: hash, tipo: 'refresh' });
-  if (!row || row.revoked_at || new Date(String(row.expires_at)).getTime() <= Date.now()) {
-    throw new OperationalError('NAO_AUTENTICADO', 'Refresh token inválido ou expirado.');
+  const idCliente = String(clientId ?? '').trim();
+  if (!idCliente) throw new OperationalError('NAO_AUTENTICADO', 'Refresh token inválido ou expirado.');
+
+  const rotacionar = async (tokenId: number, tx?: Tx): Promise<
+    | { ok: true; value: { access_token: string; refresh_token: string; expires_in: number; scope: string } }
+    | { ok: false; motivo: 'invalido' | 'reutilizado' | 'cliente' }
+  > => {
+    // Releitura obrigatória após o lock: nunca confia no snapshot anterior.
+    const row = await store.findOneWhere(R_OAUTH_TOKENS, { id: tokenId }, tx);
+    if (!row) return { ok: false, motivo: 'invalido' };
+    if (String(row.client_id) !== idCliente) return { ok: false, motivo: 'cliente' };
+    if (row.revoked_at) {
+      await revogarFamiliaRefresh(row, idCliente, tx);
+      return { ok: false, motivo: 'reutilizado' };
+    }
+    if (new Date(String(row.expires_at)).getTime() <= Date.now()) return { ok: false, motivo: 'invalido' };
+
+    const consumidoEm = new Date().toISOString();
+    const consumido = await store.tryUpdateIf(
+      R_OAUTH_TOKENS,
+      Number(row.id),
+      { revoked_at: null },
+      { revoked_at: consumidoEm },
+      tx,
+    );
+    if (!consumido) {
+      const atualizado = await store.findOneWhere(R_OAUTH_TOKENS, { id: tokenId }, tx);
+      if (atualizado && String(atualizado.client_id) === idCliente) {
+        await revogarFamiliaRefresh(atualizado, idCliente, tx);
+      }
+      return { ok: false, motivo: 'reutilizado' };
+    }
+
+    const scopes = String(row.scope ?? '').split(/\s+/).filter(Boolean);
+    const access = await emitirAccessToken({
+      usuarioId: Number(row.usuario_id),
+      empresaId: Number(row.empresa_id),
+      clientId: idCliente,
+      scopes,
+      parentJti: String(row.jti),
+    }, tx);
+    const novoRefresh = await emitirRefreshToken({
+      usuarioId: Number(row.usuario_id),
+      empresaId: Number(row.empresa_id),
+      clientId: idCliente,
+      scopes,
+      parentJti: String(row.jti),
+    }, tx);
+    return {
+      ok: true,
+      value: { access_token: access.token, refresh_token: novoRefresh.token, expires_in: access.expires_in, scope: access.scope },
+    };
+  };
+
+  let resultado: Awaited<ReturnType<typeof rotacionar>>;
+  if (store.kind === 'postgres') {
+    resultado = await withTransaction(async (tx) => {
+      const inicial = await store.findOneWhere(R_OAUTH_TOKENS, { refresh_hash: hash, tipo: 'refresh' }, tx);
+      if (!inicial) return { ok: false as const, motivo: 'invalido' as const };
+      if (String(inicial.client_id) !== idCliente) return { ok: false as const, motivo: 'cliente' as const };
+      // O lock na linha serializa todas as trocas/replays deste refresh entre
+      // instâncias. A segunda requisição só observa a linha após o COMMIT da
+      // primeira, quando os tokens descendentes já estão persistidos.
+      await tx.query('SELECT id FROM oauth_tokens WHERE id = $1 FOR UPDATE', [Number(inicial.id)]);
+      return rotacionar(Number(inicial.id), tx);
+    });
+  } else {
+    resultado = await withRefreshLock(hash, async () => {
+      const inicial = await store.findOneWhere(R_OAUTH_TOKENS, { refresh_hash: hash, tipo: 'refresh' });
+      if (!inicial) return { ok: false as const, motivo: 'invalido' as const };
+      if (String(inicial.client_id) !== idCliente) return { ok: false as const, motivo: 'cliente' as const };
+      return rotacionar(Number(inicial.id));
+    });
   }
-  if (String(row.client_id) !== String(clientId)) throw new OperationalError('NAO_AUTENTICADO', 'Refresh token de outro cliente.');
-  // Rotação: o refresh usado é revogado imediatamente.
-  await revogarPorJti(String(row.jti));
-  const scopes = String(row.scope ?? '').split(/\s+/).filter(Boolean);
-  const access = await emitirAccessToken({ usuarioId: Number(row.usuario_id), empresaId: Number(row.empresa_id), clientId, scopes });
-  const novoRefresh = await emitirRefreshToken({ usuarioId: Number(row.usuario_id), empresaId: Number(row.empresa_id), clientId, scopes, parentJti: String(row.jti) });
-  return { access_token: access.token, refresh_token: novoRefresh.token, expires_in: access.expires_in, scope: access.scope };
+
+  if (resultado.ok) return resultado.value;
+  if (resultado.motivo === 'cliente') {
+    throw new OperationalError('NAO_AUTENTICADO', 'Refresh token de outro cliente.');
+  }
+  if (resultado.motivo === 'reutilizado') {
+    throw new OperationalError('NAO_AUTENTICADO', 'Refresh token reutilizado; família de tokens revogada.');
+  }
+  throw new OperationalError('NAO_AUTENTICADO', 'Refresh token inválido ou expirado.');
 }
 
-async function revogarPorJti(jti: string): Promise<void> {
-  await revogarToken(jti);
+const locksRefresh = new Map<string, Promise<void>>();
+async function withRefreshLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const anterior = locksRefresh.get(key) ?? Promise.resolve();
+  let liberar!: () => void;
+  const atual = new Promise<void>((resolve) => { liberar = resolve; });
+  locksRefresh.set(key, atual);
+  await anterior;
+  try {
+    return await fn();
+  } finally {
+    liberar();
+    if (locksRefresh.get(key) === atual) locksRefresh.delete(key);
+  }
+}
+
+/**
+ * Revoga o ramo de rotação iniciado no refresh reutilizado. Access tokens
+ * emitidos por cada troca guardam parent_jti, permitindo encerrar também as
+ * credenciais curtas derivadas da família comprometida.
+ */
+async function revogarFamiliaRefresh(origem: Row, clientId: string, tx?: Tx): Promise<void> {
+  const store = getStore();
+  const contexto = {
+    usuario_id: Number(origem.usuario_id),
+    empresa_id: Number(origem.empresa_id),
+    client_id: clientId,
+  };
+  const pageSize = 1000;
+  const linhas: Row[] = [];
+  let total = 0;
+  for (let page = 1; page <= 200; page += 1) {
+    const lote = await store.list(R_OAUTH_TOKENS, {
+      page, pageSize, sort: 'id', dir: 'asc', filter: contexto,
+    }, tx);
+    if (page === 1) {
+      total = Number(lote.total);
+      if (!Number.isSafeInteger(total) || total < lote.rows.length || total < 0) {
+        throw new OperationalError('NAO_AUTENTICADO', 'Não foi possível confirmar a família de tokens para revogação.');
+      }
+    } else if (Number(lote.total) !== total) {
+      throw new OperationalError('NAO_AUTENTICADO', 'A família de tokens mudou durante a revogação; autentique-se novamente.');
+    }
+    linhas.push(...(lote.rows as Row[]));
+    if (linhas.length >= total) break;
+    if (!lote.rows.length) {
+      throw new OperationalError('NAO_AUTENTICADO', 'A família de tokens está incompleta; autentique-se novamente.');
+    }
+  }
+  if (linhas.length < total) {
+    throw new OperationalError('NAO_AUTENTICADO', 'A família de tokens excede o limite seguro de revogação.');
+  }
+
+  const familia = new Set<string>([String(origem.jti)]);
+  let mudou = true;
+  while (mudou) {
+    mudou = false;
+    for (const token of linhas) {
+      if (token.tipo !== 'refresh' || !token.parent_jti) continue;
+      if (familia.has(String(token.parent_jti)) && !familia.has(String(token.jti))) {
+        familia.add(String(token.jti));
+        mudou = true;
+      }
+    }
+  }
+
+  const alvos = linhas.filter((token) =>
+    familia.has(String(token.jti)) ||
+    (token.tipo === 'access' && token.parent_jti != null && familia.has(String(token.parent_jti))),
+  );
+  const revogadoEm = new Date().toISOString();
+  for (const token of alvos) {
+    if (token.revoked_at) continue;
+    await store.tryUpdateIf(
+      R_OAUTH_TOKENS,
+      Number(token.id),
+      { revoked_at: null },
+      { revoked_at: revogadoEm },
+      tx,
+    );
+  }
 }
 
 /**
@@ -169,15 +323,21 @@ async function revogarPorJti(jti: string): Promise<void> {
  * Sem decodificar o JWT, revogar o access token — o caso NORMAL — não revogaria
  * nada, e a resposta 200 daria uma falsa sensação de segurança.
  */
-export async function revogarToken(valor: string, _clientId?: string): Promise<boolean> {
+export async function revogarToken(valor: string, clientId: string): Promise<boolean> {
   const store = getStore();
+  const idCliente = String(clientId ?? '').trim();
+  if (!idCliente) return false;
   const jtiDoValor = extrairJti(valor);
   if (jtiDoValor) {
     const porJti = await store.findOneWhere(R_OAUTH_TOKENS, { jti: jtiDoValor });
-    if (porJti) return (await store.tryUpdateIf(R_OAUTH_TOKENS, Number(porJti.id), { revoked_at: null }, { revoked_at: new Date().toISOString() })) !== null;
+    if (porJti && String(porJti.client_id) === idCliente) {
+      return (await store.tryUpdateIf(R_OAUTH_TOKENS, Number(porJti.id), { revoked_at: null }, { revoked_at: new Date().toISOString() })) !== null;
+    }
   }
   const porHash = await store.findOneWhere(R_OAUTH_TOKENS, { refresh_hash: hashRefresh(valor) });
-  if (porHash) return (await store.tryUpdateIf(R_OAUTH_TOKENS, Number(porHash.id), { revoked_at: null }, { revoked_at: new Date().toISOString() })) !== null;
+  if (porHash && String(porHash.client_id) === idCliente) {
+    return (await store.tryUpdateIf(R_OAUTH_TOKENS, Number(porHash.id), { revoked_at: null }, { revoked_at: new Date().toISOString() })) !== null;
+  }
   return false;
 }
 
