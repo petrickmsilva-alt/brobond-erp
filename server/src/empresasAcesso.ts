@@ -22,7 +22,8 @@ export async function usuarioPertenceEmpresa(usuarioId: number, empresaId: numbe
   const s = getStore();
   const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId }, tx);
   if (!usuario) return false;
-  if (Number(usuario.empresa_id) === Number(empresaId)) return true;
+  const empresaPadrao = Number(usuario.empresa_id) > 0 ? Number(usuario.empresa_id) : EMPRESA_PADRAO;
+  if (empresaPadrao === Number(empresaId)) return true;
   const vinculos = getResource('usuario_empresas');
   if (!vinculos) return false;
   return Boolean(await s.findOneWhere(vinculos, { usuario_id: usuarioId, empresa_id: empresaId }, tx));
