@@ -723,7 +723,7 @@ export default function UsuariosPage() {
 
   async function exportarSelecao(formato: 'csv' | 'xlsx' = 'csv') {
     try {
-      await downloadFile(`/usuarios/export?format=${formato}&ids=${selecao.map((u) => Number(u.id)).join(',')}`, `usuarios-selecao.${formato}`);
+      await downloadFile(`/usuarios/export?format=${formato}&ids=${selecao.map((u) => Number(u.id)).join(',')}&${GLOBAL_READ_QUERY}`, `usuarios-selecao.${formato}`);
       toast.success(`Seleção exportada (${selecao.length} conta(s)).`);
     } catch (e: any) {
       toast.error(e.message || 'Não foi possível exportar a seleção.');
