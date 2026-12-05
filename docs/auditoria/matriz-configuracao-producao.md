@@ -68,7 +68,7 @@ Versão auditada: matriz histórica complementada na branch `audit-fixes` em 202
 | `EMERGENCY_ADMIN_LOGIN_ENABLED` | `server/src/auth.ts` | Não (opt-in) | `false`: login administrativo emergencial desabilitado | Deve ser `true` somente durante contingência controlada; exige allowlist abaixo | declarada (`false`) |
 | `EMERGENCY_ADMIN_ALLOWED_IPS` | `server/src/auth.ts` | Sim quando opt-in habilitado | Vazia: nenhum IP autorizado; aceita IPs literais separados por vírgula, sem CIDR | Allowlist exata; IPv4/IPv6 canonizados para comparação | `sync:false` |
 | `ARGON2_MEMORY_KIB`, `ARGON2_TIME_COST`, `ARGON2_PARALLELISM` | `server/src/password.ts:18-20` | Não | Padrões do código | Alterar exige recalcular hashes? **Não verificado** | ausente |
-| `CRON_SECRET` | `server/src/scheduled.ts:337`, `server/src/gateway.ts:1483`, `server/src/financeiro.ts:1177` | Não (ver nota) | Se vazio, a checagem é **pulada** | As rotas ficam sob `/api/admin`: exigem **sessão de administrador** antes (R-4) | ausente |
+| `CRON_SECRET` | `server/src/scheduled.ts:337`, `server/src/gateway.ts:1483` | **Sim para automações server-to-server** | Cron de relatórios: `Authorization: Bearer <CRON_SECRET>`; retry de webhooks do gateway: `x-cron-secret: <CRON_SECRET>`. Sem segredo, o cron de relatórios falha fechado (503); o gateway exige sessão autenticada de administrador-raiz. Bearer de sessão nunca substitui `x-cron-secret` | Contratos distintos por endpoint; não reutilizar o header Bearer no retry de webhooks | ausente |
 
 ## 4. Cifra e chaves
 
@@ -324,7 +324,8 @@ Nenhuma variável nova. Nenhuma alteração em `render.yaml`. Nenhuma alteraçã
 | Variável / ponto | Mudança na Fase 4.2 | Efeito operacional | Verificado em |
 |---|---|---|---|
 | `DATABASE_URL` (produção) | R-3: `assertProductionSecrets` passa a exigir banco. Sem ele, a aplicação não cai mais em `MemStore`, e o health responde 503 | Ambiente de produção sem banco deixa de responder 200 | Teste local (`banco-obrigatorio-producao.test.ts`) |
-| `CRON_SECRET` | R-4: contrato do cron de relatórios. Sem a variável, `POST /api/admin/scheduled/cron` responde 503. Token inválido responde 401. Aceita só `Authorization: Bearer <CRON_SECRET>`, montado antes da sessão | O cron externo precisa enviar o Bearer. Sessão de usuário não passa | Teste local (`cron-recorrencias-contrato.test.ts`). Não executado em ambiente real |
+| `CRON_SECRET` — relatórios agendados | R-4: `POST /api/admin/scheduled/cron` e `POST /api/admin/scheduled/cron/:processo` aceitam somente `Authorization: Bearer <CRON_SECRET>`, antes da sessão. Sem segredo: 503; token inválido: 401 | O cliente de cron de relatórios envia o Bearer dedicado; sessão de usuário não passa | Teste local (`cron-recorrencias-contrato.test.ts`). Não executado em ambiente real |
+| `CRON_SECRET` — retry de webhooks do gateway | `POST /api/admin/financeiro/gateway/webhooks/processar` autentica automação somente por `x-cron-secret: <CRON_SECRET>`. `Authorization: Bearer` não é aceito como segredo de cron. Sem header válido, a rota segue para autenticação normal e exige administrador-raiz | Configurar o header `x-cron-secret` no agendador de retries; não copiar o padrão Bearer dos relatórios | Teste local (`scheduled-tenant-guard.test.ts`). Não executado em ambiente real |
 | `<PREFIXO>_WEBHOOK_SECRET` (PagBank) | R-10: obrigatório e separado do token. Sem ele, a verificação falha fechada. O token de API não é mais aceito como chave | Configurações antigas que gravaram o token como segredo passam a falhar. É preciso gravar o segredo dedicado do webhook | Teste local (`pagbank-webhook-segredo.test.ts`, 9 testes). Não testado com notificação real |
 | `SCHEDULE_EMAILS` / `NOTIFICAR_EMAILS` | R-12: o relatório só envia a destinatários que são usuários vigentes **vinculados à empresa** do dado. Sem destinatário identificado, não envia | Endereços sem vínculo deixam de receber o relatório. **Decisão do Diretor pendente** (ver auditoria de segregação, §8) | Teste local (`alertas-isolamento-empresa.test.ts`) |
 | `NOTIFICAR_EMAILS` (notificações transacionais) | Não alterado. `notifications.ts` ainda envia para a lista global | Continua global. Pendência explícita | — |
@@ -459,7 +460,8 @@ Nenhuma variável de produção foi criada, alterada ou lida. Os valores abaixo 
 
 | Variável | Quem usa | Obrigatória? | Padrão e comportamento |
 |---|---|---|---|
-| `CRON_SECRET` | `POST /api/admin/scheduled/cron/:processo`, `scripts/cron-processo.mjs` | Sim, para cron | Ausente: 503 sem executar |
+| `CRON_SECRET` | `POST /api/admin/scheduled/cron/:processo`, `scripts/cron-processo.mjs` | Sim, para cron de relatórios | `Authorization: Bearer <CRON_SECRET>`; ausente: 503 sem executar |
+| `CRON_SECRET` | `POST /api/admin/financeiro/gateway/webhooks/processar` | Sim, para retry server-to-server | `x-cron-secret: <CRON_SECRET>`; Bearer não autentica; sem header válido, exige sessão de administrador-raiz |
 | `CRON_TIMEOUT_<PROCESSO>_MS` | servidor (`relatorios`, `pagamentos`, `publicacoes`, `pedidos`, `crm`) | Não | Padrão do processo; inteiro entre 10 000 e 1 800 000 |
 | `CRON_CLIENT_TIMEOUT_MS` | cliente `scripts/cron-processo.mjs` | Não | Padrão: timeout do servidor + 60 s; mínimo 5 000 |
 | `CRON_MAX_TENTATIVAS` | cliente | Não | 3; intervalo 1–5 |
