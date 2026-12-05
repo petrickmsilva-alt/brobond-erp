@@ -63,16 +63,19 @@ async function exigirAdminSobreUsuario(actor: ReturnType<typeof currentUser>, us
   const atravessaEmpresas = empresasDoUsuario.some((id) => id !== escopo.empresaId);
   const padraoAtor = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : EMPRESA_PADRAO;
   const adminGrupo = actor.perfil === 'admin' && padraoAtor === EMPRESA_PADRAO && escopo.empresaId === EMPRESA_PADRAO && !escopo.consolidado;
+  if (!todasPermitidas) {
+    // Não confirma a existência de usuários pertencentes a outro tenant nem
+    // permite administrar uma conta compartilhada por empresas fora do escopo.
+    throw new HttpError(404, 'Usuário não encontrado.');
+  }
+  if (atravessaEmpresas && !escopo.consolidado && !adminGrupo) {
+    throw new HttpError(403, 'A gestão cross-tenant exige visão consolidada de leitura ou administrador da empresa-raiz para escrita.');
+  }
   if (usuario.pode_consolidar === true && !escopo.consolidado && !adminGrupo) {
     throw new HttpError(403, 'Conta com privilégio de consolidação exige administrador da empresa-raiz para consulta e gestão.');
   }
   if (escopo.consolidado && modo === 'escrita') {
     throw new HttpError(403, 'A consolidação é somente leitura. Escritas em identidades compartilhadas exigem administrador da empresa-raiz.');
-  }
-  if (!todasPermitidas || (atravessaEmpresas && !escopo.consolidado && !adminGrupo)) {
-    // Não confirma a existência de usuários pertencentes a outro tenant nem
-    // permite administrar uma conta compartilhada por empresas fora do escopo.
-    throw new HttpError(404, 'Usuário não encontrado.');
   }
   if ((atravessaEmpresas || usuario.pode_consolidar === true) && modo === 'escrita' && !adminGrupo) {
     throw new HttpError(403, 'A gestão de identidades globais exige administrador da empresa-raiz.');
