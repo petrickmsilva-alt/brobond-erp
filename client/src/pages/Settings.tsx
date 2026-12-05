@@ -334,9 +334,10 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
     setErro('');
     try {
       const d = remover
-        ? await api.del<{ status: StatusEndereco }>('/admin/config/endereco-publico')
-        : await api.put<{ status: StatusEndereco; convitesPendentes: number }>('/admin/config/endereco-publico', { valor });
+        ? await api.del<{ status: StatusEndereco; pode_alterar?: boolean }>(`/admin/config/endereco-publico${GLOBAL_ADMIN_QUERY}`, GLOBAL_ADMIN_REQUEST)
+        : await api.put<{ status: StatusEndereco; convitesPendentes: number; pode_alterar?: boolean }>(`/admin/config/endereco-publico${GLOBAL_ADMIN_QUERY}`, { valor }, GLOBAL_ADMIN_REQUEST);
       setStatus(d.status);
+      setPodeAlterar(d.pode_alterar === true);
       if (!remover) setPendentes(Number((d as { convitesPendentes?: number }).convitesPendentes) || 0);
       setValor(d.status.doBanco || '');
       toast.success(
