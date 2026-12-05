@@ -330,6 +330,9 @@ export async function exigirAdminSobreUsuario(actor: { perfil: string; empresa_i
   const todasPermitidas = empresas.every((id) => podeAcessarEmpresa(actor as any, id));
   const atravessaEmpresas = empresas.some((id) => id !== escopo.empresaId);
   const adminGrupo = escopo.adminGrupo === true;
+  if (row.pode_consolidar === true && !escopo.consolidado && !adminGrupo) {
+    throw new HttpError(403, 'Conta com privilégio de consolidação exige administrador de grupo para consulta.');
+  }
   if (escopo.consolidado && modo === 'escrita') {
     throw new HttpError(403, 'A visão consolidada é somente leitura. Alterações em identidades exigem autorização de escrita específica.');
   }
