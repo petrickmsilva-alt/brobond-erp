@@ -66,7 +66,6 @@ test('vendas/PDV PostgreSQL: A não lê nem cancela venda de B e o estado de B p
     data: new Date().toISOString().slice(0, 10),
     status: 'aberta',
     total: 125,
-    canal_venda: 'pdv',
   });
 
   await esperarErro(
