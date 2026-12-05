@@ -48,6 +48,7 @@ test('Estoque PostgreSQL adversarial: transferências, inventários e estornos n
   const transferenciasIds: number[] = [];
   const inventariosIds: number[] = [];
   const movimentosIds: number[] = [];
+  const reservasIds: number[] = [];
 
   try {
     for (const letra of ['A', 'B']) {
@@ -178,6 +179,21 @@ test('Estoque PostgreSQL adversarial: transferências, inventários e estornos n
     movimentosIds.push(Number(movB.rows[0].id));
     await negar404(estoque.estornarMovimentacao, atorA, Number(movB.rows[0].id));
 
+    // Reservas também são tenant-scoped: B não reserva produto/local de A
+    // nem libera uma reserva cujo ID pertence a A.
+    const reservaA = await chamar(transferencias.criarReserva, atorA, {}, {
+      produto_id: produtos[0], local_id: locais[0], quantidade: 1, tipo: 'reserva',
+    });
+    const reservaAId = Number(reservaA.id);
+    reservasIds.push(reservaAId);
+    await assert.rejects(
+      () => chamar(transferencias.criarReserva, atorB, {}, {
+        produto_id: produtos[0], local_id: locais[0], quantidade: 1, tipo: 'reserva',
+      }),
+      (error: any) => Number(error?.status ?? error?.statusCode) === 404
+    );
+    await negar404(transferencias.liberarReserva, atorB, reservaAId);
+
     // Verificação do estado persistido após todas as tentativas negadas.
     const docs = await query<{ id: number; empresa_id: number; status: string }>(
       'SELECT id, empresa_id, status FROM estoque_transferencias WHERE id = ANY($1::int[]) ORDER BY id',
@@ -211,6 +227,14 @@ test('Estoque PostgreSQL adversarial: transferências, inventários e estornos n
     assert.ok(movimentos.rows.every((row) => row.estornado === false));
     assert.ok(movimentos.rows.every((row) => Number(row.empresa_id) === (Number(row.id) === movimentoAId ? empresas[0] : empresas[1])));
 
+    const reservas = await query<{ id: number; empresa_id: number; status: string }>(
+      'SELECT id, empresa_id, status FROM estoque_reservas WHERE id = ANY($1::int[])',
+      [reservasIds]
+    );
+    assert.equal(reservas.rows.length, 1);
+    assert.equal(reservas.rows[0].status, 'ativa');
+    assert.equal(Number(reservas.rows[0].empresa_id), empresas[0]);
+
     const saldoA = await query<{ quantidade: number }>(
       'SELECT quantidade FROM estoques WHERE empresa_id = $1 AND produto_id = $2 AND local_id = $3',
       [empresas[0], produtos[0], locais[0]]
@@ -219,6 +243,7 @@ test('Estoque PostgreSQL adversarial: transferências, inventários e estornos n
   } finally {
     if (empresas.length) {
       await query('DELETE FROM movimentacoes WHERE empresa_id = ANY($1::int[])', [empresas]);
+      await query('DELETE FROM estoque_reservas WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM itens_inventario WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM inventarios WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM estoque_transferencia_eventos WHERE empresa_id = ANY($1::int[])', [empresas]);
