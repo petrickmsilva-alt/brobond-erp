@@ -18,7 +18,7 @@ import { empresaDoAtorAudit, empresaExplicitaAudit, escopoDoAtor, podeAcessarEmp
 import { limparToken } from './validate';
 import { currentUser, exigirReautenticacao, hashPassword, hashResetToken, gerarResetToken, validarSenhaNova, invalidateUserCache, clientIp, contaBloqueada, sidAtual } from './auth';
 import { getStore } from './services';
-import { empresasDoUsuario } from './empresasAcesso';
+import { empresasDoUsuarioEstrito } from './empresasAcesso';
 import { RESOURCES } from './resources';
 import { blocoLinkEmail, corpoEmail, escaparHtml, enviarEmail } from './mail';
 import { avisarOrigemIndefinida, linkPublicoAsync, urlAbsoluta } from './urlPublica';
@@ -309,7 +309,7 @@ function exigirAdminGlobal(actor: { perfil: string }, acao: string): void {
  */
 async function exigirAdminSobreUsuario(actor: { perfil: string }, row: Record<string, any>): Promise<void> {
   const empresaPadrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : 1;
-  const empresas = await empresasDoUsuario(Number(row.id), empresaPadrao);
+  const empresas = await empresasDoUsuarioEstrito(Number(row.id), empresaPadrao);
   const escopo = escopoDoAtor(actor as any);
   const todasPermitidas = empresas.every((id) => podeAcessarEmpresa(actor as any, id));
   const atravessaEmpresas = empresas.some((id) => id !== escopo.empresaId);
