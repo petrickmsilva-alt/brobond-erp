@@ -664,6 +664,7 @@ const sqlRepo: NegociosRepo = {
           SELECT s.empresa_id, si.product_id, SUM(si.subtotal_cents)::bigint AS faturamento_cents
             FROM sales s
             JOIN sale_items si ON si.sale_id = s.id
+            JOIN produtos p ON p.id = si.product_id AND p.empresa_id = s.empresa_id
            WHERE s.status = 'PAID'::sale_status
              AND si.product_id IS NOT NULL
              ${janelaWhere}
@@ -1009,6 +1010,7 @@ const memRepo: NegociosRepo = {
     const s = getStore();
     const produtos = await s.list(RESOURCES.produtos, { page: 1, pageSize: 100000 });
     const ncmPorProduto = new Map(produtos.rows.map((p) => [Number(p.id), String(p.ncm ?? '')]));
+    const empresaPorProduto = new Map(produtos.rows.map((p) => [Number(p.id), Number(p.empresa_id ?? 1)]));
     const custoPorProduto = new Map<number, number>();
     const chaves = await chavesAliquotaMemoria();
 
@@ -1019,7 +1021,7 @@ const memRepo: NegociosRepo = {
       let impostos = 0;
       for (const item of itens) {
         const pid = item.product_id;
-        if (pid === null) continue;
+        if (pid === null || empresaPorProduto.get(pid) !== v.empresa_id) continue;
         if (!custoPorProduto.has(pid)) await cmvUnitarioMemoria(custoPorProduto, pid);
         cmv += item.quantity * (custoPorProduto.get(pid) || 0);
         const aliquota = resolverAliquota(ncmPorProduto.get(pid) || '', chaves);
@@ -1042,6 +1044,8 @@ const memRepo: NegociosRepo = {
 
   async recalcularCurvaABC(janela?: JanelaAbc, empresaId?: number): Promise<{ classificados: number; empresas: number }> {
     const faturamento = new Map<string, { empresa_id: number; produto_id: number; faturamento_cents: number }>();
+    const produtos = await getStore().list(RESOURCES.produtos, { page: 1, pageSize: 100000 });
+    const empresaPorProduto = new Map(produtos.rows.map((p) => [Number(p.id), Number(p.empresa_id ?? 1)]));
     for (const v of memoria.vendas) {
       if (empresaId !== undefined && v.empresa_id !== empresaId) continue;
       if (v.status !== STATUS_FATURAMENTO) continue;
@@ -1050,7 +1054,7 @@ const memRepo: NegociosRepo = {
       if (janela?.de && data < janela.de) continue;
       if (janela?.ate && data > janela.ate) continue;
       for (const item of memoria.itens.filter((i) => i.sale_id === v.id)) {
-        if (item.product_id === null) continue;
+        if (item.product_id === null || empresaPorProduto.get(item.product_id) !== v.empresa_id) continue;
         const chave = `${v.empresa_id}:${item.product_id}`;
         const atual = faturamento.get(chave) || { empresa_id: v.empresa_id, produto_id: item.product_id, faturamento_cents: 0 };
         atual.faturamento_cents += item.subtotal_cents;
