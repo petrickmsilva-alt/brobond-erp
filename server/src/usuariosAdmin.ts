@@ -914,7 +914,7 @@ export async function obterPoliticaSenha(req: Request, res: Response) {
   exigirAdminGlobal(actor, 'veem a política global de senha.');
   const escopo = escopoDoAtor(actor as any);
   const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
-  const pode_alterar = actor.perfil === 'admin' && padrao === 1 && escopo.empresaId === 1;
+  const pode_alterar = actor.perfil === 'admin' && padrao === 1 && escopo.empresaId === 1 && !escopo.consolidado;
   const { LIMITES_POLITICA } = await import('./politicaSenha');
   res.json({ politica: await obterPolitica(), limites: LIMITES_POLITICA, pode_alterar });
 }
