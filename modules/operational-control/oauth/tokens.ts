@@ -61,6 +61,7 @@ export async function emitirAccessToken(dados: {
   empresaId: number;
   clientId: string;
   scopes: readonly string[];
+  parentJti?: string;
 }): Promise<{ token: string; expires_in: number; jti: string; scope: string }> {
   const chaves = await obterChaves();
   const scope = normalizarEscopos(dados.scopes).join(' ');
@@ -88,6 +89,7 @@ export async function emitirAccessToken(dados: {
     empresa_id: dados.empresaId,
     scope,
     tipo: 'access',
+    parent_jti: dados.parentJti ?? null,
     expires_at: new Date((agora + TTL_ACCESS_S) * 1000).toISOString(),
   });
   return { token, expires_in: TTL_ACCESS_S, jti, scope };
@@ -143,20 +145,95 @@ export async function validarAccessToken(token: string): Promise<ValidacaoToken>
 
 /** Troca um refresh token válido por um novo par (rotação: invalida o antigo). */
 export async function trocarRefreshToken(refresh: string, clientId: string): Promise<{ access_token: string; refresh_token: string; expires_in: number; scope: string }> {
+  const store = getStore();
   const hash = hashRefresh(String(refresh ?? ''));
-  const row = await getStore().findOneWhere(R_OAUTH_TOKENS, { refresh_hash: hash, tipo: 'refresh' });
-  if (!row || row.revoked_at || new Date(String(row.expires_at)).getTime() <= Date.now()) {
+  const row = await store.findOneWhere(R_OAUTH_TOKENS, { refresh_hash: hash, tipo: 'refresh' });
+  if (!row) throw new OperationalError('NAO_AUTENTICADO', 'Refresh token inválido ou expirado.');
+  if (String(row.client_id) !== String(clientId)) throw new OperationalError('NAO_AUTENTICADO', 'Refresh token de outro cliente.');
+  if (row.revoked_at) {
+    // Reutilização de refresh já consumido: revoga a família inteira, não
+    // apenas o token antigo. Isso encerra a cadeia emitida ao primeiro portador.
+    await revogarFamiliaRefresh(row, clientId);
+    throw new OperationalError('NAO_AUTENTICADO', 'Refresh token reutilizado; família de tokens revogada.');
+  }
+  if (new Date(String(row.expires_at)).getTime() <= Date.now()) {
     throw new OperationalError('NAO_AUTENTICADO', 'Refresh token inválido ou expirado.');
   }
-  if (String(row.client_id) !== String(clientId)) throw new OperationalError('NAO_AUTENTICADO', 'Refresh token de outro cliente.');
   // Consumo atômico: somente a requisição que venceu o compare-and-swap
   // pode emitir o novo par. Requisições concorrentes/replays falham fechadas.
   const consumido = await revogarPorJti(String(row.jti), clientId);
-  if (!consumido) throw new OperationalError('NAO_AUTENTICADO', 'Refresh token inválido, expirado ou já utilizado.');
+  if (!consumido) {
+    await revogarFamiliaRefresh(row, clientId);
+    throw new OperationalError('NAO_AUTENTICADO', 'Refresh token reutilizado; família de tokens revogada.');
+  }
   const scopes = String(row.scope ?? '').split(/\s+/).filter(Boolean);
-  const access = await emitirAccessToken({ usuarioId: Number(row.usuario_id), empresaId: Number(row.empresa_id), clientId, scopes });
+  const access = await emitirAccessToken({ usuarioId: Number(row.usuario_id), empresaId: Number(row.empresa_id), clientId, scopes, parentJti: String(row.jti) });
   const novoRefresh = await emitirRefreshToken({ usuarioId: Number(row.usuario_id), empresaId: Number(row.empresa_id), clientId, scopes, parentJti: String(row.jti) });
   return { access_token: access.token, refresh_token: novoRefresh.token, expires_in: access.expires_in, scope: access.scope };
+}
+
+/**
+ * Revoga o ramo de rotação iniciado no refresh reutilizado. Os access tokens
+ * emitidos em cada troca carregam parent_jti, permitindo encerrar também as
+ * credenciais curtas já derivadas da família comprometida.
+ */
+async function revogarFamiliaRefresh(origem: Row, clientId: string): Promise<void> {
+  const store = getStore();
+  const usuarioId = Number(origem.usuario_id);
+  const empresaId = Number(origem.empresa_id);
+  const contexto = { usuario_id: usuarioId, empresa_id: empresaId, client_id: clientId };
+  const pageSize = 1000;
+  const linhas: Row[] = [];
+  let total = 0;
+  for (let page = 1; page <= 200; page += 1) {
+    const lote = await store.list(R_OAUTH_TOKENS, {
+      page, pageSize, sort: 'id', dir: 'asc', filter: contexto,
+    });
+    if (page === 1) {
+      total = Number(lote.total);
+      if (!Number.isSafeInteger(total) || total < lote.rows.length || total < 0) {
+        throw new OperationalError('NAO_AUTENTICADO', 'Não foi possível confirmar a família de tokens para revogação.');
+      }
+    } else if (Number(lote.total) !== total) {
+      throw new OperationalError('NAO_AUTENTICADO', 'A família de tokens mudou durante a revogação; autentique-se novamente.');
+    }
+    linhas.push(...(lote.rows as Row[]));
+    if (linhas.length >= total) break;
+    if (!lote.rows.length) {
+      throw new OperationalError('NAO_AUTENTICADO', 'A família de tokens está incompleta; autentique-se novamente.');
+    }
+  }
+  if (linhas.length < total) {
+    throw new OperationalError('NAO_AUTENTICADO', 'A família de tokens excede o limite seguro de revogação.');
+  }
+
+  const familia = new Set<string>([String(origem.jti)]);
+  let mudou = true;
+  while (mudou) {
+    mudou = false;
+    for (const token of linhas) {
+      if (token.tipo !== 'refresh' || !token.parent_jti) continue;
+      if (familia.has(String(token.parent_jti)) && !familia.has(String(token.jti))) {
+        familia.add(String(token.jti));
+        mudou = true;
+      }
+    }
+  }
+
+  const alvos = linhas.filter((token) =>
+    familia.has(String(token.jti)) ||
+    (token.tipo === 'access' && token.parent_jti != null && familia.has(String(token.parent_jti))),
+  );
+  const revogadoEm = new Date().toISOString();
+  for (const token of alvos) {
+    if (token.revoked_at) continue;
+    await store.tryUpdateIf(
+      R_OAUTH_TOKENS,
+      Number(token.id),
+      { revoked_at: null },
+      { revoked_at: revogadoEm },
+    );
+  }
 }
 
 async function revogarPorJti(jti: string, clientId: string): Promise<boolean> {
