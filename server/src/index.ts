@@ -1044,7 +1044,7 @@ app.post('/api/usuarios/:id/encerrar-sessoes', wrap(encerrarSessoesUsuario));
 app.post('/api/usuarios/:id/sessoes/:sid/encerrar', wrap(revogarSessaoUsuario));
 app.post('/api/usuarios/:id/forcar-troca-senha', wrap(forcarTrocaSenha));
 // Auditoria segura: verificação da cadeia de hashes (admin)
-app.get('/api/admin/auditoria/verificar', wrap(verificarAuditoriaHandler));
+app.get('/api/admin/auditoria/verificar', requireRole('admin'), wrap(verificarAuditoriaHandler));
 
 // Metadados dos módulos (campos, tipos, opções) — o front monta formulários com isso
 app.get(
@@ -1223,8 +1223,8 @@ app.get('/api/predicao/demanda', wrap(predicaoDemanda));
 app.get('/api/predicao/insumos', wrap(predicaoInsumos));
 
 // Relatórios agendados (admin)
-app.get('/api/admin/scheduled/status', wrap(scheduledStatus));
-app.get('/api/admin/scheduled/run', wrap(runScheduled));
+app.get('/api/admin/scheduled/status', requireRole('admin'), wrap(scheduledStatus));
+app.get('/api/admin/scheduled/run', requireRole('admin'), wrap(runScheduled));
 
 // Notificações (status)
 app.get('/api/admin/notificacoes/status', requireRole('admin'), (_req, res) => res.json(notificacoesStatus()));
@@ -1761,9 +1761,9 @@ app.post('/api/importacao-universal/sessoes/:id/retomar', requireRole('admin','g
 app.get('/api/:resource/export', wrap(async (req, res) => exportarRecurso(req, res, req.params.resource)));
 
 // Fase 6 — backup (admin)
-app.get('/api/admin/backup', wrap(adminBackup));
-app.get('/api/admin/backup/xlsx', wrap(adminBackupXlsx));
-app.get('/api/admin/backup/info', wrap(backupInfo));
+app.get('/api/admin/backup', requireRole('admin'), wrap(adminBackup));
+app.get('/api/admin/backup/xlsx', requireRole('admin'), wrap(adminBackupXlsx));
+app.get('/api/admin/backup/info', requireRole('admin'), wrap(backupInfo));
 
 // DIAGNÓSTICO DE DEPENDÊNCIAS — "por que não posso excluir?".
 // Antes das rotas genéricas /api/:resource/:id. Somente leitura, recortado pela
