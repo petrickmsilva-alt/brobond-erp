@@ -181,7 +181,7 @@ export async function trocarRefreshToken(refresh: string, clientId: string): Pro
       return { ok: false, motivo: 'reutilizado' };
     }
 
-    const scopes = String(row.scope ?? '').split(/\\s+/).filter(Boolean);
+    const scopes = String(row.scope ?? '').split(/\s+/).filter(Boolean);
     const access = await emitirAccessToken({
       usuarioId: Number(row.usuario_id),
       empresaId: Number(row.empresa_id),
