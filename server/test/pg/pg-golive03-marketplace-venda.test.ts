@@ -315,7 +315,7 @@ test('GOLIVE-03: ator em visão consolidada não converte ordem de outra empresa
   );
 
   assert.equal(await contar('vendas', 'pedido_externo_canal = $1 AND pedido_externo_id = $2', ['MERCADOLIVRE', pedidoExterno]), 0);
-  assert.equal(await contar('movimentacoes', "motivo LIKE $1", [`%CONSOLIDATED-READONLY%`]), 0);
+  assert.equal(await contar('movimentacoes', 'empresa_id = $1 AND produto_id = $2 AND tipo = $3', [a.empresaId, produto.produtoId, 'saida']), 0, 'nenhuma movimentação de saída pode ser criada');
   assert.equal(await contar('lancamentos_financeiros', "referencia_tipo = 'venda' AND referencia_id IN (SELECT id FROM vendas WHERE pedido_externo_canal = $1 AND pedido_externo_id = $2)", ['MERCADOLIVRE', pedidoExterno]), 0);
   const tamanho = await novoTamanho(produto.tamanhoCodigo);
   assert.equal(await saldoDe(produto.produtoId, Number(tamanho.id), produto.local), 6, 'nenhuma baixa de estoque pode ocorrer na visão consolidada');
