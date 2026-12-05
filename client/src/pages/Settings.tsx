@@ -304,6 +304,7 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
   const admin = user?.perfil === 'admin';
   const [status, setStatus] = useState<StatusEndereco | null>(meta?.emailLinks ?? null);
   const [pendentes, setPendentes] = useState(0);
+  const [podeAlterar, setPodeAlterar] = useState(false);
   const [valor, setValor] = useState('');
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState('');
@@ -312,13 +313,15 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
   const carregar = useCallback(async () => {
     if (!admin) return;
     try {
-      const d = await api.get<{ status: StatusEndereco; convitesPendentes: number }>(`/admin/config/endereco-publico${GLOBAL_ADMIN_QUERY}`, GLOBAL_ADMIN_REQUEST);
+      const d = await api.get<{ status: StatusEndereco; convitesPendentes: number; pode_alterar?: boolean }>(`/admin/config/endereco-publico${GLOBAL_ADMIN_QUERY}`, GLOBAL_ADMIN_REQUEST);
       setStatus(d.status);
       setPendentes(Number(d.convitesPendentes) || 0);
+      setPodeAlterar(d.pode_alterar === true);
       // Não sobrescreve o que o admin já está digitando.
       setValor((v) => v || d.status.doBanco || d.status.sugerida || '');
     } catch {
       setStatus(meta?.emailLinks ?? null);
+      setPodeAlterar(false);
     }
   }, [admin, meta?.emailLinks]);
 
@@ -331,8 +334,8 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
     setErro('');
     try {
       const d = remover
-        ? await api.del<{ status: StatusEndereco }>(`/admin/config/endereco-publico${GLOBAL_ADMIN_QUERY}`, GLOBAL_ADMIN_REQUEST)
-        : await api.put<{ status: StatusEndereco; convitesPendentes: number }>(`/admin/config/endereco-publico${GLOBAL_ADMIN_QUERY}`, { valor }, GLOBAL_ADMIN_REQUEST);
+        ? await api.del<{ status: StatusEndereco }>('/admin/config/endereco-publico')
+        : await api.put<{ status: StatusEndereco; convitesPendentes: number }>('/admin/config/endereco-publico', { valor });
       setStatus(d.status);
       if (!remover) setPendentes(Number((d as { convitesPendentes?: number }).convitesPendentes) || 0);
       setValor(d.status.doBanco || '');
@@ -396,7 +399,7 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
             placeholder="https://erp.brobond.com.br"
             value={valor}
             onChange={(e) => setValor(e.target.value)}
-            disabled={busy}
+            disabled={busy || !podeAlterar}
           />
           {sugerida && sugerida !== valor && (
             <button type="button" className="mt-1 text-xs text-navy-600 underline underline-offset-2 hover:text-navy-800" onClick={() => setValor(sugerida)}>
@@ -405,14 +408,17 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
           )}
         </div>
         {erro && <Alert tone="red">{erro}</Alert>}
+        {!podeAlterar && (
+          <Alert tone="amber">Visualização global somente leitura. Para alterar o endereço público, entre na empresa-raiz com a autorização administrativa correspondente.</Alert>
+        )}
         <div className="flex items-center justify-between gap-2">
           <div className="flex gap-2">
-            <button className="btn-primary" type="button" disabled={busy || !valor.trim()} onClick={() => void executar(false)}>
+            <button className="btn-primary" type="button" disabled={busy || !podeAlterar || !valor.trim()} onClick={() => void executar(false)}>
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}
               <Save className="h-4 w-4" /> Salvar endereço
             </button>
             {status?.doBanco && (
-              <button className="btn-secondary" type="button" disabled={busy} onClick={() => void executar(true)}>
+              <button className="btn-secondary" type="button" disabled={busy || !podeAlterar} onClick={() => void executar(true)}>
                 <Trash2 className="h-4 w-4" /> Remover salvo
               </button>
             )}
