@@ -850,7 +850,7 @@ describe('Certificação de acessos (Onda 4)', () => {
 
     let buf = '';
     const res: any = { setHeader: () => res, end: (d: any) => { buf = String(d); return res; } };
-    await exportarCertificacao({ query: { format: 'csv' }, user: ator } as any, res);
+    await exportarCertificacao({ query: { format: 'csv' }, user: { ...ator, empresa_id: 1, empresas: [1], pode_consolidar: true, consolidar: true } } as any, res);
     assert.ok(buf.includes(String(a.row.email)));
     assert.ok(buf.includes('Recertificação vencida'));
     assert.ok(!buf.includes('senha_hash'), 'sem segredos');
