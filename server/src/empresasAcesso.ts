@@ -53,6 +53,34 @@ export async function empresasDoUsuario(usuarioId: number, empresaPadrao: number
   return empresas;
 }
 
+/**
+ * Variante estrita para decisões administrativas sobre a conta de OUTRO
+ * usuário. Diferente do resolver usado no login, não pode degradar para
+ * [empresa padrão] se a consulta falhar: isso poderia ocultar vínculos
+ * adicionais e autorizar um administrador local a gerir uma conta compartilhada.
+ * Não usa cache e pagina até o conjunto completo.
+ */
+export async function empresasDoUsuarioEstrito(
+  usuarioId: number,
+  empresaPadrao: number = EMPRESA_PADRAO
+): Promise<number[]> {
+  const padrao = Number(empresaPadrao) > 0 ? Number(empresaPadrao) : EMPRESA_PADRAO;
+  if (!Number.isInteger(usuarioId) || usuarioId <= 0) return [padrao];
+  const r = getResource('usuario_empresas');
+  if (!r) throw new Error('Recurso de concessões de empresa indisponível.');
+  const pageSize = 500;
+  const ids = new Set<number>([padrao]);
+  for (let page = 1; page <= 1000; page++) {
+    const result = await getStore().list(r, { page, pageSize, filter: { usuario_id: usuarioId } });
+    for (const row of result.rows) {
+      const id = Number(row.empresa_id);
+      if (Number.isInteger(id) && id > 0) ids.add(id);
+    }
+    if (page * pageSize >= result.total) return [...ids];
+  }
+  throw new Error('Não foi possível enumerar todos os vínculos de empresa do usuário.');
+}
+
 // ============================================================================
 // A06-14 — CARTEIRA DO USUÁRIO (representante)
 //
