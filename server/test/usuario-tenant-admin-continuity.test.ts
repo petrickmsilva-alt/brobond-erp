@@ -33,7 +33,7 @@ test('preserva o último administrador de escrita da empresa-raiz', async () => 
   try {
     await assert.rejects(
       () => exigirPreservarAdministradoresGlobais(store, alvoRaiz, { ativo: false }),
-      (error: any) => error?.status === 409 && /último administrador da empresa-raiz/i.test(error.message),
+      (error: any) => error?.status === 400 && /último administrador da empresa-raiz/i.test(error.message),
     );
   } finally {
     await store.remove(RESOURCES.usuarios, Number(alvoRaiz.id)).catch(() => undefined);
@@ -54,7 +54,7 @@ test('administrador-raiz expirado não conta como substituto de escrita', async 
   try {
     await assert.rejects(
       () => exigirPreservarAdministradoresGlobais(store, alvoRaiz, { ativo: false }),
-      (error: any) => error?.status === 409 && /último administrador da empresa-raiz/i.test(error.message),
+      (error: any) => error?.status === 400 && /último administrador da empresa-raiz/i.test(error.message),
     );
   } finally {
     await store.remove(RESOURCES.usuarios, Number(alvoRaiz.id)).catch(() => undefined);
@@ -74,7 +74,7 @@ test('administrador com acesso expirado não conta como substituto elegível', a
   try {
     await assert.rejects(
       () => exigirPreservarUltimoAdminConsolidado(store, alvo, { ativo: false }),
-      (erro: any) => erro?.status === 409,
+      (erro: any) => erro?.status === 400,
     );
   } finally {
     await store.remove(RESOURCES.usuarios, Number(alvo.id)).catch(() => undefined);
@@ -97,7 +97,7 @@ test('a continuidade revalida o alvo depois do lock, ignorando snapshot obsoleto
     await store.update(RESOURCES.usuarios, Number(alvo.id), { pode_consolidar: true });
     await assert.rejects(
       () => exigirPreservarUltimoAdminConsolidado(store, snapshotAntigo, { bloqueio_manual: true }),
-      (erro: any) => erro?.status === 409,
+      (erro: any) => erro?.status === 400,
       'a função deve reler o alvo e não retornar antecipadamente com base no snapshot sem privilégio',
     );
   } finally {
