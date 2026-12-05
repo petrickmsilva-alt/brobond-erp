@@ -168,6 +168,7 @@ import {
   cancelarCobranca,
   configurarGateway,
   criarCobranca,
+  autenticarCronWebhooksSecret,
   cronWebhooks,
   detalheCobranca,
   estornarCobranca,
@@ -877,6 +878,8 @@ app.post('/api/print/agent/jobs/:id/lease', autenticarAgente, exigirNonceAgente,
 // `/cron` executa só o processo `relatorios`; `/cron/:processo` executa um processo por chamada.
 // Recorrências financeiras não têm rota de cron (somente /api/admin/financeiro/recorrencias, com confirmação).
 app.post('/api/admin/scheduled/cron', wrap(cronScheduled));
+// O segredo de cron usa x-cron-secret e é validado antes do guard JWT.
+app.post('/api/admin/financeiro/gateway/webhooks/processar', autenticarCronWebhooksSecret, wrap(cronWebhooks));
 app.post('/api/admin/scheduled/cron/:processo', wrap(cronProcesso));
 
 // ---- OPERATIONAL CONTROL PLANE (modules/operational-control) ---------------
