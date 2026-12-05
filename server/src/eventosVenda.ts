@@ -15,6 +15,8 @@
 
 export interface VendaErpEvento {
   vendaId: number;
+  /** Empresa proprietária da venda; obrigatória para manter o processamento isolado. */
+  empresaId: number;
   /** Ator que executou a transição (faturamento/estorno); pode ser nulo. */
   usuarioId: number | null;
   /** Estado final da venda no momento do anúncio. */
