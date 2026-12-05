@@ -105,6 +105,16 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
     404,
     /Usuário não encontrado/i
   );
+  // Ter vínculo com A e B não torna a identidade compartilhada visível sem
+  // ativar a consolidação: a resposta continua sendo 404, não um 403 oracle.
+  const adminABSemConsolidacao = {
+    ...adminA, empresas: [empresaAId, empresaBId], pode_consolidar: false, consolidar: false,
+  };
+  await esperarErro(
+    () => chamar(atividadeUsuario, reqDe({}, { params: { id: usuarioMultiId }, user: adminABSemConsolidacao })),
+    404,
+    /Usuário não encontrado/i
+  );
   await esperarErro(
     () => chamar(forcarTrocaSenha, reqDe({}, { params: { id: usuarioMultiId }, user: adminA })),
     404,
