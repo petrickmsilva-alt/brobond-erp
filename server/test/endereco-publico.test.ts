@@ -216,6 +216,13 @@ describe('Endpoint de administração — quem pode mudar o endereço', () => {
       () => salvarEnderecoPublico({ ...reqDe('gerente'), body: { valor: ENDERECO } }, res),
       (e: any) => e.status === 403
     );
+    const adminLocal = reqDe('admin');
+    adminLocal.user.pode_consolidar = false;
+    adminLocal.user.consolidar = false;
+    await assert.rejects(
+      () => obterEnderecoPublico(adminLocal, res),
+      (e: any) => e.status === 403
+    );
   });
 
   test('gravar sem reautenticação é barrado (403 reauth_necessaria)', async () => {
