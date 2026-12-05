@@ -14,6 +14,7 @@ process.env.SCHEDULE_VENDAS = 'off';
 process.env.SCHEDULE_ALERTAS = 'off';
 
 const { scheduledStatus, runScheduled } = await import('../src/scheduled');
+const { verificarAuditoriaHandler } = await import('../src/auth');
 const { ADMIN, reqDe, chamar, esperarErro } = await import('./_p1util');
 
 test('relatórios globais exigem admin com consolidação explicitamente ativada', async () => {
@@ -46,6 +47,14 @@ test('relatórios globais exigem admin com consolidação explicitamente ativada
     () => chamar(runScheduled, reqDe({}, { user: adminLocal })),
     403,
     /consolidação.*ativação explícita/i
+  );
+
+  // A verificação da cadeia de auditoria também é global e não pode ser
+  // executada por uma sessão administrativa restrita a uma empresa.
+  await esperarErro(
+    () => chamar(verificarAuditoriaHandler, reqDe({}, { user: adminLocal })),
+    403,
+    /verificação global.*consolidação/i
   );
 
   // Administrador de grupo autorizado mantém o acesso operacional.
