@@ -131,8 +131,8 @@ test('P2-01 PostgreSQL real: o instante do evento de auditoria sobrevive ao JSON
   const senha = `P201-admin-${randomUUID()}!`;
   const senhaHash = await hashPassword(senha);
   const u = await query(
-    `INSERT INTO usuarios (nome, email, senha_hash, perfil, ativo, empresa_id, trocar_senha, senha_provisoria, senha_definida_em)
-     VALUES ($1, $2, $3, 'admin', true, 1, false, false, now()) RETURNING id`,
+    `INSERT INTO usuarios (nome, email, senha_hash, perfil, ativo, empresa_id, pode_consolidar, trocar_senha, senha_provisoria, senha_definida_em)
+     VALUES ($1, $2, $3, 'admin', true, 1, true, false, false, now()) RETURNING id`,
     [`Admin P2-01 ${sufixo}`, email, senhaHash],
   );
   const usuarioId = Number(u.rows[0]?.id);
@@ -188,7 +188,7 @@ test('P2-01 PostgreSQL real: o instante do evento de auditoria sobrevive ao JSON
   evidencia.push(`auditoria.dados.criado_em no JSONB = ${criadoEmPersistido} (igual ao original ${criadoEmOriginal})`);
 
   // ---- a cadeia inteira verifica (mesma rotina da API, lendo do JSONB) ----
-  const verificacao = await http(baseUrl, 'GET', '/admin/auditoria/verificar', token);
+  const verificacao = await http(baseUrl, 'GET', '/admin/auditoria/verificar?consolidado=1', token);
   assert.equal(verificacao.status, 200, `verificar auditoria: ${verificacao.text.slice(0, 400)}`);
   assert.equal(verificacao.body?.ok, true, `a cadeia deve estar íntegra; quebras=${JSON.stringify(verificacao.body?.quebras)}`);
   assert.equal(Number(verificacao.body?.quebras?.length || 0), 0);
@@ -220,7 +220,7 @@ test('P2-01 PostgreSQL real: o instante do evento de auditoria sobrevive ao JSON
   assert.equal(String(paridade.rows[0].hash), assinaturaMem, 'a assinatura da memória é reproduzível a partir do JSONB do PG');
 
   // A cadeia continua íntegra depois da extensão.
-  const verificacaoFinal = await http(baseUrl, 'GET', '/admin/auditoria/verificar', token);
+  const verificacaoFinal = await http(baseUrl, 'GET', '/admin/auditoria/verificar?consolidado=1', token);
   assert.equal(verificacaoFinal.body?.ok, true, `cadeia íntegra após a extensão; quebras=${JSON.stringify(verificacaoFinal.body?.quebras)}`);
   evidencia.push('paridade memória × PostgreSQL: payload e assinatura idênticos; cadeia íntegra');
 });
