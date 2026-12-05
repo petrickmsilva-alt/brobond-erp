@@ -558,7 +558,7 @@ const SQL_RECALCULAR_MARGENS = `
            ) AS aliquota_pct
       FROM sale_items si
       JOIN vendas_escopo ve ON ve.id = si.sale_id
-      LEFT JOIN produtos p ON p.id = si.product_id
+      LEFT JOIN produtos p ON p.id = si.product_id AND p.empresa_id = s.empresa_id
       LEFT JOIN custo_final cf ON cf.produto_id = si.product_id
   ),
   pedido_calc AS (
@@ -741,7 +741,7 @@ const sqlRepo: NegociosRepo = {
               p.sku, p.nome, t.codigo AS tamanho_codigo
          FROM sale_items si
          JOIN sales s ON s.id = si.sale_id
-         LEFT JOIN produtos p ON p.id = si.product_id
+         LEFT JOIN produtos p ON p.id = si.product_id AND p.empresa_id = s.empresa_id
          LEFT JOIN tamanhos t ON t.id = si.size_id
         WHERE ${conds.join(' AND ')}
         ORDER BY si.sale_id, si.id`,
@@ -1096,11 +1096,17 @@ const memRepo: NegociosRepo = {
     const tamanhos = await s.list(RESOURCES.tamanhos, { page: 1, pageSize: 1000 });
     const produtoPorId = new Map(produtos.rows.map((p) => [Number(p.id), p]));
     const tamanhoPorId = new Map(tamanhos.rows.map((t) => [Number(t.id), String(t.codigo || '')]));
-    const vendas = new Set(memoria.vendas.filter((v) => passaFiltrosMemoria(v, f)).map((v) => v.id));
+    const vendaPorId = new Map(
+      memoria.vendas.filter((v) => passaFiltrosMemoria(v, f)).map((v) => [v.id, v]),
+    );
     return memoria.itens
-      .filter((i) => vendas.has(i.sale_id))
+      .filter((i) => vendaPorId.has(i.sale_id))
       .map((i) => {
-        const produto = i.product_id !== null ? produtoPorId.get(i.product_id) : undefined;
+        const venda = vendaPorId.get(i.sale_id)!;
+        const produtoBruto = i.product_id !== null ? produtoPorId.get(i.product_id) : undefined;
+        const produto = produtoBruto && Number(produtoBruto.empresa_id) === Number(venda.empresa_id)
+          ? produtoBruto
+          : undefined;
         return {
           saleId: i.sale_id,
           productId: i.product_id,
