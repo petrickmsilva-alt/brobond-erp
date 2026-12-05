@@ -174,20 +174,21 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   // Um usuário pode ter histórico antigo em uma empresa cujo vínculo já foi
   // revogado. A consolidação só pode expor auditoria das empresas ainda
   // permitidas ao ator, não todo o histórico global da identidade.
+  const baseTempoAuditoria = Date.now() + 60_000;
   await s.insert(RESOURCES.auditoria, {
     empresa_id: empresaAId, usuario_id: usuarioMultiId, usuario: String(usuarioMulti.email),
     acao: 'login', recurso: 'usuarios', registro_id: usuarioMultiId,
-    descricao: 'Evento permitido no tenant A', data: '2026-12-05T08:00:00.100Z',
+    descricao: 'Evento permitido no tenant A', data: new Date(baseTempoAuditoria + 100).toISOString(),
   });
   await s.insert(RESOURCES.auditoria, {
     empresa_id: empresaBId, usuario_id: usuarioMultiId, usuario: String(usuarioMulti.email),
     acao: 'login', recurso: 'usuarios', registro_id: usuarioMultiId,
-    descricao: 'Evento permitido no tenant B', data: '2026-12-05T08:00:00.900Z',
+    descricao: 'Evento permitido no tenant B', data: new Date(baseTempoAuditoria + 900).toISOString(),
   });
   await s.insert(RESOURCES.auditoria, {
     empresa_id: empresaCId, usuario_id: usuarioMultiId, usuario: String(usuarioMulti.email),
     acao: 'login', recurso: 'usuarios', registro_id: usuarioMultiId,
-    descricao: 'Evento histórico fora do escopo', data: '2026-12-05T08:00:00.500Z',
+    descricao: 'Evento histórico fora do escopo', data: new Date(baseTempoAuditoria + 500).toISOString(),
   });
 
   // Consolidação permite leitura global somente nas empresas autorizadas,
