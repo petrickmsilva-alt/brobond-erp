@@ -481,9 +481,20 @@ oauthRouter.post('/oauth/token', wrap(async (req, res) => {
 oauthRouter.post('/oauth/revoke', wrap(async (req, res) => {
   cabecalhosSemCache(res);
   const token = String(req.body?.token ?? '');
-  const revogado = await revogarToken(token, String(req.body?.client_id ?? ''));
-  await auditarOperacao({ empresaId: 0, actorId: null, eventType: 'oauth.token_revoked', payload: { revogado } });
-  // RFC 7009: responde 200 mesmo quando o token é desconhecido.
+  const clientId = String(req.body?.client_id ?? '').trim();
+  const cliente = await resolverCliente(clientId);
+  if (!cliente || !cliente.ativo) throw new HttpError(401, 'Cliente OAuth inválido.');
+  if (!(await autenticarCliente(cliente, req.body?.client_secret))) {
+    throw new HttpError(401, 'Credenciais do cliente inválidas.');
+  }
+  const revogado = await revogarToken(token, clientId);
+  await auditarOperacao({
+    empresaId: 0,
+    actorId: null,
+    eventType: 'oauth.token_revoked',
+    payload: { client_id: clientId, revogado },
+  });
+  // RFC 7009: responde 200 mesmo quando o token é desconhecido ou pertence a outro cliente.
   res.status(200).json({ ok: true });
 }));
 
