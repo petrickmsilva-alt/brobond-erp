@@ -249,6 +249,73 @@ async function withRefreshLock<T>(key: string, fn: () => Promise<T>): Promise<T>
 }
 
 /**
+ * Revoga o ramo de rotação iniciado no refresh reutilizado. Access tokens
+ * emitidos por cada troca guardam parent_jti, permitindo encerrar também as
+ * credenciais curtas derivadas da família comprometida.
+ */
+async function revogarFamiliaRefresh(origem: Row, clientId: string, tx?: Tx): Promise<void> {
+  const store = getStore();
+  const contexto = {
+    usuario_id: Number(origem.usuario_id),
+    empresa_id: Number(origem.empresa_id),
+    client_id: clientId,
+  };
+  const pageSize = 1000;
+  const linhas: Row[] = [];
+  let total = 0;
+  for (let page = 1; page <= 200; page += 1) {
+    const lote = await store.list(R_OAUTH_TOKENS, {
+      page, pageSize, sort: 'id', dir: 'asc', filter: contexto,
+    }, tx);
+    if (page === 1) {
+      total = Number(lote.total);
+      if (!Number.isSafeInteger(total) || total < lote.rows.length || total < 0) {
+        throw new OperationalError('NAO_AUTENTICADO', 'Não foi possível confirmar a família de tokens para revogação.');
+      }
+    } else if (Number(lote.total) !== total) {
+      throw new OperationalError('NAO_AUTENTICADO', 'A família de tokens mudou durante a revogação; autentique-se novamente.');
+    }
+    linhas.push(...(lote.rows as Row[]));
+    if (linhas.length >= total) break;
+    if (!lote.rows.length) {
+      throw new OperationalError('NAO_AUTENTICADO', 'A família de tokens está incompleta; autentique-se novamente.');
+    }
+  }
+  if (linhas.length < total) {
+    throw new OperationalError('NAO_AUTENTICADO', 'A família de tokens excede o limite seguro de revogação.');
+  }
+
+  const familia = new Set<string>([String(origem.jti)]);
+  let mudou = true;
+  while (mudou) {
+    mudou = false;
+    for (const token of linhas) {
+      if (token.tipo !== 'refresh' || !token.parent_jti) continue;
+      if (familia.has(String(token.parent_jti)) && !familia.has(String(token.jti))) {
+        familia.add(String(token.jti));
+        mudou = true;
+      }
+    }
+  }
+
+  const alvos = linhas.filter((token) =>
+    familia.has(String(token.jti)) ||
+    (token.tipo === 'access' && token.parent_jti != null && familia.has(String(token.parent_jti))),
+  );
+  const revogadoEm = new Date().toISOString();
+  for (const token of alvos) {
+    if (token.revoked_at) continue;
+    await store.tryUpdateIf(
+      R_OAUTH_TOKENS,
+      Number(token.id),
+      { revoked_at: null },
+      { revoked_at: revogadoEm },
+      tx,
+    );
+  }
+}
+
+/**
  * Revoga um token. Aceita as TRÊS formas que um cliente pode enviar:
  *   • o access token JWT (RFC 7009 manda o token como ele é) — extrai o `jti`;
  *   • o `jti` cru (uso interno);
