@@ -21,6 +21,7 @@ const {
   sessoesUsuario,
   forcarTrocaSenha,
   obterPoliticaSenha,
+  salvarPoliticaSenha,
   certificacaoUsuarios,
 } = await import('../src/usuariosAdmin');
 const { ADMIN, garantirAdmin, reqDe, chamar, esperarErro } = await import('./_p1util');
@@ -95,6 +96,9 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   const listaCrudLocal = await listRecords(RESOURCES.usuarios, { page: 1, pageSize: 100, filter: {} } as any, adminA);
   assert.ok(!listaCrudLocal.rows.some((u: any) => Number(u.id) === usuarioBId));
   assert.ok(!listaCrudLocal.rows.some((u: any) => Number(u.id) === usuarioMultiId));
+  const listaCrudConsolidada = await listRecords(RESOURCES.usuarios, { page: 1, pageSize: 100, filter: {} } as any, adminGlobal);
+  assert.ok(listaCrudConsolidada.rows.some((u: any) => Number(u.id) === usuarioBId));
+  assert.ok(listaCrudConsolidada.rows.some((u: any) => Number(u.id) === usuarioMultiId));
   await esperarErro(() => getRecord(RESOURCES.usuarios, usuarioBId, adminA), 404, /não encontrado/i);
   await esperarErro(() => getRecord(RESOURCES.usuarios, usuarioMultiId, adminA), 404, /não encontrado/i);
   await esperarErro(() => updateRecord(RESOURCES.usuarios, usuarioMultiId, { cargo: 'alteração indevida' }, adminA), 404, /não encontrado/i);
@@ -130,8 +134,8 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   await esperarErro(() => chamar(certificacaoUsuarios, reqDe({}, { user: adminA })), 403, /consolidação.*ativação explícita/i);
   await esperarErro(() => chamar(obterPoliticaSenha, reqDe({}, { user: adminA })), 403, /consolidação.*ativação explícita/i);
 
-  // Administrador de grupo com consolidação ativa consegue administrar a conta
-  // multiempresa e consultar os relatórios globais.
+  // Consolidação permite leitura global, mas não concede escrita sobre
+  // identidade, credenciais, MFA, sessões ou ciclo de vida de outro tenant.
   const ficha = await chamar(atividadeUsuario, reqDe({}, { params: { id: usuarioMultiId }, user: adminGlobal }));
   assert.equal(Number(ficha.usuario.id), usuarioMultiId);
   const fichaImpressao = await construirFichaUsuarioPrintIR(usuarioMultiId, escopoDe(adminGlobal), adminGlobal as any);
@@ -140,9 +144,18 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   const sessoes = await chamar(sessoesUsuario, reqDe({}, { params: { id: usuarioMultiId }, user: adminGlobal }));
   assert.equal(Number(sessoes.usuario.id), usuarioMultiId);
 
-  await chamar(forcarTrocaSenha, reqDe({}, { params: { id: usuarioMultiId }, user: adminGlobal }));
+  await esperarErro(
+    () => chamar(forcarTrocaSenha, reqDe({}, { params: { id: usuarioMultiId }, user: adminGlobal })),
+    403,
+    /consolidação é somente leitura/i
+  );
   const depois = await s.findOneWhere(RESOURCES.usuarios, { id: usuarioMultiId });
-  assert.equal(depois?.trocar_senha, true, 'admin de grupo consegue executar a ação autorizada');
+  assert.equal(depois?.trocar_senha, false, 'consolidação não pode alterar credenciais de outro tenant');
+  await esperarErro(
+    () => chamar(salvarPoliticaSenha, reqDe({ minimo: 12 }, { user: adminGlobal })),
+    403,
+    /consolidação é somente leitura/i
+  );
 
   const resumo = await chamar(resumoUsuarios, reqDe({}, { user: adminGlobal }));
   assert.ok(resumo.totais.total >= 3);
