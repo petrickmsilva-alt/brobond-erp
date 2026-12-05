@@ -249,7 +249,9 @@ test('SEC-03/P1-02: /api/admin/* exige administrador (HTTP real + PostgreSQL)', 
   // A) ADMIN → cada endpoint alcança o handler (comportamento legítimo).
   // ------------------------------------------------------------------------
   for (const { metodo, rota } of ROTAS_ADMIN) {
-    const precisaConsolidacaoLeitura = metodo === 'GET' && ['/admin/auditoria/verificar', '/admin/config/endereco-publico', '/admin/scheduled/status', '/admin/webhooks/reconciliacao', '/admin/backup/info', '/admin/backup', '/admin/backup/xlsx'].includes(rota);
+    const precisaConsolidacaoLeitura =
+      (metodo === 'GET' && ['/admin/auditoria/verificar', '/admin/config/endereco-publico', '/admin/scheduled/status', '/admin/backup/info', '/admin/backup', '/admin/backup/xlsx'].includes(rota)) ||
+      (metodo === 'POST' && rota === '/admin/webhooks/reconciliacao'); // POST sem `aplicar` é dry-run de leitura.
     const rotaTeste = precisaConsolidacaoLeitura ? `${rota}?consolidado=1` : rota;
     const r = await req(baseUrl, metodo, rotaTeste, metodo === 'GET' ? undefined : {}, adminToken);
     // Legítimo = o guard deixou passar. Handlers podem responder 200/409/400/
