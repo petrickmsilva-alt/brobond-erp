@@ -1532,7 +1532,7 @@ export async function negociosMargensRecalcular(req: Request, res: Response) {
     if (lote.rows.length < 1000) break;
   }
   const projecao = idsDaEmpresa.length
-    ? await projetarVendasErp(idsDaEmpresa)
+    ? await projetarVendasErp(idsDaEmpresa, empresaId)
     : { vendas: 0, itens: 0, canceladas: 0, removidas: 0, empresas: 0, idsProjetados: [] };
   const { atualizadas } = await repoNegocios().recalcularMargens(undefined, empresaId);
   res.json({
