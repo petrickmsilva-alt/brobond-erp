@@ -15,6 +15,7 @@ import { HttpError } from './errors';
 import { ipDoRequisitante } from './security';
 import { assertRegistroDaEmpresaParaEscrita, buscarRegistroDaEmpresa, clienteNaCarteiraVigente, idsClientesDaCarteira, empresaDoRegistroAudit, escopoDeSistema, type EscopoEmpresa } from './empresa';
 import { RESOURCES } from './resources';
+import { usuarioPertenceEmpresa } from './empresasAcesso';
 import { escopoDe, exigirComercial, getStore, toHttpError } from './services';
 import { currentUser } from './auth';
 import { parseId } from './validate';
@@ -681,7 +682,14 @@ export async function inteligenciaCatalogos(req: Request, res: Response) {
   const abertos = new Set(porTipo('abertura').map((e) => Number(e.compartilhamento_id)));
   const pedidos = porTipo('pedido_enviado');
   const nomes = (rows: Row[]) => new Map(rows.map((x) => [Number(x.id), String(x.nome || x.email || `#${x.id}`)]));
-  const cats = nomes(catalogosR.rows), clientes = nomes(clientesVisiveis), usuarios = nomes(usuariosR.rows);
+  // Só resolve nomes de autores vinculados ao tenant deste compartilhamento.
+  const autoresRecentes = new Set(comps.slice(0, 100).map((c) => Number(c.usuario_id)).filter((id) => id > 0));
+  const usuariosVisiveis: Row[] = [];
+  for (const usuarioId of autoresRecentes) {
+    const usuario = usuariosR.rows.find((u) => Number(u.id) === usuarioId);
+    if (usuario && await usuarioPertenceEmpresa(usuarioId, escopo.empresaId)) usuariosVisiveis.push(usuario);
+  }
+  const cats = nomes(catalogosR.rows), clientes = nomes(clientesVisiveis), usuarios = nomes(usuariosVisiveis);
   const agora = Date.now();
   const recentes = comps.slice(0, 100).map((c) => ({
     id: Number(c.id), catalogo: cats.get(Number(c.catalogo_id)) || `#${c.catalogo_id}`,
