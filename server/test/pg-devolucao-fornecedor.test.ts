@@ -249,3 +249,73 @@ test('pg 0105: a mesma idempotency_key não se repete na empresa, mas convive en
   const total = await um<{ n: string }>(`SELECT COUNT(*) AS n FROM devolucoes_fornecedor WHERE idempotency_key=$1`, [chave]);
   assert.equal(Number(total?.n), 2);
 });
+
+
+// ---------------------------------------------------------------------------
+// 5) HANDLERS: isolamento adversarial A × B, não apenas constraints SQL
+// ---------------------------------------------------------------------------
+test('pg 0105 ADVERSARIAL: B não cria, lê nem transiciona devolução pertencente a A', { skip }, async () => {
+  const a = await cenario('api-A', 5);
+  const b = await cenario('api-B', 5);
+  const { criarAtor, reqDe, resFake, esperarErro } = await import('./_p1util');
+  const { criarDevolucaoFornecedor, obterDevolucaoFornecedor, autorizarDevolucaoFornecedor,
+    expedirDevolucaoFornecedor, encerrarDevolucaoFornecedor, cancelarDevolucaoFornecedor } = await import('../src/devolucaoFornecedor');
+  const actorA = await criarAtor(a.empresaId, 'admin');
+  const actorB = await criarAtor(b.empresaId, 'admin');
+
+  const criada = resFake();
+  await criarDevolucaoFornecedor(
+    reqDe({ motivo: 'Teste de isolamento A', itens: [{ item_compra_id: a.itemId, quantidade: 1 }] },
+      { params: { id: a.compraId }, user: actorA }),
+    criada.res
+  );
+  const devolucaoId = Number(criada.saida.json?.devolucao?.id);
+  assert.ok(devolucaoId > 0, 'A deve conseguir criar a própria devolução');
+
+  // B não pode criar devolução usando compra/item de A.
+  await esperarErro(
+    () => criarDevolucaoFornecedor(
+      reqDe({ motivo: 'Tentativa cross-tenant', itens: [{ item_compra_id: a.itemId, quantidade: 1 }] },
+        { params: { id: a.compraId }, user: actorB }),
+      resFake().res
+    ),
+    404
+  );
+
+  const negar = async (nome: string, handler: (req: any, res: any) => Promise<void>) => {
+    await esperarErro(
+      () => handler(reqDe({}, { params: { id: devolucaoId }, user: actorB }), resFake().res),
+      404
+    );
+    void nome;
+  };
+
+  await negar('obter', obterDevolucaoFornecedor);
+  await negar('autorizar', autorizarDevolucaoFornecedor);
+  await negar('expedir', expedirDevolucaoFornecedor);
+  await negar('encerrar', encerrarDevolucaoFornecedor);
+  await negar('cancelar', cancelarDevolucaoFornecedor);
+
+  const estado = await um<{ status: string; empresa_id: string }>(
+    `SELECT status, empresa_id FROM devolucoes_fornecedor WHERE id=$1`, [devolucaoId]
+  );
+  assert.equal(estado?.status, 'solicitada');
+  assert.equal(Number(estado?.empresa_id), a.empresaId);
+
+  const linha = await um<{ estoque_baixado: boolean; empresa_id: string }>(
+    `SELECT estoque_baixado, empresa_id FROM devolucao_fornecedor_itens WHERE devolucao_id=$1`, [devolucaoId]
+  );
+  assert.equal(linha?.estoque_baixado, false);
+  assert.equal(Number(linha?.empresa_id), a.empresaId);
+
+  const movimentos = await um<{ n: string }>(
+    `SELECT COUNT(*) AS n FROM movimentacoes WHERE devolucao_fornecedor_id=$1`, [devolucaoId]
+  );
+  assert.equal(Number(movimentos?.n), 0, 'tentativas negadas não podem baixar estoque');
+
+  // A conserva acesso ao documento e ao seu estado original.
+  const leituraA = resFake();
+  await obterDevolucaoFornecedor(reqDe({}, { params: { id: devolucaoId }, user: actorA }), leituraA.res);
+  assert.equal(Number(leituraA.saida.json?.id), devolucaoId);
+  assert.equal(leituraA.saida.json?.status, 'solicitada');
+});

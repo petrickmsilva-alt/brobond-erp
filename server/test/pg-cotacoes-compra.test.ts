@@ -354,3 +354,91 @@ test('E3-PG: a empresa B não lê nem decide a cotação da A', { skip }, async 
   const compra = await q(`SELECT empresa_id FROM compras WHERE id = $1`, [decidido.compra_id]);
   assert.equal(Number(compra.rows[0].empresa_id), empA);
 });
+
+
+// ---------------------------------------------------------------------------
+// 5) MATRIZ ADVERSARIAL DE SUBRECURSOS (Empresa A × Empresa B)
+// ---------------------------------------------------------------------------
+test('E3-PG ADVERSARIAL: IDs de cotação, item, convite e preço não atravessam tenants', { skip }, async () => {
+  const { cc } = await base();
+  const empA = await novaEmpresa(`Empresa A Subrecursos ${SUFIXO}`, `91${SUFIXO.slice(0, 12)}`);
+  const empB = await novaEmpresa(`Empresa B Subrecursos ${SUFIXO}`, `92${SUFIXO.slice(0, 12)}`);
+  const gerenteA = await usuarioDa(empA, 'gerente', `subA-${SUFIXO}`);
+  const gerenteB = await usuarioDa(empB, 'gerente', `subB-${SUFIXO}`);
+  const a = await cenario(empA, `subA-${SUFIXO}`);
+  const b = await cenario(empB, `subB-${SUFIXO}`);
+
+  await q(
+    `INSERT INTO cotacao_compra_precos (empresa_id, convite_id, item_id, preco_unitario) VALUES ($1, $2, $3, 5)`,
+    [empA, a.conviteId, a.itemId]
+  );
+  await q(
+    `INSERT INTO cotacao_compra_precos (empresa_id, convite_id, item_id, preco_unitario) VALUES ($1, $2, $3, 7)`,
+    [empB, b.conviteId, b.itemId]
+  );
+
+  const negar = async (nome: string, handler: (req: any, res: any) => Promise<void>, body: unknown, params: Record<string, unknown>) => {
+    await assert.rejects(
+      () => chamar(handler, body, params, gerenteB),
+      (erro: any) => {
+        assert.equal(erro?.status, 404, `${nome}: a empresa B deve receber 404, não ${erro?.status}`);
+        return true;
+      },
+      `${nome}: a empresa B não pode operar nos dados da empresa A`
+    );
+  };
+
+  // Tentativas de B sobre o documento e todos os seus subrecursos.
+  await negar('comparativo', cc.comparativoCotacao, {}, { id: a.cotacaoId });
+  await negar('criar item', cc.criarItemCotacao, { insumo_id: a.insumoId, quantidade: 1 }, { id: a.cotacaoId });
+  await negar('editar item', cc.atualizarItemCotacao, { quantidade: 99 }, { id: a.cotacaoId, itemId: a.itemId });
+  await negar('remover item', cc.removerItemCotacao, {}, { id: a.cotacaoId, itemId: a.itemId });
+  await negar('convidar fornecedor', cc.convidarFornecedores, { fornecedor_ids: [a.fornecedorId] }, { id: a.cotacaoId });
+  await negar('abrir cotação', cc.abrirCotacao, {}, { id: a.cotacaoId });
+  await negar('registrar preço', cc.cotarFornecedor, { convite_id: a.conviteId, precos: [{ item_id: a.itemId, preco_unitario: 1 }] }, { id: a.cotacaoId });
+  await negar('recusar convite', cc.recusarCotacao, { convite_id: a.conviteId }, { id: a.cotacaoId });
+  await negar('requisitar cotação', cc.requisitarCotacao, {}, { id: a.cotacaoId });
+  await negar('aprovar requisição', cc.aprovarRequisicao, {}, { id: a.cotacaoId });
+  await negar('decidir cotação', cc.decidirCotacaoCompra, {}, { id: a.cotacaoId });
+  await negar('cancelar cotação', cc.cancelarCotacao, {}, { id: a.cotacaoId });
+
+  // A é autorizada no próprio documento, mas não pode injetar IDs de filhos de B.
+  await assert.rejects(
+    () => chamar(cc.atualizarItemCotacao, { quantidade: 77 }, { id: a.cotacaoId, itemId: b.itemId }, gerenteA),
+    (erro: any) => erro?.status === 404
+  );
+  await assert.rejects(
+    () => chamar(cc.removerItemCotacao, {}, { id: a.cotacaoId, itemId: b.itemId }, gerenteA),
+    (erro: any) => erro?.status === 404
+  );
+  await assert.rejects(
+    () => chamar(cc.cotarFornecedor, { convite_id: b.conviteId, precos: [{ item_id: a.itemId, preco_unitario: 1 }] }, { id: a.cotacaoId }, gerenteA),
+    (erro: any) => erro?.status === 404
+  );
+
+  // Prova de ausência de efeitos colaterais: documentos, itens, convites e preços
+  // das duas empresas permanecem com os valores originais.
+  const cotacoes = (await q(`SELECT id, empresa_id, status, compra_id FROM cotacoes_compra WHERE id = ANY($1::int[]) ORDER BY id`, [[a.cotacaoId, b.cotacaoId]])).rows;
+  assert.equal(cotacoes.length, 2);
+  assert.ok(cotacoes.every((x: any) => x.status === 'cotando' && x.compra_id === null));
+  assert.ok(cotacoes.every((x: any) => Number(x.empresa_id) === (Number(x.id) === a.cotacaoId ? empA : empB)));
+
+  const itens = (await q(`SELECT id, empresa_id, quantidade FROM cotacao_compra_itens WHERE id = ANY($1::int[]) ORDER BY id`, [[a.itemId, b.itemId]])).rows;
+  assert.equal(itens.length, 2);
+  assert.equal(Number(itens.find((x: any) => Number(x.id) === a.itemId)?.quantidade), 10);
+  assert.equal(Number(itens.find((x: any) => Number(x.id) === b.itemId)?.quantidade), 10);
+
+  const convites = (await q(`SELECT id, empresa_id, status FROM cotacao_compra_fornecedores WHERE id = ANY($1::int[]) ORDER BY id`, [[a.conviteId, b.conviteId]])).rows;
+  assert.equal(convites.length, 2);
+  assert.ok(convites.every((x: any) => x.status === 'convidado'));
+  assert.ok(convites.every((x: any) => Number(x.empresa_id) === (Number(x.id) === a.conviteId ? empA : empB)));
+
+  const precos = (await q(`SELECT empresa_id, convite_id, item_id, preco_unitario FROM cotacao_compra_precos WHERE convite_id = ANY($1::int[]) ORDER BY convite_id`, [[a.conviteId, b.conviteId]])).rows;
+  assert.equal(precos.length, 2);
+  assert.ok(precos.every((x: any) => Number(x.empresa_id) === (Number(x.convite_id) === a.conviteId ? empA : empB)));
+  assert.equal(Number(precos.find((x: any) => Number(x.convite_id) === a.conviteId)?.preco_unitario), 5);
+  assert.equal(Number(precos.find((x: any) => Number(x.convite_id) === b.conviteId)?.preco_unitario), 7);
+
+  const pedidos = await q(`SELECT COUNT(*)::int AS n FROM compras WHERE empresa_id = ANY($1::int[])`, [[empA, empB]]);
+  assert.equal(pedidos.rows[0].n, 0, 'nenhuma tentativa negada pode criar pedido');
+});

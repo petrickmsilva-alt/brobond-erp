@@ -362,3 +362,48 @@ test('pg E3.2 E2E MULTIEMPRESA: B não enxerga nada da cadeia da A (A → B → 
   assert.equal(Number(custoA!.custo_medio), 50);
   assert.equal((await parcelasDaCompra(compraId)).length, 1);
 });
+
+
+// ---------------------------------------------------------------------------
+// 5) HANDLERS: aprovação e consulta de recebimentos não atravessam empresas
+// ---------------------------------------------------------------------------
+test('pg E3.2 ADVERSARIAL: B não aprova nem lista recebimentos da compra de A', { skip }, async () => {
+  const a = await cenario('api-tenant-A');
+  const b = await cenario('api-tenant-B');
+  const { compraId, itemId } = await novaCompra(a, { qtd: 10, preco: 25, aprovar: false });
+
+  const { reqDe, resFake, esperarErro } = await import('./_p1util');
+
+  await esperarErro(
+    () => b.compras.aprovarCompra(reqDe({}, { params: { id: compraId }, user: b.actor as any }), resFake().res),
+    404
+  );
+  await esperarErro(
+    () => b.compras.listarRecebimentos(reqDe({}, { params: { id: compraId }, user: b.actor as any }), resFake().res),
+    404
+  );
+
+  // A compra continua pendente e sem recebimentos; a tentativa de B não altera
+  // status, quantidade recebida, estoque ou financeiro.
+  const compra = await um<{ status: string; empresa_id: string }>(
+    `SELECT status, empresa_id FROM compras WHERE id=$1`, [compraId]
+  );
+  assert.equal(compra?.status, 'pendente');
+  assert.equal(Number(compra?.empresa_id), a.empresaId);
+
+  const item = await um<{ quantidade_recebida: string; empresa_id: string }>(
+    `SELECT quantidade_recebida, empresa_id FROM itens_compra WHERE id=$1`, [itemId]
+  );
+  assert.equal(Number(item?.quantidade_recebida), 0);
+  assert.equal(Number(item?.empresa_id), a.empresaId);
+
+  const recebimentos = await um<{ n: string }>(
+    `SELECT COUNT(*) AS n FROM compra_recebimentos WHERE compra_id=$1`, [compraId]
+  );
+  assert.equal(Number(recebimentos?.n), 0);
+
+  const financeiro = await um<{ n: string }>(
+    `SELECT COUNT(*) AS n FROM lancamentos_financeiros WHERE referencia_tipo='compra' AND referencia_id=$1`, [compraId]
+  );
+  assert.equal(Number(financeiro?.n), 0);
+});
