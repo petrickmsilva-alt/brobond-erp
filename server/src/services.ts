@@ -732,7 +732,6 @@ export async function filtrarUsuariosNoEscopo(rows: Row[], escopo: EscopoEmpresa
   }
   return rows.filter((row) => {
     const padrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : EMPRESA_PADRAO;
-    if (padrao !== escopo.empresaId) return false;
     const ids = new Set<number>([padrao, ...(porUsuario.get(Number(row.id)) || [])]);
     const todasPermitidas = [...ids].every((id) => escopo.permitidas.includes(id));
     const atravessaEmpresas = [...ids].some((id) => id !== escopo.empresaId);
@@ -749,8 +748,19 @@ async function exigirUsuarioNoEscopo(row: Row, escopo: EscopoEmpresa | undefined
 async function listUsuariosFiltrados(p: ListParams, escopo: EscopoEmpresa | undefined) {
   const r = getResource('usuarios')!;
   const { status, mfa, parado30d, senha, acesso, ...base } = p.filter || {};
-  const full = await getStore().list(r, { q: p.q, page: 1, pageSize: 5000, sort: p.sort, dir: p.dir, filter: base });
-  const noEscopo = await filtrarUsuariosNoEscopo(full.rows, escopo);
+  const store = getStore();
+  const pageSize = 5000;
+  const primeira = await store.list(r, { q: p.q, page: 1, pageSize, sort: p.sort, dir: p.dir, filter: base });
+  const candidatos = [...primeira.rows];
+  const paginas = Math.ceil(primeira.total / pageSize);
+  for (let page = 2; page <= paginas; page++) {
+    const proxima = await store.list(r, { q: p.q, page, pageSize, sort: p.sort, dir: p.dir, filter: base });
+    if (!proxima.rows.length) {
+      throw new HttpError(503, 'Não foi possível carregar a lista completa de usuários com segurança. Tente novamente.');
+    }
+    candidatos.push(...proxima.rows);
+  }
+  const noEscopo = await filtrarUsuariosNoEscopo(candidatos, escopo);
   await attachImages(r, noEscopo);
   anotarStatusSenha(r, noEscopo);
   let rows = noEscopo;
