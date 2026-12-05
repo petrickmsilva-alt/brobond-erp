@@ -1861,20 +1861,6 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
 
   return withTransaction(async (tx) => {
     const params: unknown[] = paramsVendas;
-    // Conta conflitos antes do UPSERT: o WHERE do ON CONFLICT preserva a linha
-    // do tenant proprietário, mas sem esta consulta o SQL ocultaria o no-op.
-    const conflitosResult = await tx.query(
-      `SELECT COUNT(*)::int AS n
-         FROM vendas v
-         JOIN sales s ON s.id = '${ERP_ID_PREFIXO_VENDA}' || v.id
-        WHERE v.status IN ('faturada', 'entregue')
-          ${filtroVendas}
-          AND NOT EXISTS (SELECT 1 FROM sales s_operacional WHERE s_operacional.operational_venda_id = v.id)
-          AND s.empresa_id IS DISTINCT FROM v.empresa_id`,
-      params
-    );
-    const conflitosTenant = Number(conflitosResult.rows[0]?.n ?? 0);
-
     // 1) Vendas faturadas/entregues → linhas PAID do namespace `erp:`.
     //    O responsável (`usuario_id`, NOT NULL no schema do Commerce) é o
     //    primeiro usuário ativo da empresa; sem ele a venda não é projetada.
@@ -1931,6 +1917,20 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
       RETURNING id, empresa_id`,
       params
     );
+
+    // A contagem vem DEPOIS do UPSERT para capturar também um conflito criado
+    // concorrentemente enquanto o INSERT aguardava a chave primária.
+    const conflitosResult = await tx.query(
+      `SELECT COUNT(*)::int AS n
+         FROM vendas v
+         JOIN sales s ON s.id = '${ERP_ID_PREFIXO_VENDA}' || v.id
+        WHERE v.status IN ('faturada', 'entregue')
+          ${filtroVendas}
+          AND NOT EXISTS (SELECT 1 FROM sales s_operacional WHERE s_operacional.operational_venda_id = v.id)
+          AND s.empresa_id IS DISTINCT FROM v.empresa_id`,
+      params
+    );
+    const conflitosTenant = Number(conflitosResult.rows[0]?.n ?? 0);
 
     // Dados legados de itens operacionais podem conter referências de produto
     // cruzadas apesar do FK simples. Contabilizamos e ignoramos somente essas
