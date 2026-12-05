@@ -151,7 +151,7 @@ export async function trocarRefreshToken(refresh: string, clientId: string): Pro
   if (String(row.client_id) !== String(clientId)) throw new OperationalError('NAO_AUTENTICADO', 'Refresh token de outro cliente.');
   // Consumo atômico: somente a requisição que venceu o compare-and-swap
   // pode emitir o novo par. Requisições concorrentes/replays falham fechadas.
-  const consumido = await revogarPorJti(String(row.jti));
+  const consumido = await revogarPorJti(String(row.jti), clientId);
   if (!consumido) throw new OperationalError('NAO_AUTENTICADO', 'Refresh token inválido, expirado ou já utilizado.');
   const scopes = String(row.scope ?? '').split(/\s+/).filter(Boolean);
   const access = await emitirAccessToken({ usuarioId: Number(row.usuario_id), empresaId: Number(row.empresa_id), clientId, scopes });
@@ -159,8 +159,8 @@ export async function trocarRefreshToken(refresh: string, clientId: string): Pro
   return { access_token: access.token, refresh_token: novoRefresh.token, expires_in: access.expires_in, scope: access.scope };
 }
 
-async function revogarPorJti(jti: string): Promise<boolean> {
-  return revogarToken(jti);
+async function revogarPorJti(jti: string, clientId: string): Promise<boolean> {
+  return revogarToken(jti, clientId);
 }
 
 /**
@@ -171,15 +171,21 @@ async function revogarPorJti(jti: string): Promise<boolean> {
  * Sem decodificar o JWT, revogar o access token — o caso NORMAL — não revogaria
  * nada, e a resposta 200 daria uma falsa sensação de segurança.
  */
-export async function revogarToken(valor: string, _clientId?: string): Promise<boolean> {
+export async function revogarToken(valor: string, clientId: string): Promise<boolean> {
   const store = getStore();
+  const idCliente = String(clientId ?? '').trim();
+  if (!idCliente) return false;
   const jtiDoValor = extrairJti(valor);
   if (jtiDoValor) {
     const porJti = await store.findOneWhere(R_OAUTH_TOKENS, { jti: jtiDoValor });
-    if (porJti) return (await store.tryUpdateIf(R_OAUTH_TOKENS, Number(porJti.id), { revoked_at: null }, { revoked_at: new Date().toISOString() })) !== null;
+    if (porJti && String(porJti.client_id) === idCliente) {
+      return (await store.tryUpdateIf(R_OAUTH_TOKENS, Number(porJti.id), { revoked_at: null }, { revoked_at: new Date().toISOString() })) !== null;
+    }
   }
   const porHash = await store.findOneWhere(R_OAUTH_TOKENS, { refresh_hash: hashRefresh(valor) });
-  if (porHash) return (await store.tryUpdateIf(R_OAUTH_TOKENS, Number(porHash.id), { revoked_at: null }, { revoked_at: new Date().toISOString() })) !== null;
+  if (porHash && String(porHash.client_id) === idCliente) {
+    return (await store.tryUpdateIf(R_OAUTH_TOKENS, Number(porHash.id), { revoked_at: null }, { revoked_at: new Date().toISOString() })) !== null;
+  }
   return false;
 }
 
