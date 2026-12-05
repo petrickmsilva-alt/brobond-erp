@@ -30,18 +30,20 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   await garantirAdmin();
   const s = getStore();
 
+  const empresaA = await createRecord(RESOURCES.empresas, { nome: `USERS TENANT A ${Date.now()}` }, ADMIN);
+  const empresaAId = Number(empresaA.id);
   const empresaB = await createRecord(RESOURCES.empresas, { nome: `USERS TENANT B ${Date.now()}` }, ADMIN);
   const empresaBId = Number(empresaB.id);
   const empresaC = await createRecord(RESOURCES.empresas, { nome: `USERS TENANT C ${Date.now()}` }, ADMIN);
   const empresaCId = Number(empresaC.id);
 
-  const adminA = { ...ADMIN, perfil: 'admin' as const, empresa_id: 1, empresas: [1] };
+  const adminA = { ...ADMIN, perfil: 'admin' as const, empresa_id: empresaAId, empresa_sessao: empresaAId, empresas: [empresaAId], pode_consolidar: false, consolidar: false };
   const adminGlobal = {
     ...ADMIN,
     perfil: 'admin' as const,
-    empresa_id: 1,
-    empresa_sessao: 1,
-    empresas: [1, empresaBId],
+    empresa_id: empresaAId,
+    empresa_sessao: empresaAId,
+    empresas: [empresaAId, empresaBId],
     pode_consolidar: true,
     consolidar: true,
   };
@@ -52,7 +54,7 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
     adminA
   );
   const usuarioBId = Number(usuarioB.id);
-  await s.update(RESOURCES.usuarios, usuarioBId, { empresa_id: 1, senha_definida_em: new Date().toISOString(), trocar_senha: false });
+  await s.update(RESOURCES.usuarios, usuarioBId, { empresa_id: empresaAId, senha_definida_em: new Date().toISOString(), trocar_senha: false });
   await s.insert(RESOURCES.usuario_empresas, { usuario_id: usuarioBId, empresa_id: empresaBId });
   invalidarCacheEmpresas(usuarioBId);
 
@@ -62,7 +64,7 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
     adminA
   );
   const usuarioMultiId = Number(usuarioMulti.id);
-  await s.update(RESOURCES.usuarios, usuarioMultiId, { empresa_id: 1, senha_definida_em: new Date().toISOString(), trocar_senha: false });
+  await s.update(RESOURCES.usuarios, usuarioMultiId, { empresa_id: empresaAId, senha_definida_em: new Date().toISOString(), trocar_senha: false });
   await s.insert(RESOURCES.usuario_empresas, { usuario_id: usuarioMultiId, empresa_id: empresaBId });
   invalidarCacheEmpresas(usuarioMultiId);
   const usuarioExclusivoA = await createRecord(
