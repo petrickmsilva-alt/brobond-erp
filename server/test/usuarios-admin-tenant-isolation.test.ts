@@ -151,6 +151,29 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
     assert.ok(!idsConsolidados.includes(Number(foreignC.id)), 'consolidação não atravessa empresa C fora das permissões');
     const leituraCompartilhada = await getRecord(RESOURCES.usuarios, Number(shared.id), atorConsolidadoB as any);
     assert.equal(Number(leituraCompartilhada.id), Number(shared.id));
+
+    // A consolidação lê somente a auditoria das empresas atualmente permitidas.
+    // Eventos históricos de C não podem reaparecer só porque a identidade tem
+    // vínculo válido em A e B.
+    const agoraAuditoria = new Date().toISOString();
+    for (const empresaId of [empresaA, empresaB, empresaC]) {
+      await store.insert(RESOURCES.auditoria, {
+        empresa_id: empresaId,
+        usuario_id: Number(shared.id),
+        usuario: String(shared.email),
+        acao: 'login',
+        recurso: 'usuarios',
+        registro_id: Number(shared.id),
+        descricao: `Evento de auditoria tenant ${empresaId}`,
+        data: agoraAuditoria,
+      });
+    }
+    const fichaCompartilhada = await call(atividadeUsuario, req(atorConsolidadoB, { id: String(shared.id) }));
+    assert.equal(fichaCompartilhada.status, 200);
+    assert.ok((fichaCompartilhada.body.historico || []).every((evento: any) => Number(evento.empresa_id) !== empresaC));
+    assert.ok((fichaCompartilhada.body.acessos || []).every((evento: any) => Number(evento.empresa_id) !== empresaC));
+    assert.ok((fichaCompartilhada.body.historico || []).some((evento: any) => Number(evento.empresa_id) === empresaA));
+    assert.ok((fichaCompartilhada.body.historico || []).some((evento: any) => Number(evento.empresa_id) === empresaB));
     await assert.rejects(
       () => getRecord(RESOURCES.usuarios, Number(foreignC.id), atorConsolidadoB as any),
       (erro: any) => erro?.status === 404,
