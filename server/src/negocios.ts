@@ -1833,7 +1833,7 @@ async function projetarVendasErpMemoria(escopo: number[] | null, empresaId?: num
     empresas.add(empresaId);
   }
 
-  if (idsProjetados.length) await memRepo.recalcularMargens(idsProjetados);
+  if (idsProjetados.length) await memRepo.recalcularMargens(idsProjetados, empresaId);
   if (itensRejeitados) console.warn(`⚠️  Motor 1. MEU NEGÓCIOS: ${itensRejeitados} item(ns) de venda ignorado(s) por referência de produto fora da empresa.`);
   if (conflitosTenant) console.warn(`⚠️  Motor 1. MEU NEGÓCIOS: ${conflitosTenant} projeção(ões) ignorada(s) por conflito de ID entre empresas.`);
   return { vendas: idsProjetados.length, itens: itensAfetados, itensRejeitados, conflitosTenant, canceladas, removidas, empresas: empresas.size, idsProjetados };
@@ -2158,14 +2158,19 @@ export function agendarRecalculo(ids: string[], empresaId: number): void {
     vendasPendentes.clear();
     if (!pendentes.length) return;
     void (async () => {
-      try {
-        const repo = repoNegocios();
-        for (const [tenantId, saleIds] of pendentes) {
+      const repo = repoNegocios();
+      for (const [tenantId, saleIds] of pendentes) {
+        try {
           await repo.recalcularMargens([...saleIds], tenantId);
           await repo.recalcularCurvaABC(undefined, tenantId);
+        } catch (e) {
+          // Uma falha em uma empresa não impede o processamento das demais.
+          // Reenfileira somente o tenant afetado para a próxima ingestão/ciclo.
+          const retry = vendasPendentes.get(tenantId) ?? new Set<string>();
+          for (const id of saleIds) retry.add(id);
+          vendasPendentes.set(tenantId, retry);
+          console.warn(`⚠️  Motor 1. MEU NEGÓCIOS: recálculo da Empresa ${tenantId} falhou —`, e instanceof Error ? e.message : e);
         }
-      } catch (e) {
-        console.warn('⚠️  Motor 1. MEU NEGÓCIOS: recálculo pós-ingestão falhou —', e instanceof Error ? e.message : e);
       }
     })();
   }, 5_000);
