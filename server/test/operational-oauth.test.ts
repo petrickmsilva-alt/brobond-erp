@@ -191,6 +191,29 @@ test('access token: expirado e revogado são recusados', async () => {
 // ---------------------------------------------------------------------------
 // 5) REFRESH — rotação invalida o anterior
 // ---------------------------------------------------------------------------
+test('refresh concorrente: somente uma requisição consome o token', async () => {
+  const uid = await usuario();
+  const eid = await empresa();
+  const refresh = await emitirRefreshToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes: [SCOPES.githubRead] });
+
+  const resultados = await Promise.allSettled([
+    trocarRefreshToken(refresh.token, CLIENTE),
+    trocarRefreshToken(refresh.token, CLIENTE),
+  ]);
+  const sucessos = resultados.filter((r) => r.status === 'fulfilled');
+  const falhas = resultados.filter((r) => r.status === 'rejected');
+
+  assert.equal(sucessos.length, 1, 'exatamente uma requisição pode consumir o refresh token');
+  assert.equal(falhas.length, 1, 'a requisição concorrente deve ser recusada');
+  const falha = falhas[0];
+  assert.ok(falha && falha.status === 'rejected');
+  assert.match(String(falha.reason?.message ?? falha.reason), /inválido|já utilizado/i);
+
+  const sucesso = sucessos[0];
+  assert.ok(sucesso && sucesso.status === 'fulfilled');
+  assert.ok(sucesso.value.access_token && sucesso.value.refresh_token);
+});
+
 test('refresh: a troca devolve novo par e REVOGA o refresh usado', async () => {
   const uid = await usuario();
   const eid = await empresa();
