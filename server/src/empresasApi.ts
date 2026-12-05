@@ -63,6 +63,9 @@ async function exigirAdminSobreUsuario(actor: ReturnType<typeof currentUser>, us
   const atravessaEmpresas = empresasDoUsuario.some((id) => id !== escopo.empresaId);
   const padraoAtor = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : EMPRESA_PADRAO;
   const adminGrupo = actor.perfil === 'admin' && padraoAtor === EMPRESA_PADRAO && escopo.empresaId === EMPRESA_PADRAO && !escopo.consolidado;
+  if (usuario.pode_consolidar === true && !escopo.consolidado && !adminGrupo) {
+    throw new HttpError(403, 'Conta com privilégio de consolidação exige administrador da empresa-raiz para consulta e gestão.');
+  }
   if (escopo.consolidado && modo === 'escrita') {
     throw new HttpError(403, 'A consolidação é somente leitura. Escritas em identidades compartilhadas exigem administrador da empresa-raiz.');
   }
