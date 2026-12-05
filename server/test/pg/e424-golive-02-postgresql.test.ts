@@ -1039,6 +1039,10 @@ test('P1-01 PG ADVERSARIAL: B não vende com caixa ou produto de A; A também n�
   const vendasAntesB = await contar('vendas', 'empresa_id = $1', [b.empresaId]);
   const pagamentosAntesA = await contar('pdv_pagamentos', 'empresa_id = $1', [a.empresaId]);
   const pagamentosAntesB = await contar('pdv_pagamentos', 'empresa_id = $1', [b.empresaId]);
+  const movimentosAntesA = await contar('movimentacoes', 'empresa_id = $1', [a.empresaId]);
+  const movimentosAntesB = await contar('movimentacoes', 'empresa_id = $1', [b.empresaId]);
+  const lancamentosAntesA = await contar('lancamentos_financeiros', 'empresa_id = $1', [a.empresaId]);
+  const lancamentosAntesB = await contar('lancamentos_financeiros', 'empresa_id = $1', [b.empresaId]);
   const saldoAntesA = await saldoDe(a, produtoA);
   const saldoAntesB = await saldoDe(b, produtoB);
 
@@ -1052,10 +1056,10 @@ test('P1-01 PG ADVERSARIAL: B não vende com caixa ou produto de A; A também n�
   assert.equal(await contar('vendas', 'empresa_id = $1', [b.empresaId]), vendasAntesB, 'nenhuma venda parcial nasceu em B');
   assert.equal(await contar('pdv_pagamentos', 'empresa_id = $1', [a.empresaId]), pagamentosAntesA, 'nenhum pagamento parcial em A');
   assert.equal(await contar('pdv_pagamentos', 'empresa_id = $1', [b.empresaId]), pagamentosAntesB, 'nenhum pagamento parcial em B');
-  assert.equal(await contar('movimentacoes', 'empresa_id = $1', [a.empresaId]), 0, 'nenhuma baixa de estoque em A');
-  assert.equal(await contar('movimentacoes', 'empresa_id = $1', [b.empresaId]), 0, 'nenhuma baixa de estoque em B');
-  assert.equal(await contar('lancamentos_financeiros', 'empresa_id = $1', [a.empresaId]), 0, 'nenhum lançamento financeiro em A');
-  assert.equal(await contar('lancamentos_financeiros', 'empresa_id = $1', [b.empresaId]), 0, 'nenhum lançamento financeiro em B');
+  assert.equal(await contar('movimentacoes', 'empresa_id = $1', [a.empresaId]), movimentosAntesA, 'nenhuma baixa de estoque em A');
+  assert.equal(await contar('movimentacoes', 'empresa_id = $1', [b.empresaId]), movimentosAntesB, 'nenhuma baixa de estoque em B');
+  assert.equal(await contar('lancamentos_financeiros', 'empresa_id = $1', [a.empresaId]), lancamentosAntesA, 'nenhum lançamento financeiro em A');
+  assert.equal(await contar('lancamentos_financeiros', 'empresa_id = $1', [b.empresaId]), lancamentosAntesB, 'nenhum lançamento financeiro em B');
   assert.equal(await saldoDe(a, produtoA), saldoAntesA, 'saldo físico de A permanece intacto');
   assert.equal(await saldoDe(b, produtoB), saldoAntesB, 'saldo físico de B permanece intacto');
 
