@@ -328,6 +328,9 @@ async function exigirAdminSobreUsuario(actor: { perfil: string }, row: Record<st
   const escopo = escopoDoAtor(actor as any);
   const todasPermitidas = empresas.every((id) => podeAcessarEmpresa(actor as any, id));
   const atravessaEmpresas = empresas.some((id) => id !== escopo.empresaId);
+  if (escopo.consolidado && modo === 'escrita') {
+    throw new HttpError(403, 'A visão consolidada é somente leitura. Alterações em identidades exigem autorização de escrita específica.');
+  }
   if (!todasPermitidas || (atravessaEmpresas && !escopo.consolidado)) {
     // 404 evita confirmar a existência de uma conta fora do escopo autorizado.
     throw new HttpError(404, 'Usuário não encontrado.');
