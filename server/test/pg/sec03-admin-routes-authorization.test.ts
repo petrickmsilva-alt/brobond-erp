@@ -249,7 +249,7 @@ test('SEC-03/P1-02: /api/admin/* exige administrador (HTTP real + PostgreSQL)', 
   // A) ADMIN → cada endpoint alcança o handler (comportamento legítimo).
   // ------------------------------------------------------------------------
   for (const { metodo, rota } of ROTAS_ADMIN) {
-    const precisaConsolidacaoLeitura = ['/admin/auditoria/verificar', '/admin/config/endereco-publico', '/admin/scheduled/status', '/admin/webhooks/reconciliacao', '/admin/backup/info', '/admin/backup', '/admin/backup/xlsx'].includes(rota);
+    const precisaConsolidacaoLeitura = metodo === 'GET' && ['/admin/auditoria/verificar', '/admin/config/endereco-publico', '/admin/scheduled/status', '/admin/webhooks/reconciliacao', '/admin/backup/info', '/admin/backup', '/admin/backup/xlsx'].includes(rota);
     const rotaTeste = precisaConsolidacaoLeitura ? `${rota}?consolidado=1` : rota;
     const r = await req(baseUrl, metodo, rotaTeste, metodo === 'GET' ? undefined : {}, adminToken);
     // Legítimo = o guard deixou passar. Handlers podem responder 200/409/400/
@@ -263,8 +263,7 @@ test('SEC-03/P1-02: /api/admin/* exige administrador (HTTP real + PostgreSQL)', 
       assert.equal(r.status, 403, `ADMIN ${metodo} ${rota} (config) → 403 do handler esperado: ${r.texto}`);
       assert.doesNotMatch(String(r.body?.error || ''), /permiss/i, `o 403 do config não pode ser o do guard: ${r.texto}`);
     } else if (rota === '/admin/financeiro/gateway/webhooks/processar') {
-      assert.equal(r.status, 503, `cron de webhooks sem CRON_SECRET deve ficar desativado: ${r.texto}`);
-      assert.match(String(r.body?.error || ''), /CRON_SECRET não configurado/i);
+      assert.equal(r.status, 200, `ADMIN autenticado deve conseguir processar retry de webhooks: ${r.texto}`);
     } else if (rota === '/admin/financeiro/recorrencias') {
       // Recorrências financeiras exigem confirmação própria (PROCESSAR_RECORRENCIAS). Sem ela, o handler recusa
       // com 400 e nada é processado. O teste NÃO envia a confirmação (isso executaria recorrências financeiras).
