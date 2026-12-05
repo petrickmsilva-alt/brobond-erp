@@ -169,6 +169,7 @@ test('Propostas PostgreSQL adversarial: leitura, workflow, subitens e conversão
       await query('DELETE FROM proposta_itens WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM proposta_eventos WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM auditoria WHERE empresa_id = ANY($1::int[])', [empresas]);
+      await query('DELETE FROM operational_audit_events WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM propostas WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM clientes WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM produtos WHERE empresa_id = ANY($1::int[])', [empresas]);
