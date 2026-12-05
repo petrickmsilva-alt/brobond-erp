@@ -705,7 +705,7 @@ async function usuarioDentroDoEscopo(
   escopo: EscopoEmpresa | undefined,
   tx?: Tx
 ): Promise<boolean> {
-  if (!escopo || escopo.consolidado) return true;
+  if (!escopo) return true;
   const padrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : EMPRESA_PADRAO;
   const links = await listarVinculosEmpresa(Number(row.id), tx);
   const empresas = new Set<number>([padrao]);
@@ -713,11 +713,13 @@ async function usuarioDentroDoEscopo(
     const id = Number(link.empresa_id);
     if (Number.isInteger(id) && id > 0) empresas.add(id);
   }
-  return empresas.size === 1 && empresas.has(escopo.empresaId);
+  const todasPermitidas = [...empresas].every((id) => escopo.permitidas.includes(id));
+  const atravessaEmpresas = [...empresas].some((id) => id !== escopo.empresaId);
+  return todasPermitidas && (!atravessaEmpresas || escopo.consolidado);
 }
 
 export async function filtrarUsuariosNoEscopo(rows: Row[], escopo: EscopoEmpresa | undefined): Promise<Row[]> {
-  if (!escopo || escopo.consolidado || !rows.length) return rows;
+  if (!escopo || !rows.length) return rows;
   const links = await listarVinculosEmpresa();
   const porUsuario = new Map<number, Set<number>>();
   for (const link of links) {
@@ -731,8 +733,10 @@ export async function filtrarUsuariosNoEscopo(rows: Row[], escopo: EscopoEmpresa
   return rows.filter((row) => {
     const padrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : EMPRESA_PADRAO;
     if (padrao !== escopo.empresaId) return false;
-    const ids = porUsuario.get(Number(row.id));
-    return !ids || [...ids].every((id) => id === escopo.empresaId);
+    const ids = new Set<number>([padrao, ...(porUsuario.get(Number(row.id)) || [])]);
+    const todasPermitidas = [...ids].every((id) => escopo.permitidas.includes(id));
+    const atravessaEmpresas = [...ids].some((id) => id !== escopo.empresaId);
+    return todasPermitidas && (!atravessaEmpresas || escopo.consolidado);
   });
 }
 
