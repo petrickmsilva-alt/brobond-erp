@@ -664,13 +664,18 @@ export async function inteligenciaCatalogos(req: Request, res: Response) {
   // BL-017: métricas comerciais também respeitam a carteira temporal. Links
   // gerais só aparecem ao representante que os criou; links de cliente só
   // aparecem quando o cliente pertence à carteira atual ou ao histórico.
+  const empresasPermitidas = new Set(escopo.permitidas.map(Number));
+  // A visão consolidada não significa acesso irrestrito: todos os resultados
+  // são limitados às empresas explicitamente autorizadas no escopo.
+  const catalogosVisiveis = catalogosR.rows.filter((c) => empresasPermitidas.has(Number(c.empresa_id)));
+  const clientesAutorizados = clientesR.rows.filter((cliente) => empresasPermitidas.has(Number(cliente.empresa_id)));
   const idsCarteira = await idsClientesDaCarteira(s, escopo);
   const clientesVisiveis = idsCarteira === null
-    ? clientesR.rows
-    : clientesR.rows.filter((cliente) => idsCarteira.has(Number(cliente.id)));
+    ? clientesAutorizados
+    : clientesAutorizados.filter((cliente) => idsCarteira.has(Number(cliente.id)));
   const idsClientesVisiveis = new Set(clientesVisiveis.map((cliente) => Number(cliente.id)));
-  const catalogoIds = new Set(catalogosR.rows.map((c) => Number(c.id)));
-  const empresaPorCatalogo = new Map(catalogosR.rows.map((c) => [Number(c.id), Number(c.empresa_id)]));
+  const catalogoIds = new Set(catalogosVisiveis.map((c) => Number(c.id)));
+  const empresaPorCatalogo = new Map(catalogosVisiveis.map((c) => [Number(c.id), Number(c.empresa_id)]));
   const comps = compR.rows.filter((x) =>
     catalogoIds.has(Number(x.catalogo_id))
     && new Date(String(x.criado_em)).getTime() >= desde
@@ -686,16 +691,23 @@ export async function inteligenciaCatalogos(req: Request, res: Response) {
   // O autor é validado contra a empresa do catálogo de cada compartilhamento.
   // Na visão consolidada, a empresa ativa não representa todos os registros.
   const usuariosVisiveis = new Map<string, Row>();
+  const autoresPendentes = new Map<string, { usuarioId: number; empresaId: number; usuario: Row }>();
   for (const compartilhamento of comps.slice(0, 100)) {
     const usuarioId = Number(compartilhamento.usuario_id);
     const empresaId = empresaPorCatalogo.get(Number(compartilhamento.catalogo_id));
     if (!Number.isInteger(usuarioId) || usuarioId <= 0 || !Number.isInteger(empresaId) || Number(empresaId) <= 0) continue;
     const usuario = usuariosR.rows.find((u) => Number(u.id) === usuarioId);
-    if (usuario && await usuarioPertenceEmpresa(usuarioId, Number(empresaId))) {
-      usuariosVisiveis.set(String(empresaId) + ':' + String(usuarioId), usuario);
-    }
+    if (usuario) autoresPendentes.set(String(empresaId) + ':' + String(usuarioId), { usuarioId, empresaId: Number(empresaId), usuario });
   }
-  const cats = nomes(catalogosR.rows), clientes = nomes(clientesVisiveis);
+  // Valida os autores em paralelo, deduplicando pares usuário/empresa para
+  // evitar até 100 consultas sequenciais no caminho de métricas.
+  const autoresValidados = await Promise.all([...autoresPendentes.entries()].map(async ([chave, item]) => ({
+    chave, item, pertence: await usuarioPertenceEmpresa(item.usuarioId, item.empresaId),
+  })));
+  for (const { chave, item, pertence } of autoresValidados) {
+    if (pertence) usuariosVisiveis.set(chave, item.usuario);
+  }
+  const cats = nomes(catalogosVisiveis), clientes = nomes(clientesVisiveis);
   const agora = Date.now();
   const recentes = comps.slice(0, 100).map((c) => ({
     id: Number(c.id), catalogo: cats.get(Number(c.catalogo_id)) || `#${c.catalogo_id}`,
