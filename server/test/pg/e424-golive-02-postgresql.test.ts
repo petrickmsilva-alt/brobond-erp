@@ -1047,7 +1047,7 @@ test('P1-01 PG ADVERSARIAL: B não vende com caixa ou produto de A; A também n�
   const saldoAntesB = await saldoDe(b, produtoB);
 
   // B com o caixa de A; B com seu caixa e produto de A; A com seu caixa e produto de B.
-  await esperarErro(() => vender(b, caixaA.id, produtoA, [{ forma: 'dinheiro', valor: 100 }]), 404);
+  await esperarErro(() => vender(b, caixaA.id, produtoB, [{ forma: 'dinheiro', valor: 200 }], { local_saida: produtoB.local }), 404);
   await esperarErro(() => vender(b, caixaB.id, produtoA, [{ forma: 'dinheiro', valor: 100 }]), 404);
   await esperarErro(() => vender(a, caixaA.id, produtoB, [{ forma: 'dinheiro', valor: 200 }]), 404);
   await esperarErro(() => resumoDe(b, caixaA.id), 404);
