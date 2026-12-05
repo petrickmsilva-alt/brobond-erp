@@ -545,7 +545,10 @@ export async function atividadeUsuario(req: Request, res: Response) {
   if (row.criado_por) {
     try {
       const c = await store.findOneWhere(RESOURCES.usuarios, { id: Number(row.criado_por) });
-      if (c) criador = { id: Number(c.id), nome: String(c.nome || ''), email: String(c.email || '') };
+      if (c) {
+        await exigirAdminSobreUsuario(actor, c, 'leitura');
+        criador = { id: Number(c.id), nome: String(c.nome || ''), email: String(c.email || '') };
+      }
     } catch { /* indiferente */ }
   }
 
