@@ -51,6 +51,7 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
   let vendaOperacionalA = 0;
   const vendaB = `bi-tenant-b-${sufixo}`;
   const itemB = `bi-tenant-item-b-${sufixo}`;
+  const itemCrossTenant = `bi-cross-tenant-item-${sufixo}`;
   const calculadoAntigo = '2000-01-01T00:00:00.000Z';
 
   try {
@@ -157,8 +158,26 @@ test('comandos analíticos de um tenant não apagam nem recalculam dados de outr
     );
     assert.equal(Number(itensInvalidosPersistidos.rows[0].n), 0, 'reprojeção remove vínculo antigo que deixou de ser válido');
 
+    // Defesa em profundidade: simula uma linha legada inválida que escapou
+    // dos guards de escrita. O agregado ABC não pode associar produto B à empresa A.
+    await pool!.query('ALTER TABLE sale_items DISABLE TRIGGER trg_sale_items_tenant_guard');
+    try {
+      await pool!.query(
+        `INSERT INTO sale_items (id, sale_id, product_id, quantity, unit_price_cents, discount_cents, subtotal_cents)
+         VALUES ($1, $2, $3, 1, 9999, 0, 9999)`,
+        [itemCrossTenant, `erp:venda:${vendaOperacionalA}`, produtoB]
+      );
+    } finally {
+      await pool!.query('ALTER TABLE sale_items ENABLE TRIGGER trg_sale_items_tenant_guard');
+    }
+
     const abc = await chamar(negociosABCRecalcular as any, mockReq(atorA));
     assert.equal(abc.status, 200);
+    const abcCrossTenant = await pool!.query(
+      `SELECT 1 FROM produto_abc WHERE empresa_id = $1 AND produto_id = $2`,
+      [empresaA, produtoB]
+    );
+    assert.equal(abcCrossTenant.rows.length, 0, 'a curva ABC não pode gravar produto da Empresa B na Empresa A');
     let sentinel = await pool!.query(
       `SELECT faturamento_cents, calculado_em FROM produto_abc WHERE empresa_id = $1 AND produto_id = $2`,
       [empresaB, produtoB]
