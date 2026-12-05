@@ -27,7 +27,7 @@ import { intencaoMercadoPago, mercadopagoProvider, valorMercadoPagoEmCentavos } 
 // (AES-256-GCM, segredos.ts). Nunca voltam em texto puro pela API.
 // ============================================================================
 import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { Request, Response, Router } from 'express';
+import type { NextFunction, Request, Response, Router } from 'express';
 import express from 'express';
 import { gatewayAmbientePagamento } from './commerce/pagamento-ambiente';
 import { HttpError } from './errors';
@@ -1538,22 +1538,28 @@ function compararSegredoConstante(recebido: string, esperado: string): boolean {
   const b = createHash('sha256').update(esperado, 'utf8').digest();
   return timingSafeEqual(a, b);
 }
-/** POST /api/admin/financeiro/gateway/webhooks/processar — cron de retry. */
-export async function cronWebhooks(req: Request, res: Response) {
-  const actor = currentUser(req);
-  const escopo = escopoDoAtor(actor as any);
-  const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
-  if (actor.perfil !== 'admin' || padrao !== 1 || escopo.empresaId !== 1 || escopo.consolidado) {
-    throw new HttpError(403, 'O processamento global de webhooks exige administrador da empresa-raiz, sem modo de consolidação.');
-  }
-  // A rota já está atrás de requireAuth + requireRole('admin'); o Bearer do
-  // cron é defesa em profundidade. Quando CRON_SECRET existe, a comparação é
-  // em tempo constante (antes era `!==`, que vaza o prefixo por timing).
-  const cabecalho = String(req.headers.authorization || '');
-  const token = cabecalho.startsWith('Bearer ') ? cabecalho.slice(7) : '';
+export function autenticarCronWebhooksSecret(req: Request, res: Response, next: NextFunction): void {
   const secret = process.env.CRON_SECRET || '';
-  if (!secret) throw new HttpError(503, 'Processamento desativado: CRON_SECRET não configurado.');
-  if (!compararSegredoConstante(token, secret)) throw new HttpError(401, 'Token inválido.');
+  const recebido = String(req.headers['x-cron-secret'] || '');
+  // Sem segredo ou sem o header dedicado, deixa a rota autenticada por sessão
+  // continuar após o guard global. O segredo nunca disputa o Authorization JWT.
+  if (!secret || !recebido) return next('route');
+  if (!compararSegredoConstante(recebido, secret)) return next('route');
+  (req as any).cronSecretAuthenticated = true;
+  return next();
+}
+
+/** POST /api/admin/financeiro/gateway/webhooks/processar — cron de retry ou admin raiz. */
+export async function cronWebhooks(req: Request, res: Response) {
+  const cronAutenticado = (req as any).cronSecretAuthenticated === true;
+  if (!cronAutenticado) {
+    const actor = currentUser(req);
+    const escopo = escopoDoAtor(actor as any);
+    const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
+    if (actor.perfil !== 'admin' || padrao !== 1 || escopo.empresaId !== 1 || escopo.consolidado) {
+      throw new HttpError(403, 'O processamento global de webhooks exige administrador da empresa-raiz, sem modo de consolidação.');
+    }
+  }
   const s = getStore();
   const pendentes = await s.list(R_GATEWAY_WEBHOOK_EVENTS, { page: 1, pageSize: 100, filter: { status: 'erro' } });
   const agora = new Date().toISOString();
