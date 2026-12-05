@@ -282,6 +282,9 @@ export default function Settings() {
 // faz a requisição — confiar nele permitiria apontar links com token de acesso
 // para outro domínio.
 // ----------------------------------------------------------------------------
+const GLOBAL_ADMIN_REQUEST: RequestInit = { headers: { 'x-empresa-consolidado': '1' } };
+const GLOBAL_ADMIN_QUERY = '?consolidado=1';
+
 type StatusEndereco = NonNullable<Meta['emailLinks']>;
 
 const FONTE_TEXTO: Record<string, string> = {
@@ -301,6 +304,7 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
   const admin = user?.perfil === 'admin';
   const [status, setStatus] = useState<StatusEndereco | null>(meta?.emailLinks ?? null);
   const [pendentes, setPendentes] = useState(0);
+  const [podeAlterar, setPodeAlterar] = useState(false);
   const [valor, setValor] = useState('');
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState('');
@@ -309,13 +313,15 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
   const carregar = useCallback(async () => {
     if (!admin) return;
     try {
-      const d = await api.get<{ status: StatusEndereco; convitesPendentes: number }>('/admin/config/endereco-publico');
+      const d = await api.get<{ status: StatusEndereco; convitesPendentes: number; pode_alterar?: boolean }>(`/admin/config/endereco-publico${GLOBAL_ADMIN_QUERY}`, GLOBAL_ADMIN_REQUEST);
       setStatus(d.status);
       setPendentes(Number(d.convitesPendentes) || 0);
+      setPodeAlterar(d.pode_alterar === true);
       // Não sobrescreve o que o admin já está digitando.
       setValor((v) => v || d.status.doBanco || d.status.sugerida || '');
     } catch {
       setStatus(meta?.emailLinks ?? null);
+      setPodeAlterar(false);
     }
   }, [admin, meta?.emailLinks]);
 
@@ -393,7 +399,7 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
             placeholder="https://erp.brobond.com.br"
             value={valor}
             onChange={(e) => setValor(e.target.value)}
-            disabled={busy}
+            disabled={busy || !podeAlterar}
           />
           {sugerida && sugerida !== valor && (
             <button type="button" className="mt-1 text-xs text-navy-600 underline underline-offset-2 hover:text-navy-800" onClick={() => setValor(sugerida)}>
@@ -402,14 +408,17 @@ function EnderecoPublicoCard({ onSaved }: { onSaved: () => void }) {
           )}
         </div>
         {erro && <Alert tone="red">{erro}</Alert>}
+        {!podeAlterar && (
+          <Alert tone="amber">Visualização global somente leitura. Para alterar o endereço público, entre na empresa-raiz com a autorização administrativa correspondente.</Alert>
+        )}
         <div className="flex items-center justify-between gap-2">
           <div className="flex gap-2">
-            <button className="btn-primary" type="button" disabled={busy || !valor.trim()} onClick={() => void executar(false)}>
+            <button className="btn-primary" type="button" disabled={busy || !podeAlterar || !valor.trim()} onClick={() => void executar(false)}>
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}
               <Save className="h-4 w-4" /> Salvar endereço
             </button>
             {status?.doBanco && (
-              <button className="btn-secondary" type="button" disabled={busy} onClick={() => void executar(true)}>
+              <button className="btn-secondary" type="button" disabled={busy || !podeAlterar} onClick={() => void executar(true)}>
                 <Trash2 className="h-4 w-4" /> Remover salvo
               </button>
             )}
@@ -1049,7 +1058,7 @@ function BackupCard() {
   const [info, setInfo] = useState<{ kind: string; registros?: number; tabelas?: number } | null>(null);
   useEffect(() => {
     api
-      .get<{ kind: string; registros?: number; tabelas?: number }>('/admin/backup/info')
+      .get<{ kind: string; registros?: number; tabelas?: number }>(`/admin/backup/info${GLOBAL_ADMIN_QUERY}`, GLOBAL_ADMIN_REQUEST)
       .then(setInfo)
       .catch(() => {});
   }, []);
@@ -1071,7 +1080,7 @@ function BackupCard() {
           <button
             className="btn-secondary w-full justify-start text-xs"
             onClick={() =>
-              downloadFile('/admin/backup', `brobond-backup-${new Date().toISOString().slice(0, 10)}.sql`).catch((e) => toast.error(e.message || 'Falha no backup.'))
+              downloadFile(`/admin/backup${GLOBAL_ADMIN_QUERY}`, `brobond-backup-${new Date().toISOString().slice(0, 10)}.sql`, GLOBAL_ADMIN_REQUEST.headers).catch((e) => toast.error(e.message || 'Falha no backup.'))
             }
           >
             <Download className="h-4 w-4" /> Baixar backup (.sql)
@@ -1079,7 +1088,7 @@ function BackupCard() {
         )}
         <button
           className="btn-secondary w-full justify-start text-xs"
-          onClick={() => downloadFile('/admin/backup/xlsx', `brobond-completo-${new Date().toISOString().slice(0, 10)}.xlsx`).catch((e) => toast.error(e.message || 'Falha na exportação.'))}
+          onClick={() => downloadFile(`/admin/backup/xlsx${GLOBAL_ADMIN_QUERY}`, `brobond-completo-${new Date().toISOString().slice(0, 10)}.xlsx`, GLOBAL_ADMIN_REQUEST.headers).catch((e) => toast.error(e.message || 'Falha na exportação.'))}
         >
           <FileSpreadsheet className="h-4 w-4 text-emerald-600" /> Exportar tudo (.xlsx)
         </button>
