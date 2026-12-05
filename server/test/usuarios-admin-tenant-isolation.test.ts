@@ -174,6 +174,10 @@ test('admin local só administra identidades exclusivas do tenant e não altera 
     assert.ok((fichaCompartilhada.body.acessos || []).every((evento: any) => Number(evento.empresa_id) !== empresaC));
     assert.ok((fichaCompartilhada.body.historico || []).some((evento: any) => Number(evento.empresa_id) === empresaA));
     assert.ok((fichaCompartilhada.body.historico || []).some((evento: any) => Number(evento.empresa_id) === empresaB));
+    const resumoConsolidado = await call(resumoUsuarios, req(atorConsolidadoB));
+    assert.equal(resumoConsolidado.status, 200);
+    const loginsAuditoria7d = (resumoConsolidado.body.serie_logins_7d || []).reduce((s: number, dia: any) => s + Number(dia.logins || 0), 0);
+    assert.equal(loginsAuditoria7d, 2, 'o painel consolida A e B, mas não inclui o evento de login histórico de C');
     await assert.rejects(
       () => getRecord(RESOURCES.usuarios, Number(foreignC.id), atorConsolidadoB as any),
       (erro: any) => erro?.status === 404,
