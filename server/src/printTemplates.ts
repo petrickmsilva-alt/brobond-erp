@@ -946,6 +946,9 @@ export async function construirFichaUsuarioPrintIR(
     pageSize: 1000,
     filter: { usuario_id: usuarioId },
   }, tx);
+  if (vinculos.total > vinculos.rows.length) {
+    throw new HttpError(404, 'Usuário não encontrado nesta empresa.');
+  }
   const empresasUsuario = new Set<number>([padrao]);
   for (const vinculo of vinculos.rows) {
     const empresaId = Number(vinculo.empresa_id);
