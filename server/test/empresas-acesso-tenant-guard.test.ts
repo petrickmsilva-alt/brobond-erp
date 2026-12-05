@@ -105,10 +105,13 @@ test('administração de concessões respeita o tenant do administrador e exige 
     /consolidação autorizada/i
   );
 
-  // A listagem local oculta vínculos de empresas fora do escopo do administrador.
-  const listaLocal = await chamar(listarEmpresasDoUsuario, reqDe({}, { params: { id: usuarioAId }, user: adminA }));
-  assert.ok(listaLocal.empresas.some((e: any) => Number(e.id) === 1));
-  assert.ok(!listaLocal.empresas.some((e: any) => Number(e.id) === empresaBId));
+  // A conta agora é compartilhada por A e B; admin local não pode consultar
+  // nem administrar metadados globais dessa identidade.
+  await esperarErro(
+    () => chamar(listarEmpresasDoUsuario, reqDe({}, { params: { id: usuarioAId }, user: adminA })),
+    404,
+    /Usuário não encontrado/i
+  );
 
   // Visão consolidada explicitamente ativada permite consultar e administrar B.
   const listaGlobal = await chamar(listarEmpresasDoUsuario, reqDe({}, { params: { id: usuarioAId }, user: adminConsolidado }));
