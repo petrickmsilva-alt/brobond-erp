@@ -293,6 +293,10 @@ function exigirAdmin(actor: { perfil: string }, acao: string): void {
 }
 
 /** Dados e rotinas globais de usuários exigem administrador de grupo. */
+function exigirAdminRelatorio(actor: { perfil: string }, acao: string): void {
+  exigirAdmin(actor, acao);
+}
+
 function exigirAdminGlobal(actor: { perfil: string }, acao: string): void {
   exigirAdmin(actor, acao);
   const escopo = escopoDoAtor(actor as any);
@@ -381,7 +385,7 @@ async function listarUsuariosNoEscopo(actor: { perfil: string; empresa_id?: numb
 
 export async function resumoUsuarios(req: Request, res: Response) {
   const actor = currentUser(req);
-  exigirAdminGlobal(actor, 'veem o resumo global de usuários.');
+  exigirAdminRelatorio(actor, 'veem o resumo de usuários da empresa autorizada.');
   const store = getStore();
   const agora = Date.now();
   const hoje = new Date().toISOString().slice(0, 10);
@@ -481,19 +485,26 @@ export async function resumoUsuarios(req: Request, res: Response) {
   }
   const porDia = new Map(serie_logins_7d.map((d) => [d.dia, d]));
   try {
-    const [ok, falhas] = await Promise.all([
-      store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login' } }),
-      store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login_falha' } }),
-    ]);
-    for (const e of ok.rows) {
-      const b = porDia.get(diaISO(e.data));
-      if (b) b.logins++;
-    }
+    const escopo = escopoDoAtor(actor as any);
+    const empresasResumo = escopo.adminGrupo || escopo.consolidado ? escopo.permitidas : [escopo.empresaId];
+    const eventos = await Promise.all(empresasResumo.map(async (empresaId) => {
+      const [ok, falhas] = await Promise.all([
+        store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login', empresa_id: empresaId } }),
+        store.list(RESOURCES.auditoria, { page: 1, pageSize: 2000, sort: 'data', dir: 'desc', filter: { acao: 'login_falha', empresa_id: empresaId } }),
+      ]);
+      return { ok: ok.rows, falhas: falhas.rows };
+    }));
     let f24 = 0;
-    for (const e of falhas.rows) {
-      const b = porDia.get(diaISO(e.data));
-      if (b) b.falhas++;
-      if (agora - new Date(String(e.data)).getTime() < 86400000) f24++;
+    for (const lote of eventos) {
+      for (const e of lote.ok) {
+        const b = porDia.get(diaISO(e.data));
+        if (b) b.logins++;
+      }
+      for (const e of lote.falhas) {
+        const b = porDia.get(diaISO(e.data));
+        if (b) b.falhas++;
+        if (agora - new Date(String(e.data)).getTime() < 86400000) f24++;
+      }
     }
     t.falhas_24h = f24;
   } catch { /* gráfico vazio não pode quebrar o painel */ }
@@ -979,7 +990,7 @@ async function linhasCertificacao(actor: { perfil: string; empresa_id?: number; 
 /** GET /api/usuarios/certificacao — matriz quem-tem-o-quê (admin). */
 export async function certificacaoUsuarios(req: Request, res: Response) {
   const actor = currentUser(req);
-  exigirAdminGlobal(actor, 'veem a certificação global de acessos.');
+  exigirAdminRelatorio(actor, 'veem a certificação de acessos da empresa autorizada.');
   const { linhas, resumo } = await linhasCertificacao(actor);
   res.json({ ...resumo, validade_dias: CERTIFICACAO_VALIDADE_DIAS, linhas });
 }
@@ -987,7 +998,7 @@ export async function certificacaoUsuarios(req: Request, res: Response) {
 /** GET /api/usuarios/certificacao/export?format=csv|xlsx — matriz em arquivo (admin). */
 export async function exportarCertificacao(req: Request, res: Response) {
   const actor = currentUser(req);
-  exigirAdminGlobal(actor, 'exportam a certificação global de acessos.');
+  exigirAdminRelatorio(actor, 'exportam a certificação de acessos da empresa autorizada.');
   const { linhas } = await linhasCertificacao(actor);
   const PERFIL: Record<string, string> = { admin: 'Administrador', gerente: 'Gerente', operador: 'Operador' };
   const STATUS: Record<string, string> = { ativo: 'Ativo', convite_pendente: 'Convite pendente', convite_expirado: 'Convite expirado', provisoria: 'Senha provisória', bloqueado: 'Bloqueado', expirado: 'Acesso expirado', inativo: 'Desativado' };
