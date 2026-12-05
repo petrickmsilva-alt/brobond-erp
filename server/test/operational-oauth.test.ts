@@ -170,6 +170,22 @@ test('access token: RS256 válido é aceito; token de outro audience é recusado
   assert.equal(v.motivo, 'audience');
 });
 
+test('revogação: um cliente não revoga tokens pertencentes a outro cliente', async () => {
+  const uid = await usuario();
+  const eid = await empresa();
+  const emitido = await emitirAccessToken({
+    usuarioId: uid,
+    empresaId: eid,
+    clientId: CLIENTE,
+    scopes: [SCOPES.githubRead],
+  });
+
+  assert.equal(await revogarToken(emitido.token, 'outro-cliente'), false);
+  assert.equal((await validarAccessToken(emitido.token)).ok, true);
+  assert.equal(await revogarToken(emitido.token, CLIENTE), true);
+  assert.equal((await validarAccessToken(emitido.token)).ok, false);
+});
+
 test('access token: expirado e revogado são recusados', async () => {
   const uid = await usuario();
   const eid = await empresa();
