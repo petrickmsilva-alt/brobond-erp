@@ -32,6 +32,8 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
 
   const empresaB = await createRecord(RESOURCES.empresas, { nome: `USERS TENANT B ${Date.now()}` }, ADMIN);
   const empresaBId = Number(empresaB.id);
+  const empresaC = await createRecord(RESOURCES.empresas, { nome: `USERS TENANT C ${Date.now()}` }, ADMIN);
+  const empresaCId = Number(empresaC.id);
 
   const adminA = { ...ADMIN, perfil: 'admin' as const, empresa_id: 1, empresas: [1] };
   const adminGlobal = {
@@ -69,6 +71,13 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
     adminA
   );
   const usuarioExclusivoAId = Number(usuarioExclusivoA.id);
+  const adminC = { ...adminA, empresa_id: empresaCId, empresa_sessao: empresaCId, empresas: [empresaCId] };
+  const usuarioC = await createRecord(
+    RESOURCES.usuarios,
+    { nome: 'Conta fora do grupo autorizado', email: `conta-c-${Date.now()}@test.local`, perfil: 'operador', ativo: true },
+    adminC
+  );
+  const usuarioCId = Number(usuarioC.id);
 
   // Admin local A não consulta ficha/sessões de conta pertencente a B.
   await esperarErro(
@@ -105,6 +114,8 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   const listaCrudConsolidada = await listRecords(RESOURCES.usuarios, { page: 1, pageSize: 100, filter: {} } as any, adminGlobal);
   assert.ok(listaCrudConsolidada.rows.some((u: any) => Number(u.id) === usuarioBId));
   assert.ok(listaCrudConsolidada.rows.some((u: any) => Number(u.id) === usuarioMultiId));
+  assert.ok(!listaCrudConsolidada.rows.some((u: any) => Number(u.id) === usuarioCId), 'a visão consolidada não lista empresa C fora das permissões');
+  await esperarErro(() => getRecord(RESOURCES.usuarios, usuarioCId, adminGlobal), 404, /não encontrado/i);
   await esperarErro(() => getRecord(RESOURCES.usuarios, usuarioBId, adminA), 404, /não encontrado/i);
   await esperarErro(() => getRecord(RESOURCES.usuarios, usuarioMultiId, adminA), 404, /não encontrado/i);
   await esperarErro(() => updateRecord(RESOURCES.usuarios, usuarioMultiId, { cargo: 'alteração indevida' }, adminA), 404, /não encontrado/i);
@@ -135,10 +146,13 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   );
   assert.equal(Number(novoUsuarioB.empresa_id), empresaBId);
 
-  // Painel, certificação e política são globais e não ficam visíveis ao admin local.
-  await esperarErro(() => chamar(resumoUsuarios, reqDe({}, { user: adminA })), 403, /consolidação.*ativação explícita/i);
-  await esperarErro(() => chamar(certificacaoUsuarios, reqDe({}, { user: adminA })), 403, /consolidação.*ativação explícita/i);
-  await esperarErro(() => chamar(obterPoliticaSenha, reqDe({}, { user: adminA })), 403, /consolidação.*ativação explícita/i);
+  // Resumo e certificação são relatórios por escopo; a política de senha continua global.
+  const resumoLocal = await chamar(resumoUsuarios, reqDe({}, { user: adminA }));
+  assert.equal(Number(resumoLocal.totais.total), Number(listaCrudLocal.total));
+  const certificacaoLocal = await chamar(certificacaoUsuarios, reqDe({}, { user: adminA }));
+  assert.ok(!certificacaoLocal.linhas.some((linha: any) => Number(linha.id) === usuarioBId));
+  assert.ok(!certificacaoLocal.linhas.some((linha: any) => Number(linha.id) === usuarioCId));
+  await esperarErro(() => chamar(obterPoliticaSenha, reqDe({}, { user: adminA })), 403, /consolidação autorizada ou administrador da empresa-raiz/i);
 
   // Consolidação permite leitura global, mas não concede escrita sobre
   // identidade, credenciais, MFA, sessões ou ciclo de vida de outro tenant.
