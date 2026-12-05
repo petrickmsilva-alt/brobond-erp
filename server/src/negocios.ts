@@ -1823,7 +1823,852 @@ export async function projetarVendasErp(ids?: number[], empresaId?: number): Pro
 
   const filtroVendas = [
     escopo ? 'AND v.id = ANY($1::int[])' : '',
-    empresaId !== undefined ? `AND v.empresa_id = ${(escopo ? 1 : 0) + 1}::int` : '',
+    empresaId !== undefined ? 'AND v.empresa_id = 
+  ].filter(Boolean).join(' ');
+  const idsTexto = escopo ? escopo.map((id) => `${ERP_ID_PREFIXO_VENDA}${id}`) : null;
+  const paramsProjecao: unknown[] = idsTexto ? [idsTexto] : [];
+  const filtroProjecaoParts = idsTexto ? ['AND s.id = ANY($1::text[])'] : [];
+  if (empresaId !== undefined) {
+    paramsProjecao.push(empresaId);
+    filtroProjecaoParts.push('AND s.empresa_id = 
+  }
+  const filtroProjecao = filtroProjecaoParts.join(' ');
+
+  return withTransaction(async (tx) => {
+    const params: unknown[] = escopo ? [escopo] : [];
+    if (empresaId !== undefined) params.push(empresaId);
+
+    // 1) Vendas faturadas/entregues → linhas PAID do namespace `erp:`.
+    //    O responsável (`usuario_id`, NOT NULL no schema do Commerce) é o
+    //    primeiro usuário ativo da empresa; sem ele a venda não é projetada.
+    const { rows: projetadas } = await tx.query(
+      `
+      WITH empresa_usuario AS (
+        SELECT DISTINCT ON (u.empresa_id) u.empresa_id, u.id AS usuario_id
+          FROM usuarios u
+         WHERE u.ativo AND u.empresa_id IS NOT NULL
+         ORDER BY u.empresa_id, u.id
+      ), fallback_usuario AS (
+        SELECT u.id AS usuario_id FROM usuarios u WHERE u.ativo ORDER BY u.id LIMIT 1
+      )
+      INSERT INTO sales (id, reference, quantity, amount_cents, currency, status, occurred_at,
+                         channel, external_order_id, usuario_id, empresa_id, freight_cents,
+                         created_at, updated_at)
+      SELECT '${ERP_ID_PREFIXO_VENDA}' || v.id,
+             'ERP-' || v.empresa_id || '-' || v.id,
+             COALESCE((SELECT SUM(iv.quantidade)::int FROM itens_venda iv WHERE iv.venda_id = v.id), 0),
+             ROUND(v.total * 100)::int,
+             'BRL',
+             'PAID'::sale_status,
+             COALESCE(v.faturada_em, v.data::timestamptz, v.criado_em, now()),
+             CASE WHEN v.canal_venda IN ('pdv', 'balcao') THEN 'LOJA_FISICA' ELSE 'BROBOND' END::sale_channel,
+             NULL,
+             COALESCE(eu.usuario_id, fb.usuario_id),
+             v.empresa_id,
+             0,
+             COALESCE(v.criado_em, now()),
+             now()
+        FROM vendas v
+        LEFT JOIN empresa_usuario eu ON eu.empresa_id = v.empresa_id
+        CROSS JOIN fallback_usuario fb
+       WHERE v.status IN ('faturada', 'entregue')
+         ${filtroVendas}
+         -- GOLIVE-03/A06-05: pula SOMENTE a venda já representada por uma
+         -- linha analítica própria (marketplace convertido, ligado por
+         -- operational_venda_id). A venda importada do WooCommerce tem
+         -- pedido_externo_id mas NÃO tem linha em sales — projetá-la é o
+         -- que a faz aparecer no BI (antes sumia).
+         AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.operational_venda_id = v.id)
+         AND COALESCE(eu.usuario_id, fb.usuario_id) IS NOT NULL
+      ON CONFLICT (id) DO UPDATE SET
+        reference = EXCLUDED.reference,
+        quantity = EXCLUDED.quantity,
+        amount_cents = EXCLUDED.amount_cents,
+        status = EXCLUDED.status,
+        occurred_at = EXCLUDED.occurred_at,
+        channel = EXCLUDED.channel,
+        usuario_id = EXCLUDED.usuario_id,
+        empresa_id = EXCLUDED.empresa_id,
+        updated_at = now()
+      RETURNING id, empresa_id`,
+      params
+    );
+
+    // 2) Itens da venda → linhas do namespace `erp:item:`.
+    const { rowCount: itensProjetados } = await tx.query(
+      `
+      INSERT INTO sale_items (id, sale_id, product_id, size_id, variacao_externa, quantity,
+                              unit_price_cents, discount_cents, subtotal_cents, created_at)
+      SELECT '${ERP_ID_PREFIXO_ITEM}' || iv.id,
+             '${ERP_ID_PREFIXO_VENDA}' || iv.venda_id,
+             iv.produto_id,
+             iv.tamanho_id,
+             NULL,
+             iv.quantidade,
+             ROUND(iv.preco_unitario * 100)::int,
+             GREATEST(ROUND((iv.preco_unitario * iv.quantidade - iv.subtotal) * 100), 0)::int,
+             ROUND(iv.subtotal * 100)::int,
+             COALESCE(v.criado_em, now())
+        FROM itens_venda iv
+        JOIN vendas v ON v.id = iv.venda_id
+       WHERE v.status IN ('faturada', 'entregue')
+         ${filtroVendas}
+         AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.operational_venda_id = v.id)
+         -- P2-08 (auditoria independente, 2026-10-11): o passo 1 não projeta a
+         -- venda sem responsável ativo; sem repetir a condição AQUI, o item
+         -- entrava órfão e violava a FK "sale_items_sale_id_fkey" (23503), abortando
+         -- a projeção inteira (400 "Referência inválida" na via sob demanda).
+         AND EXISTS (SELECT 1 FROM sales s WHERE s.id = '${ERP_ID_PREFIXO_VENDA}' || iv.venda_id)
+      ON CONFLICT (id) DO UPDATE SET
+        product_id = EXCLUDED.product_id,
+        size_id = EXCLUDED.size_id,
+        quantity = EXCLUDED.quantity,
+        unit_price_cents = EXCLUDED.unit_price_cents,
+        discount_cents = EXCLUDED.discount_cents,
+        subtotal_cents = EXCLUDED.subtotal_cents`,
+      params
+    );
+
+    // 3) Canceladas que já foram projetadas viram CANCELLED (histórico, fora dos totais).
+    const canceladas = await tx.query(
+      `
+      UPDATE sales s
+         SET status = 'CANCELLED'::sale_status, updated_at = now()
+       WHERE s.id LIKE '${ERP_ID_PREFIXO_VENDA}%'
+         AND s.status <> 'CANCELLED'::sale_status
+         ${filtroProjecao}
+         AND EXISTS (
+           SELECT 1 FROM vendas v
+            WHERE '${ERP_ID_PREFIXO_VENDA}' || v.id = s.id
+              AND v.status = 'cancelada'
+         )`,
+      paramsProjecao
+    );
+
+    // 4) Projeção órfã (venda que deixou de ser venda) é removida.
+    const removidas = await tx.query(
+      `
+      DELETE FROM sales s
+       WHERE s.id LIKE '${ERP_ID_PREFIXO_VENDA}%'
+         ${filtroProjecao}
+         AND NOT EXISTS (
+           SELECT 1 FROM vendas v
+            WHERE '${ERP_ID_PREFIXO_VENDA}' || v.id = s.id
+              AND v.status IN ('faturada', 'entregue', 'cancelada')
+         )`,
+      paramsProjecao
+    );
+
+    const idsProjetados = projetadas.map((r: Row) => String(r.id));
+    const empresas = new Set(projetadas.map((r: Row) => Number(r.empresa_id))).size;
+
+    // 5) Margem da venda projetada sai materializada NA MESMA transação — o BI
+    //    nunca lê uma venda PAID sem margem (a janela entre projetar e
+    //    recalcular aparecia como `pedidos: 1, faturamentoCents: 0`).
+    if (idsProjetados.length) {
+      const margem = sqlRecalcularMargens(idsProjetados);
+      await tx.query(margem.sql, margem.params);
+    }
+    return {
+      vendas: projetadas.length,
+      itens: Number(itensProjetados ?? 0),
+      canceladas: Number(canceladas.rowCount ?? 0),
+      removidas: Number(removidas.rowCount ?? 0),
+      empresas,
+      idsProjetados,
+    };
+  });
+}
+
+// Debounce do gancho pós-faturamento: o fluxo da venda não espera o motor.
+let timerProjecaoErp: ReturnType<typeof setTimeout> | null = null;
+const vendasErpPendentes = new Set<number>();
+
+/** Agenda a projeção de uma venda (chamado pelo gancho de faturamento/estorno). */
+export function agendarProjecaoVendasErp(vendaId: number): void {
+  if (hasDatabaseUrl() && !isDbConnected()) return;
+  if (!Number.isInteger(vendaId) || vendaId <= 0) return;
+  vendasErpPendentes.add(vendaId);
+  if (timerProjecaoErp) return;
+  timerProjecaoErp = setTimeout(() => {
+    timerProjecaoErp = null;
+    const pendentes = [...vendasErpPendentes];
+    vendasErpPendentes.clear();
+    if (!pendentes.length) return;
+    void (async () => {
+      try {
+        const projecao = await projetarVendasErp(pendentes);
+        const repo = repoNegocios();
+        if (projecao.idsProjetados.length) await repo.recalcularMargens(projecao.idsProjetados);
+        await repo.recalcularCurvaABC();
+      } catch (e) {
+        console.warn('⚠️  Motor 1. MEU NEGÓCIOS: projeção da venda do ERP falhou —', e instanceof Error ? e.message : e);
+      }
+    })();
+  }, 3_000);
+  timerProjecaoErp.unref?.();
+}
+
+let timerDebounce: ReturnType<typeof setTimeout> | null = null;
+let timerCiclo: ReturnType<typeof setInterval> | null = null;
+
+/** Intervalo do ciclo contínuo (env NEGOCIOS_AUTO_REFRESH_MS; padrão 15 min; 0 desliga). */
+export const AUTO_REFRESH_MS_PADRAO = 15 * 60_000;
+
+async function cicloDoMotor(): Promise<{ margens: number; abc: number } | null> {
+  if (!isDbConnected() || cicloRodando) return null;
+  cicloRodando = true;
+  try {
+    const repo = repoNegocios();
+    // ERP-04: projeta as vendas do ERP ANTES de recalcular — é o que faz venda
+    // faturada fora do gancho (ou anterior a ele) aparecer no BI no ciclo.
+    await projetarVendasErp();
+    const margens = await repo.recalcularMargens();
+    const abc = await repo.recalcularCurvaABC();
+    return { margens: margens.atualizadas, abc: abc.classificados };
+  } catch (e) {
+    console.warn('⚠️  Motor 1. MEU NEGÓCIOS: falha no ciclo de recálculo —', e instanceof Error ? e.message : e);
+    return null;
+  } finally {
+    cicloRodando = false;
+  }
+}
+
+/** Executa um ciclo completo do motor (usado pelo cron de agendados e testes). */
+export async function atualizarMotorNegocios(): Promise<{ margens: number; abc: number }> {
+  const resultado = await cicloDoMotor();
+  return resultado ?? { margens: 0, abc: 0 };
+}
+
+/** Enfileira vendas ingeridas: recálculo coalescido (debounce) margem+ABC. */
+export function agendarRecalculo(ids: string[], empresaId: number): void {
+  if (!isDbConnected()) return;
+  if (!Number.isSafeInteger(empresaId) || empresaId <= 0) return;
+  const doTenant = vendasPendentes.get(empresaId) ?? new Set<string>();
+  for (const id of ids) doTenant.add(id);
+  vendasPendentes.set(empresaId, doTenant);
+  if (timerDebounce) return;
+  timerDebounce = setTimeout(() => {
+    timerDebounce = null;
+    const pendentes = [...vendasPendentes.entries()];
+    vendasPendentes.clear();
+    if (!pendentes.length) return;
+    void (async () => {
+      try {
+        const repo = repoNegocios();
+        for (const [tenantId, saleIds] of pendentes) {
+          await repo.recalcularMargens([...saleIds], tenantId);
+        }
+        await repo.recalcularCurvaABC();
+      } catch (e) {
+        console.warn('⚠️  Motor 1. MEU NEGÓCIOS: recálculo pós-ingestão falhou —', e instanceof Error ? e.message : e);
+      }
+    })();
+  }, 5_000);
+  timerDebounce.unref?.();
+}
+
+/**
+ * Liga o motor no boot: escuta a ingestão de marketplaces (margem da venda
+ * nova em segundos), roda um ciclo inicial e mantém a classificação ABC
+ * contínua por intervalo. Só existe com Postgres — o modo demonstração não
+ * tem `sales` ingeridas e nada é fabricado.
+ */
+export function initNegociosEngine(): void {
+  // O gancho da venda do ERP vale nos DOIS modos (o modo demonstração também
+  // tem venda do ERP — e o BI dele precisa refletir a operação, como o de PG).
+  setOnVendaErpAlterada((evento) => agendarProjecaoVendasErp(evento.vendaId));
+  if (!isDbConnected()) return;
+  setOnSaleIngested(({ empresaId, saleId }) => {
+    agendarRecalculo([saleId], empresaId);
+  });
+  if (process.env.NODE_ENV === 'test') return;
+  const intervalo = Number(process.env.NEGOCIOS_AUTO_REFRESH_MS ?? AUTO_REFRESH_MS_PADRAO);
+  if (!Number.isFinite(intervalo) || intervalo <= 0) return;
+  const inicial = setTimeout(() => {
+    void cicloDoMotor().then((r) => {
+      if (r) console.log(`📊 Motor 1. MEU NEGÓCIOS: ${r.margens} venda(s) com margem real, ${r.abc} produto(s) na curva ABC.`);
+    });
+  }, 10_000);
+  inicial.unref?.();
+  timerCiclo = setInterval(() => void cicloDoMotor(), intervalo);
+  timerCiclo.unref?.();
+}
+
+/** Desliga timers (higienização de teste). */
+export function __desligarMotorNegocios(): void {
+  if (timerCiclo) clearInterval(timerCiclo);
+  timerCiclo = null;
+  if (timerDebounce) clearTimeout(timerDebounce);
+  timerDebounce = null;
+  if (timerProjecaoErp) clearTimeout(timerProjecaoErp);
+  timerProjecaoErp = null;
+  vendasPendentes.clear();
+  vendasErpPendentes.clear();
+  setOnVendaErpAlterada(null);
+}
+ + ((escopo ? 1 : 0) + 1) + '::int' : '',
+  ].filter(Boolean).join(' ');
+  const idsTexto = escopo ? escopo.map((id) => `${ERP_ID_PREFIXO_VENDA}${id}`) : null;
+  const paramsProjecao: unknown[] = idsTexto ? [idsTexto] : [];
+  const filtroProjecaoParts = idsTexto ? ['AND s.id = ANY($1::text[])'] : [];
+  if (empresaId !== undefined) {
+    paramsProjecao.push(empresaId);
+    filtroProjecaoParts.push(`AND s.empresa_id = ${paramsProjecao.length}::int`);
+  }
+  const filtroProjecao = filtroProjecaoParts.join(' ');
+
+  return withTransaction(async (tx) => {
+    const params: unknown[] = escopo ? [escopo] : [];
+    if (empresaId !== undefined) params.push(empresaId);
+
+    // 1) Vendas faturadas/entregues → linhas PAID do namespace `erp:`.
+    //    O responsável (`usuario_id`, NOT NULL no schema do Commerce) é o
+    //    primeiro usuário ativo da empresa; sem ele a venda não é projetada.
+    const { rows: projetadas } = await tx.query(
+      `
+      WITH empresa_usuario AS (
+        SELECT DISTINCT ON (u.empresa_id) u.empresa_id, u.id AS usuario_id
+          FROM usuarios u
+         WHERE u.ativo AND u.empresa_id IS NOT NULL
+         ORDER BY u.empresa_id, u.id
+      ), fallback_usuario AS (
+        SELECT u.id AS usuario_id FROM usuarios u WHERE u.ativo ORDER BY u.id LIMIT 1
+      )
+      INSERT INTO sales (id, reference, quantity, amount_cents, currency, status, occurred_at,
+                         channel, external_order_id, usuario_id, empresa_id, freight_cents,
+                         created_at, updated_at)
+      SELECT '${ERP_ID_PREFIXO_VENDA}' || v.id,
+             'ERP-' || v.empresa_id || '-' || v.id,
+             COALESCE((SELECT SUM(iv.quantidade)::int FROM itens_venda iv WHERE iv.venda_id = v.id), 0),
+             ROUND(v.total * 100)::int,
+             'BRL',
+             'PAID'::sale_status,
+             COALESCE(v.faturada_em, v.data::timestamptz, v.criado_em, now()),
+             CASE WHEN v.canal_venda IN ('pdv', 'balcao') THEN 'LOJA_FISICA' ELSE 'BROBOND' END::sale_channel,
+             NULL,
+             COALESCE(eu.usuario_id, fb.usuario_id),
+             v.empresa_id,
+             0,
+             COALESCE(v.criado_em, now()),
+             now()
+        FROM vendas v
+        LEFT JOIN empresa_usuario eu ON eu.empresa_id = v.empresa_id
+        CROSS JOIN fallback_usuario fb
+       WHERE v.status IN ('faturada', 'entregue')
+         ${filtroVendas}
+         -- GOLIVE-03/A06-05: pula SOMENTE a venda já representada por uma
+         -- linha analítica própria (marketplace convertido, ligado por
+         -- operational_venda_id). A venda importada do WooCommerce tem
+         -- pedido_externo_id mas NÃO tem linha em sales — projetá-la é o
+         -- que a faz aparecer no BI (antes sumia).
+         AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.operational_venda_id = v.id)
+         AND COALESCE(eu.usuario_id, fb.usuario_id) IS NOT NULL
+      ON CONFLICT (id) DO UPDATE SET
+        reference = EXCLUDED.reference,
+        quantity = EXCLUDED.quantity,
+        amount_cents = EXCLUDED.amount_cents,
+        status = EXCLUDED.status,
+        occurred_at = EXCLUDED.occurred_at,
+        channel = EXCLUDED.channel,
+        usuario_id = EXCLUDED.usuario_id,
+        empresa_id = EXCLUDED.empresa_id,
+        updated_at = now()
+      RETURNING id, empresa_id`,
+      params
+    );
+
+    // 2) Itens da venda → linhas do namespace `erp:item:`.
+    const { rowCount: itensProjetados } = await tx.query(
+      `
+      INSERT INTO sale_items (id, sale_id, product_id, size_id, variacao_externa, quantity,
+                              unit_price_cents, discount_cents, subtotal_cents, created_at)
+      SELECT '${ERP_ID_PREFIXO_ITEM}' || iv.id,
+             '${ERP_ID_PREFIXO_VENDA}' || iv.venda_id,
+             iv.produto_id,
+             iv.tamanho_id,
+             NULL,
+             iv.quantidade,
+             ROUND(iv.preco_unitario * 100)::int,
+             GREATEST(ROUND((iv.preco_unitario * iv.quantidade - iv.subtotal) * 100), 0)::int,
+             ROUND(iv.subtotal * 100)::int,
+             COALESCE(v.criado_em, now())
+        FROM itens_venda iv
+        JOIN vendas v ON v.id = iv.venda_id
+       WHERE v.status IN ('faturada', 'entregue')
+         ${filtroVendas}
+         AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.operational_venda_id = v.id)
+         -- P2-08 (auditoria independente, 2026-10-11): o passo 1 não projeta a
+         -- venda sem responsável ativo; sem repetir a condição AQUI, o item
+         -- entrava órfão e violava a FK "sale_items_sale_id_fkey" (23503), abortando
+         -- a projeção inteira (400 "Referência inválida" na via sob demanda).
+         AND EXISTS (SELECT 1 FROM sales s WHERE s.id = '${ERP_ID_PREFIXO_VENDA}' || iv.venda_id)
+      ON CONFLICT (id) DO UPDATE SET
+        product_id = EXCLUDED.product_id,
+        size_id = EXCLUDED.size_id,
+        quantity = EXCLUDED.quantity,
+        unit_price_cents = EXCLUDED.unit_price_cents,
+        discount_cents = EXCLUDED.discount_cents,
+        subtotal_cents = EXCLUDED.subtotal_cents`,
+      params
+    );
+
+    // 3) Canceladas que já foram projetadas viram CANCELLED (histórico, fora dos totais).
+    const canceladas = await tx.query(
+      `
+      UPDATE sales s
+         SET status = 'CANCELLED'::sale_status, updated_at = now()
+       WHERE s.id LIKE '${ERP_ID_PREFIXO_VENDA}%'
+         AND s.status <> 'CANCELLED'::sale_status
+         ${filtroProjecao}
+         AND EXISTS (
+           SELECT 1 FROM vendas v
+            WHERE '${ERP_ID_PREFIXO_VENDA}' || v.id = s.id
+              AND v.status = 'cancelada'
+         )`,
+      paramsProjecao
+    );
+
+    // 4) Projeção órfã (venda que deixou de ser venda) é removida.
+    const removidas = await tx.query(
+      `
+      DELETE FROM sales s
+       WHERE s.id LIKE '${ERP_ID_PREFIXO_VENDA}%'
+         ${filtroProjecao}
+         AND NOT EXISTS (
+           SELECT 1 FROM vendas v
+            WHERE '${ERP_ID_PREFIXO_VENDA}' || v.id = s.id
+              AND v.status IN ('faturada', 'entregue', 'cancelada')
+         )`,
+      paramsProjecao
+    );
+
+    const idsProjetados = projetadas.map((r: Row) => String(r.id));
+    const empresas = new Set(projetadas.map((r: Row) => Number(r.empresa_id))).size;
+
+    // 5) Margem da venda projetada sai materializada NA MESMA transação — o BI
+    //    nunca lê uma venda PAID sem margem (a janela entre projetar e
+    //    recalcular aparecia como `pedidos: 1, faturamentoCents: 0`).
+    if (idsProjetados.length) {
+      const margem = sqlRecalcularMargens(idsProjetados);
+      await tx.query(margem.sql, margem.params);
+    }
+    return {
+      vendas: projetadas.length,
+      itens: Number(itensProjetados ?? 0),
+      canceladas: Number(canceladas.rowCount ?? 0),
+      removidas: Number(removidas.rowCount ?? 0),
+      empresas,
+      idsProjetados,
+    };
+  });
+}
+
+// Debounce do gancho pós-faturamento: o fluxo da venda não espera o motor.
+let timerProjecaoErp: ReturnType<typeof setTimeout> | null = null;
+const vendasErpPendentes = new Set<number>();
+
+/** Agenda a projeção de uma venda (chamado pelo gancho de faturamento/estorno). */
+export function agendarProjecaoVendasErp(vendaId: number): void {
+  if (hasDatabaseUrl() && !isDbConnected()) return;
+  if (!Number.isInteger(vendaId) || vendaId <= 0) return;
+  vendasErpPendentes.add(vendaId);
+  if (timerProjecaoErp) return;
+  timerProjecaoErp = setTimeout(() => {
+    timerProjecaoErp = null;
+    const pendentes = [...vendasErpPendentes];
+    vendasErpPendentes.clear();
+    if (!pendentes.length) return;
+    void (async () => {
+      try {
+        const projecao = await projetarVendasErp(pendentes);
+        const repo = repoNegocios();
+        if (projecao.idsProjetados.length) await repo.recalcularMargens(projecao.idsProjetados);
+        await repo.recalcularCurvaABC();
+      } catch (e) {
+        console.warn('⚠️  Motor 1. MEU NEGÓCIOS: projeção da venda do ERP falhou —', e instanceof Error ? e.message : e);
+      }
+    })();
+  }, 3_000);
+  timerProjecaoErp.unref?.();
+}
+
+let timerDebounce: ReturnType<typeof setTimeout> | null = null;
+let timerCiclo: ReturnType<typeof setInterval> | null = null;
+
+/** Intervalo do ciclo contínuo (env NEGOCIOS_AUTO_REFRESH_MS; padrão 15 min; 0 desliga). */
+export const AUTO_REFRESH_MS_PADRAO = 15 * 60_000;
+
+async function cicloDoMotor(): Promise<{ margens: number; abc: number } | null> {
+  if (!isDbConnected() || cicloRodando) return null;
+  cicloRodando = true;
+  try {
+    const repo = repoNegocios();
+    // ERP-04: projeta as vendas do ERP ANTES de recalcular — é o que faz venda
+    // faturada fora do gancho (ou anterior a ele) aparecer no BI no ciclo.
+    await projetarVendasErp();
+    const margens = await repo.recalcularMargens();
+    const abc = await repo.recalcularCurvaABC();
+    return { margens: margens.atualizadas, abc: abc.classificados };
+  } catch (e) {
+    console.warn('⚠️  Motor 1. MEU NEGÓCIOS: falha no ciclo de recálculo —', e instanceof Error ? e.message : e);
+    return null;
+  } finally {
+    cicloRodando = false;
+  }
+}
+
+/** Executa um ciclo completo do motor (usado pelo cron de agendados e testes). */
+export async function atualizarMotorNegocios(): Promise<{ margens: number; abc: number }> {
+  const resultado = await cicloDoMotor();
+  return resultado ?? { margens: 0, abc: 0 };
+}
+
+/** Enfileira vendas ingeridas: recálculo coalescido (debounce) margem+ABC. */
+export function agendarRecalculo(ids: string[], empresaId: number): void {
+  if (!isDbConnected()) return;
+  if (!Number.isSafeInteger(empresaId) || empresaId <= 0) return;
+  const doTenant = vendasPendentes.get(empresaId) ?? new Set<string>();
+  for (const id of ids) doTenant.add(id);
+  vendasPendentes.set(empresaId, doTenant);
+  if (timerDebounce) return;
+  timerDebounce = setTimeout(() => {
+    timerDebounce = null;
+    const pendentes = [...vendasPendentes.entries()];
+    vendasPendentes.clear();
+    if (!pendentes.length) return;
+    void (async () => {
+      try {
+        const repo = repoNegocios();
+        for (const [tenantId, saleIds] of pendentes) {
+          await repo.recalcularMargens([...saleIds], tenantId);
+        }
+        await repo.recalcularCurvaABC();
+      } catch (e) {
+        console.warn('⚠️  Motor 1. MEU NEGÓCIOS: recálculo pós-ingestão falhou —', e instanceof Error ? e.message : e);
+      }
+    })();
+  }, 5_000);
+  timerDebounce.unref?.();
+}
+
+/**
+ * Liga o motor no boot: escuta a ingestão de marketplaces (margem da venda
+ * nova em segundos), roda um ciclo inicial e mantém a classificação ABC
+ * contínua por intervalo. Só existe com Postgres — o modo demonstração não
+ * tem `sales` ingeridas e nada é fabricado.
+ */
+export function initNegociosEngine(): void {
+  // O gancho da venda do ERP vale nos DOIS modos (o modo demonstração também
+  // tem venda do ERP — e o BI dele precisa refletir a operação, como o de PG).
+  setOnVendaErpAlterada((evento) => agendarProjecaoVendasErp(evento.vendaId));
+  if (!isDbConnected()) return;
+  setOnSaleIngested(({ empresaId, saleId }) => {
+    agendarRecalculo([saleId], empresaId);
+  });
+  if (process.env.NODE_ENV === 'test') return;
+  const intervalo = Number(process.env.NEGOCIOS_AUTO_REFRESH_MS ?? AUTO_REFRESH_MS_PADRAO);
+  if (!Number.isFinite(intervalo) || intervalo <= 0) return;
+  const inicial = setTimeout(() => {
+    void cicloDoMotor().then((r) => {
+      if (r) console.log(`📊 Motor 1. MEU NEGÓCIOS: ${r.margens} venda(s) com margem real, ${r.abc} produto(s) na curva ABC.`);
+    });
+  }, 10_000);
+  inicial.unref?.();
+  timerCiclo = setInterval(() => void cicloDoMotor(), intervalo);
+  timerCiclo.unref?.();
+}
+
+/** Desliga timers (higienização de teste). */
+export function __desligarMotorNegocios(): void {
+  if (timerCiclo) clearInterval(timerCiclo);
+  timerCiclo = null;
+  if (timerDebounce) clearTimeout(timerDebounce);
+  timerDebounce = null;
+  if (timerProjecaoErp) clearTimeout(timerProjecaoErp);
+  timerProjecaoErp = null;
+  vendasPendentes.clear();
+  vendasErpPendentes.clear();
+  setOnVendaErpAlterada(null);
+}
+ + paramsProjecao.length + '::int');
+  }
+  const filtroProjecao = filtroProjecaoParts.join(' ');
+
+  return withTransaction(async (tx) => {
+    const params: unknown[] = escopo ? [escopo] : [];
+    if (empresaId !== undefined) params.push(empresaId);
+
+    // 1) Vendas faturadas/entregues → linhas PAID do namespace `erp:`.
+    //    O responsável (`usuario_id`, NOT NULL no schema do Commerce) é o
+    //    primeiro usuário ativo da empresa; sem ele a venda não é projetada.
+    const { rows: projetadas } = await tx.query(
+      `
+      WITH empresa_usuario AS (
+        SELECT DISTINCT ON (u.empresa_id) u.empresa_id, u.id AS usuario_id
+          FROM usuarios u
+         WHERE u.ativo AND u.empresa_id IS NOT NULL
+         ORDER BY u.empresa_id, u.id
+      ), fallback_usuario AS (
+        SELECT u.id AS usuario_id FROM usuarios u WHERE u.ativo ORDER BY u.id LIMIT 1
+      )
+      INSERT INTO sales (id, reference, quantity, amount_cents, currency, status, occurred_at,
+                         channel, external_order_id, usuario_id, empresa_id, freight_cents,
+                         created_at, updated_at)
+      SELECT '${ERP_ID_PREFIXO_VENDA}' || v.id,
+             'ERP-' || v.empresa_id || '-' || v.id,
+             COALESCE((SELECT SUM(iv.quantidade)::int FROM itens_venda iv WHERE iv.venda_id = v.id), 0),
+             ROUND(v.total * 100)::int,
+             'BRL',
+             'PAID'::sale_status,
+             COALESCE(v.faturada_em, v.data::timestamptz, v.criado_em, now()),
+             CASE WHEN v.canal_venda IN ('pdv', 'balcao') THEN 'LOJA_FISICA' ELSE 'BROBOND' END::sale_channel,
+             NULL,
+             COALESCE(eu.usuario_id, fb.usuario_id),
+             v.empresa_id,
+             0,
+             COALESCE(v.criado_em, now()),
+             now()
+        FROM vendas v
+        LEFT JOIN empresa_usuario eu ON eu.empresa_id = v.empresa_id
+        CROSS JOIN fallback_usuario fb
+       WHERE v.status IN ('faturada', 'entregue')
+         ${filtroVendas}
+         -- GOLIVE-03/A06-05: pula SOMENTE a venda já representada por uma
+         -- linha analítica própria (marketplace convertido, ligado por
+         -- operational_venda_id). A venda importada do WooCommerce tem
+         -- pedido_externo_id mas NÃO tem linha em sales — projetá-la é o
+         -- que a faz aparecer no BI (antes sumia).
+         AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.operational_venda_id = v.id)
+         AND COALESCE(eu.usuario_id, fb.usuario_id) IS NOT NULL
+      ON CONFLICT (id) DO UPDATE SET
+        reference = EXCLUDED.reference,
+        quantity = EXCLUDED.quantity,
+        amount_cents = EXCLUDED.amount_cents,
+        status = EXCLUDED.status,
+        occurred_at = EXCLUDED.occurred_at,
+        channel = EXCLUDED.channel,
+        usuario_id = EXCLUDED.usuario_id,
+        empresa_id = EXCLUDED.empresa_id,
+        updated_at = now()
+      RETURNING id, empresa_id`,
+      params
+    );
+
+    // 2) Itens da venda → linhas do namespace `erp:item:`.
+    const { rowCount: itensProjetados } = await tx.query(
+      `
+      INSERT INTO sale_items (id, sale_id, product_id, size_id, variacao_externa, quantity,
+                              unit_price_cents, discount_cents, subtotal_cents, created_at)
+      SELECT '${ERP_ID_PREFIXO_ITEM}' || iv.id,
+             '${ERP_ID_PREFIXO_VENDA}' || iv.venda_id,
+             iv.produto_id,
+             iv.tamanho_id,
+             NULL,
+             iv.quantidade,
+             ROUND(iv.preco_unitario * 100)::int,
+             GREATEST(ROUND((iv.preco_unitario * iv.quantidade - iv.subtotal) * 100), 0)::int,
+             ROUND(iv.subtotal * 100)::int,
+             COALESCE(v.criado_em, now())
+        FROM itens_venda iv
+        JOIN vendas v ON v.id = iv.venda_id
+       WHERE v.status IN ('faturada', 'entregue')
+         ${filtroVendas}
+         AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.operational_venda_id = v.id)
+         -- P2-08 (auditoria independente, 2026-10-11): o passo 1 não projeta a
+         -- venda sem responsável ativo; sem repetir a condição AQUI, o item
+         -- entrava órfão e violava a FK "sale_items_sale_id_fkey" (23503), abortando
+         -- a projeção inteira (400 "Referência inválida" na via sob demanda).
+         AND EXISTS (SELECT 1 FROM sales s WHERE s.id = '${ERP_ID_PREFIXO_VENDA}' || iv.venda_id)
+      ON CONFLICT (id) DO UPDATE SET
+        product_id = EXCLUDED.product_id,
+        size_id = EXCLUDED.size_id,
+        quantity = EXCLUDED.quantity,
+        unit_price_cents = EXCLUDED.unit_price_cents,
+        discount_cents = EXCLUDED.discount_cents,
+        subtotal_cents = EXCLUDED.subtotal_cents`,
+      params
+    );
+
+    // 3) Canceladas que já foram projetadas viram CANCELLED (histórico, fora dos totais).
+    const canceladas = await tx.query(
+      `
+      UPDATE sales s
+         SET status = 'CANCELLED'::sale_status, updated_at = now()
+       WHERE s.id LIKE '${ERP_ID_PREFIXO_VENDA}%'
+         AND s.status <> 'CANCELLED'::sale_status
+         ${filtroProjecao}
+         AND EXISTS (
+           SELECT 1 FROM vendas v
+            WHERE '${ERP_ID_PREFIXO_VENDA}' || v.id = s.id
+              AND v.status = 'cancelada'
+         )`,
+      paramsProjecao
+    );
+
+    // 4) Projeção órfã (venda que deixou de ser venda) é removida.
+    const removidas = await tx.query(
+      `
+      DELETE FROM sales s
+       WHERE s.id LIKE '${ERP_ID_PREFIXO_VENDA}%'
+         ${filtroProjecao}
+         AND NOT EXISTS (
+           SELECT 1 FROM vendas v
+            WHERE '${ERP_ID_PREFIXO_VENDA}' || v.id = s.id
+              AND v.status IN ('faturada', 'entregue', 'cancelada')
+         )`,
+      paramsProjecao
+    );
+
+    const idsProjetados = projetadas.map((r: Row) => String(r.id));
+    const empresas = new Set(projetadas.map((r: Row) => Number(r.empresa_id))).size;
+
+    // 5) Margem da venda projetada sai materializada NA MESMA transação — o BI
+    //    nunca lê uma venda PAID sem margem (a janela entre projetar e
+    //    recalcular aparecia como `pedidos: 1, faturamentoCents: 0`).
+    if (idsProjetados.length) {
+      const margem = sqlRecalcularMargens(idsProjetados);
+      await tx.query(margem.sql, margem.params);
+    }
+    return {
+      vendas: projetadas.length,
+      itens: Number(itensProjetados ?? 0),
+      canceladas: Number(canceladas.rowCount ?? 0),
+      removidas: Number(removidas.rowCount ?? 0),
+      empresas,
+      idsProjetados,
+    };
+  });
+}
+
+// Debounce do gancho pós-faturamento: o fluxo da venda não espera o motor.
+let timerProjecaoErp: ReturnType<typeof setTimeout> | null = null;
+const vendasErpPendentes = new Set<number>();
+
+/** Agenda a projeção de uma venda (chamado pelo gancho de faturamento/estorno). */
+export function agendarProjecaoVendasErp(vendaId: number): void {
+  if (hasDatabaseUrl() && !isDbConnected()) return;
+  if (!Number.isInteger(vendaId) || vendaId <= 0) return;
+  vendasErpPendentes.add(vendaId);
+  if (timerProjecaoErp) return;
+  timerProjecaoErp = setTimeout(() => {
+    timerProjecaoErp = null;
+    const pendentes = [...vendasErpPendentes];
+    vendasErpPendentes.clear();
+    if (!pendentes.length) return;
+    void (async () => {
+      try {
+        const projecao = await projetarVendasErp(pendentes);
+        const repo = repoNegocios();
+        if (projecao.idsProjetados.length) await repo.recalcularMargens(projecao.idsProjetados);
+        await repo.recalcularCurvaABC();
+      } catch (e) {
+        console.warn('⚠️  Motor 1. MEU NEGÓCIOS: projeção da venda do ERP falhou —', e instanceof Error ? e.message : e);
+      }
+    })();
+  }, 3_000);
+  timerProjecaoErp.unref?.();
+}
+
+let timerDebounce: ReturnType<typeof setTimeout> | null = null;
+let timerCiclo: ReturnType<typeof setInterval> | null = null;
+
+/** Intervalo do ciclo contínuo (env NEGOCIOS_AUTO_REFRESH_MS; padrão 15 min; 0 desliga). */
+export const AUTO_REFRESH_MS_PADRAO = 15 * 60_000;
+
+async function cicloDoMotor(): Promise<{ margens: number; abc: number } | null> {
+  if (!isDbConnected() || cicloRodando) return null;
+  cicloRodando = true;
+  try {
+    const repo = repoNegocios();
+    // ERP-04: projeta as vendas do ERP ANTES de recalcular — é o que faz venda
+    // faturada fora do gancho (ou anterior a ele) aparecer no BI no ciclo.
+    await projetarVendasErp();
+    const margens = await repo.recalcularMargens();
+    const abc = await repo.recalcularCurvaABC();
+    return { margens: margens.atualizadas, abc: abc.classificados };
+  } catch (e) {
+    console.warn('⚠️  Motor 1. MEU NEGÓCIOS: falha no ciclo de recálculo —', e instanceof Error ? e.message : e);
+    return null;
+  } finally {
+    cicloRodando = false;
+  }
+}
+
+/** Executa um ciclo completo do motor (usado pelo cron de agendados e testes). */
+export async function atualizarMotorNegocios(): Promise<{ margens: number; abc: number }> {
+  const resultado = await cicloDoMotor();
+  return resultado ?? { margens: 0, abc: 0 };
+}
+
+/** Enfileira vendas ingeridas: recálculo coalescido (debounce) margem+ABC. */
+export function agendarRecalculo(ids: string[], empresaId: number): void {
+  if (!isDbConnected()) return;
+  if (!Number.isSafeInteger(empresaId) || empresaId <= 0) return;
+  const doTenant = vendasPendentes.get(empresaId) ?? new Set<string>();
+  for (const id of ids) doTenant.add(id);
+  vendasPendentes.set(empresaId, doTenant);
+  if (timerDebounce) return;
+  timerDebounce = setTimeout(() => {
+    timerDebounce = null;
+    const pendentes = [...vendasPendentes.entries()];
+    vendasPendentes.clear();
+    if (!pendentes.length) return;
+    void (async () => {
+      try {
+        const repo = repoNegocios();
+        for (const [tenantId, saleIds] of pendentes) {
+          await repo.recalcularMargens([...saleIds], tenantId);
+        }
+        await repo.recalcularCurvaABC();
+      } catch (e) {
+        console.warn('⚠️  Motor 1. MEU NEGÓCIOS: recálculo pós-ingestão falhou —', e instanceof Error ? e.message : e);
+      }
+    })();
+  }, 5_000);
+  timerDebounce.unref?.();
+}
+
+/**
+ * Liga o motor no boot: escuta a ingestão de marketplaces (margem da venda
+ * nova em segundos), roda um ciclo inicial e mantém a classificação ABC
+ * contínua por intervalo. Só existe com Postgres — o modo demonstração não
+ * tem `sales` ingeridas e nada é fabricado.
+ */
+export function initNegociosEngine(): void {
+  // O gancho da venda do ERP vale nos DOIS modos (o modo demonstração também
+  // tem venda do ERP — e o BI dele precisa refletir a operação, como o de PG).
+  setOnVendaErpAlterada((evento) => agendarProjecaoVendasErp(evento.vendaId));
+  if (!isDbConnected()) return;
+  setOnSaleIngested(({ empresaId, saleId }) => {
+    agendarRecalculo([saleId], empresaId);
+  });
+  if (process.env.NODE_ENV === 'test') return;
+  const intervalo = Number(process.env.NEGOCIOS_AUTO_REFRESH_MS ?? AUTO_REFRESH_MS_PADRAO);
+  if (!Number.isFinite(intervalo) || intervalo <= 0) return;
+  const inicial = setTimeout(() => {
+    void cicloDoMotor().then((r) => {
+      if (r) console.log(`📊 Motor 1. MEU NEGÓCIOS: ${r.margens} venda(s) com margem real, ${r.abc} produto(s) na curva ABC.`);
+    });
+  }, 10_000);
+  inicial.unref?.();
+  timerCiclo = setInterval(() => void cicloDoMotor(), intervalo);
+  timerCiclo.unref?.();
+}
+
+/** Desliga timers (higienização de teste). */
+export function __desligarMotorNegocios(): void {
+  if (timerCiclo) clearInterval(timerCiclo);
+  timerCiclo = null;
+  if (timerDebounce) clearTimeout(timerDebounce);
+  timerDebounce = null;
+  if (timerProjecaoErp) clearTimeout(timerProjecaoErp);
+  timerProjecaoErp = null;
+  vendasPendentes.clear();
+  vendasErpPendentes.clear();
+  setOnVendaErpAlterada(null);
+}
+ + ((escopo ? 1 : 0) + 1) + '::int' : '',
   ].filter(Boolean).join(' ');
   const idsTexto = escopo ? escopo.map((id) => `${ERP_ID_PREFIXO_VENDA}${id}`) : null;
   const paramsProjecao: unknown[] = idsTexto ? [idsTexto] : [];
