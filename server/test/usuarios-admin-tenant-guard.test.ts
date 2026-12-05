@@ -177,12 +177,12 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   await s.insert(RESOURCES.auditoria, {
     empresa_id: empresaAId, usuario_id: usuarioMultiId, usuario: String(usuarioMulti.email),
     acao: 'login', recurso: 'usuarios', registro_id: usuarioMultiId,
-    descricao: 'Evento permitido no tenant A', data: new Date().toISOString(),
+    descricao: 'Evento permitido no tenant A', data: '2026-12-05T08:00:00.100Z',
   });
   await s.insert(RESOURCES.auditoria, {
     empresa_id: empresaCId, usuario_id: usuarioMultiId, usuario: String(usuarioMulti.email),
     acao: 'login', recurso: 'usuarios', registro_id: usuarioMultiId,
-    descricao: 'Evento histórico fora do escopo', data: new Date().toISOString(),
+    descricao: 'Evento histórico fora do escopo', data: '2026-12-05T08:00:00.500Z',
   });
 
   // Consolidação permite leitura global somente nas empresas autorizadas,
@@ -193,6 +193,7 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   assert.equal(Number(ficha.acessos_total), 1);
   assert.ok(ficha.historico.every((evento: any) => Number(evento.empresa_id) !== empresaCId));
   assert.ok(ficha.acessos.every((evento: any) => Number(evento.empresa_id) !== empresaCId));
+  assert.equal(Number(ficha.historico[0].empresa_id), empresaAId, 'a ordenação usa a precisão do timestamp mesmo quando o PG retorna Date');
   const fichaImpressao = await construirFichaUsuarioPrintIR(usuarioMultiId, escopoDe(adminGlobal), adminGlobal as any);
   assert.equal(fichaImpressao.docType, 'ficha_usuario');
 
