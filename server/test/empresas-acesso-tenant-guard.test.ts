@@ -73,7 +73,7 @@ test('administração de concessões respeita o tenant do administrador e exige 
   await esperarErro(
     () => chamar(listarEmpresasDoUsuario, reqDe({}, { params: { id: usuarioBId }, user: adminA })),
     404,
-    /Empresa não encontrada/i
+    /Usuário não encontrado/i
   );
 
   // Um administrador com acesso aos dois tenants, mas sem autoridade da raiz,
@@ -128,7 +128,7 @@ test('administração de concessões respeita o tenant do administrador e exige 
   await esperarErro(
     () => chamar(listarEmpresasDoUsuario, reqDe({}, { params: { id: usuarioAId }, user: adminA })),
     404,
-    /Empresa não encontrada/i
+    /Usuário não encontrado/i
   );
 
   // Visão consolidada permite consultar os vínculos autorizados, mas não gravar.
