@@ -70,6 +70,25 @@ test('controle: execução manual do relatório exige perfil administrador', asy
   );
 });
 
+test('isolamento: admin de uma empresa não pode disparar relatórios e motor globais', async () => {
+  const res = { status() { return this; }, json() { return this; } } as any;
+  await assert.rejects(
+    () => runScheduled({
+      user: {
+        id: 10,
+        name: 'Admin Empresa A',
+        perfil: 'admin',
+        empresa_id: 101,
+        empresa_sessao: 101,
+        empresas: [101],
+        pode_consolidar: false,
+        consolidar: false,
+      },
+    } as any, res),
+    (erro: any) => erro?.status === 403,
+  );
+});
+
 test('estrutura: as rotas /api/admin/* são montadas depois da exigência de administrador', () => {
   const index = readFileSync(fileURLToPath(new URL('../src/index.ts', import.meta.url)), 'utf8');
   const guarda = index.indexOf("app.use('/api/admin', requireRole('admin'))");
