@@ -1349,6 +1349,9 @@ export async function createRecord(r: Resource, body: unknown, actor: Actor, ctx
   const escopo = ctx.escopo === undefined ? escopoDe(actor) : (comoEscopo(ctx.escopo) ?? escopoDeSistema());
   carimbarEmpresa(r, data, escopo);
   if (r.key === 'usuarios') {
+    if (escopo.consolidado) {
+      throw new HttpError(403, 'A visão consolidada é somente leitura. A criação de identidades deve ocorrer com uma empresa específica ativa.');
+    }
     const bruto = body && typeof body === 'object' ? body as Record<string, unknown> : {};
     if (bruto.empresa_id !== undefined && Number(bruto.empresa_id) !== escopo.empresaId) {
       throw new HttpError(403, 'Um usuário novo só pode ser vinculado à empresa ativa da sessão.');
