@@ -368,10 +368,10 @@ function parseIdParam(req: Request): number {
  * acessos vencidos/a vencer, contas paradas). Tudo calculado sobre a lista
  * completa — a tabela de usuários é pequena (< milhares) em qualquer ERP.
  */
-async function listarUsuariosNoEscopo(actor: { perfil: string; empresa_id?: number; empresa_sessao?: number | null; empresas?: number[]; pode_consolidar?: boolean; consolidar?: boolean }): Promise<Record<string, any>[]> {
+async function listarUsuariosNoEscopo(actor: { perfil: string; empresa_id?: number; empresa_sessao?: number | null; empresas?: number[]; pode_consolidar?: boolean; consolidar?: boolean }, tx?: any): Promise<Record<string, any>[]> {
   const store = getStore();
   const pageSize = 5000;
-  const primeira = await store.list(RESOURCES.usuarios, { page: 1, pageSize, sort: 'nome', dir: 'asc' });
+  const primeira = await store.list(RESOURCES.usuarios, { page: 1, pageSize, sort: 'nome', dir: 'asc' }, tx);
   const candidatos = [...primeira.rows];
   const total = Number(primeira.total);
   if (!Number.isSafeInteger(total) || total < candidatos.length) {
@@ -379,7 +379,7 @@ async function listarUsuariosNoEscopo(actor: { perfil: string; empresa_id?: numb
   }
   const paginas = Math.ceil(total / pageSize);
   for (let page = 2; page <= paginas; page += 1) {
-    const proxima = await store.list(RESOURCES.usuarios, { page, pageSize, sort: 'nome', dir: 'asc' });
+    const proxima = await store.list(RESOURCES.usuarios, { page, pageSize, sort: 'nome', dir: 'asc' }, tx);
     if (Number(proxima.total) !== total || !proxima.rows.length) {
       throw new HttpError(503, 'A lista de usuários mudou durante a leitura consolidada. Tente novamente.');
     }
@@ -651,13 +651,13 @@ export async function desativarUsuario(req: Request, res: Response) {
     desativado_motivo: motivo,
     token_versao: Number(row.token_versao || 0) + 1,
   };
-  if (row.perfil === 'admin' && administradorElegivelParaContinuidade(row)) {
-    const lista = await listarUsuariosNoEscopo(actor);
-    const outros = lista.filter((u) => Number(u.id) !== Number(row.id) && administradorElegivelParaContinuidade(u));
-    if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
-  }
   await store.transaction(async (tx) => {
     await exigirPreservarAdministradoresGlobais(store, row, patchDesativacao, tx);
+    if (row.perfil === 'admin' && administradorElegivelParaContinuidade(row)) {
+      const lista = await listarUsuariosNoEscopo(actor, tx);
+      const outros = lista.filter((u) => Number(u.id) !== Number(row.id) && administradorElegivelParaContinuidade(u));
+      if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
+    }
     await store.update(RESOURCES.usuarios, id, patchDesativacao, tx);
   });
   const sessoes = await revogarTodas(id);
@@ -787,14 +787,14 @@ export async function bloquearUsuario(req: Request, res: Response) {
   const patch: Record<string, unknown> = { motivo_bloqueio: motivo };
   if (duracao === null) patch.bloqueio_manual = true;
   else patch.bloqueado_ate = new Date(Date.now() + duracao * 60_000).toISOString();
-  if (row.perfil === 'admin' && administradorElegivelParaContinuidade(row) && !administradorElegivelParaContinuidade({ ...row, ...patch })) {
-    const lista = await listarUsuariosNoEscopo(actor);
-    const outros = lista.filter((u) => Number(u.id) !== Number(row.id) && administradorElegivelParaContinuidade(u));
-    if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
-  }
   const prazo = duracao === null ? 'sem prazo (até desbloqueio manual)' : `por ${duracao >= 1440 ? `${Math.round(duracao / 1440)} dia(s)` : duracao >= 60 ? `${Math.round(duracao / 60)} hora(s)` : `${duracao} minuto(s)`}`;
   await store.transaction(async (tx) => {
     await exigirPreservarAdministradoresGlobais(store, row, patch, tx);
+    if (row.perfil === 'admin' && administradorElegivelParaContinuidade(row) && !administradorElegivelParaContinuidade({ ...row, ...patch })) {
+      const lista = await listarUsuariosNoEscopo(actor, tx);
+      const outros = lista.filter((u) => Number(u.id) !== Number(row.id) && administradorElegivelParaContinuidade(u));
+      if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
+    }
     await store.update(RESOURCES.usuarios, id, patch, tx);
     await store.audit({
       usuario_id: actor.id,
