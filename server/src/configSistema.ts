@@ -50,6 +50,16 @@ function exigirAdminGlobal(actor: { perfil?: string }, verbo: string): void {
   }
 }
 
+/** A consolidação é leitura; escrita global fica restrita ao admin da empresa-raiz. */
+function exigirAdminGrupoEscrita(actor: { perfil?: string; empresa_id?: number; empresa_sessao?: number | null; consolidar?: boolean }, verbo: string): void {
+  exigirAdmin(actor, verbo);
+  const escopo = escopoDoAtor(actor as any);
+  const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
+  if (padrao !== 1 || escopo.empresaId !== 1 || escopo.consolidado) {
+    throw new HttpError(403, 'A consolidação é somente leitura. A alteração global exige administrador da empresa-raiz com a empresa-raiz ativa.');
+  }
+}
+
 /** GET /api/admin/config/endereco-publico — diagnóstico do endereço dos links. */
 export async function obterEnderecoPublico(req: Request, res: Response) {
   const actor = currentUser(req);
@@ -66,7 +76,7 @@ export async function obterEnderecoPublico(req: Request, res: Response) {
 /** PUT /api/admin/config/endereco-publico — { valor } salva o endereço público. */
 export async function salvarEnderecoPublico(req: Request, res: Response) {
   const actor = currentUser(req);
-  exigirAdmin(actor, 'configuram o endereço público do ERP');
+  exigirAdminGrupoEscrita(actor, 'configuram o endereço público do ERP');
   exigirReautenticacao(req);
   const v = validarOrigemPublica(req.body?.valor);
   if (!v.ok) throw new HttpError(400, v.erro);
@@ -98,7 +108,7 @@ export async function salvarEnderecoPublico(req: Request, res: Response) {
 /** DELETE /api/admin/config/endereco-publico — apaga o valor salvo (volta ao APP_URL/requisição). */
 export async function removerEnderecoPublico(req: Request, res: Response) {
   const actor = currentUser(req);
-  exigirAdmin(actor, 'configuram o endereço público do ERP');
+  exigirAdminGrupoEscrita(actor, 'configuram o endereço público do ERP');
   exigirReautenticacao(req);
   const antes = await carregarOrigemDoBanco();
   await removerConfig(CHAVE_APP_URL);
