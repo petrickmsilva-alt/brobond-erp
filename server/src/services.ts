@@ -38,7 +38,7 @@ import {
   resolverFunilPadrao,
 } from './crm';
 import { notificarAtividadeAtualizada, notificarAtividadeCriada } from './crmNotificacoes';
-import { invalidarCacheCarteira } from './empresasAcesso';
+import { invalidarCacheCarteira, invalidarCacheEmpresas } from './empresasAcesso';
 import {
   aplicarFiltroEmpresa,
   aplicarFiltroCarteira,
@@ -369,9 +369,7 @@ export async function listRecords(r: Resource, p: ListParams, escopoOuAtor?: Esc
   // Filtros virtuais do módulo Usuários (status consolidado, MFA, senha, acesso):
   // a tabela de usuários é pequena, então filtra em JS sobre a lista completa
   // — com total e paginação corretos — em vez de aproximar na página atual.
-  if (r.key === 'usuarios' && (p.filter?.status || p.filter?.mfa || p.filter?.parado30d || p.filter?.senha || p.filter?.acesso)) {
-    return listUsuariosFiltrados(p);
-  }
+  if (r.key === 'usuarios') return listUsuariosFiltrados(p, escopo);
   // MULTIEMPRESA: o recorte entra como filtro obrigatório (AND) e descarta
   // qualquer `f.empresa_id` que o cliente tenha tentado injetar.
   // A06-14: o mesmo vale para a CARTEIRA — o representante só lista a própria.
@@ -678,13 +676,71 @@ async function anotarUsoVinculado(r: Resource, rows: Row[], escopo?: EscopoEmpre
 }
 
 /** Lista de usuários com filtro por status consolidado, MFA, senha e/ou período de acesso (admin). */
-async function listUsuariosFiltrados(p: ListParams) {
+/**
+ * Usuários são identidades globais, mas o vínculo de acesso é multiempresa.
+ * Sem consolidação, só aparecem/operam contas cujo conjunto inteiro de vínculos
+ * está restrito à empresa ativa. Conta compartilhada entre tenants é uma
+ * identidade global: exige consolidação explícita para leitura e escrita.
+ */
+async function usuarioDentroDoEscopo(
+  row: Row,
+  escopo: EscopoEmpresa | undefined,
+  tx?: Tx
+): Promise<boolean> {
+  if (!escopo || escopo.consolidado) return true;
+  const padrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : EMPRESA_PADRAO;
+  const r = getResource('usuario_empresas');
+  if (!r) return padrao === escopo.empresaId;
+  const links = await getStore().list(r, {
+    page: 1,
+    pageSize: 1000,
+    filter: { usuario_id: Number(row.id) },
+  }, tx);
+  const empresas = new Set<number>([padrao]);
+  for (const link of links.rows) {
+    const id = Number(link.empresa_id);
+    if (Number.isInteger(id) && id > 0) empresas.add(id);
+  }
+  return empresas.size === 1 && empresas.has(escopo.empresaId);
+}
+
+export async function filtrarUsuariosNoEscopo(rows: Row[], escopo: EscopoEmpresa | undefined): Promise<Row[]> {
+  if (!escopo || escopo.consolidado || !rows.length) return rows;
+  const r = getResource('usuario_empresas');
+  const links = r
+    ? await getStore().list(r, { page: 1, pageSize: 50_000 })
+    : { rows: [] as Row[] };
+  const porUsuario = new Map<number, Set<number>>();
+  for (const link of links.rows) {
+    const usuarioId = Number(link.usuario_id);
+    const empresaId = Number(link.empresa_id);
+    if (!Number.isInteger(usuarioId) || usuarioId <= 0 || !Number.isInteger(empresaId) || empresaId <= 0) continue;
+    const ids = porUsuario.get(usuarioId) ?? new Set<number>();
+    ids.add(empresaId);
+    porUsuario.set(usuarioId, ids);
+  }
+  return rows.filter((row) => {
+    const padrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : EMPRESA_PADRAO;
+    if (padrao !== escopo.empresaId) return false;
+    const ids = porUsuario.get(Number(row.id));
+    return !ids || [...ids].every((id) => id === escopo.empresaId);
+  });
+}
+
+async function exigirUsuarioNoEscopo(row: Row, escopo: EscopoEmpresa | undefined, tx?: Tx): Promise<void> {
+  if (!(await usuarioDentroDoEscopo(row, escopo, tx))) {
+    throw new HttpError(404, 'Usuário não encontrado(a).');
+  }
+}
+
+async function listUsuariosFiltrados(p: ListParams, escopo: EscopoEmpresa | undefined) {
   const r = getResource('usuarios')!;
   const { status, mfa, parado30d, senha, acesso, ...base } = p.filter || {};
   const full = await getStore().list(r, { q: p.q, page: 1, pageSize: 5000, sort: p.sort, dir: p.dir, filter: base });
-  await attachImages(r, full.rows);
-  anotarStatusSenha(r, full.rows);
-  let rows = full.rows;
+  const noEscopo = await filtrarUsuariosNoEscopo(full.rows, escopo);
+  await attachImages(r, noEscopo);
+  anotarStatusSenha(r, noEscopo);
+  let rows = noEscopo;
   if (typeof status === 'string' && status) rows = rows.filter((row) => row.status_conta === status);
   if (typeof senha === 'string' && senha) rows = rows.filter((row) => row.senha_status === senha);
   if (mfa === 'sim') rows = rows.filter((row) => !!row.mfa_ativado_em);
@@ -725,6 +781,7 @@ export async function getRecord(r: Resource, id: number, escopoOuAtor?: EscopoOu
   // usa get() para carregar os labels/joins do recurso, sem expor IDs alheios.
   const posse = await store.findOneWhere(r, filtro);
   if (!posse) throw new HttpError(404, `${r.singular} não encontrado(a).`);
+  if (r.key === 'usuarios') await exigirUsuarioNoEscopo(posse, escopo);
   const row = await store.get(r, id);
   if (!row) throw new HttpError(404, `${r.singular} não encontrado(a).`);
   // Clientes usam autorização temporal; o assert síncrono legado não é fonte de verdade.
@@ -1345,7 +1402,12 @@ export async function createRecord(r: Resource, body: unknown, actor: Actor, ctx
         await responsavelCheckout(escopo.empresaId, data);
       }
       // Regras específicas
-      if (r.key === 'usuarios') await prepareUserPayload(data, null, actor);
+      if (r.key === 'usuarios') {
+        // A conta nasce vinculada à empresa ativa do criador; o cliente não
+        // escolhe nem injeta empresa_id no formulário.
+        (data as Record<string, unknown>).empresa_id = escopo.empresaId;
+        await prepareUserPayload(data, null, actor);
+      }
       if (r.key === 'catalogos') await prepareCatalogosPayload(data, null, actor);
       if (r.key === 'politicas_comerciais') prepararPoliticaComercial(data, null);
       if (r.key === 'unidade_conversoes') await validarConversaoDeUnidade(data, escopo.empresaId, tx);
@@ -1576,6 +1638,7 @@ export async function updateRecord(r: Resource, id: number, body: unknown, actor
       const filtroAntes = temEscopoEmpresa(r) ? { id, empresa_id: escopo.empresaId } : { id };
       const before = await s.findOneWhere(r, filtroAntes, tx);
       if (!before) throw new HttpError(404, `${r.singular} não encontrado(a).`);
+      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(before, escopo, tx);
       if (r.key === 'clientes' && idCarteiraDoEscopo(escopo) !== null) {
         if (!(await clienteNaCarteiraVigente(s, id, escopo, tx))) throw new HttpError(404, 'Cliente não encontrado(a).');
       } else {
@@ -1921,6 +1984,7 @@ export async function deleteRecord(r: Resource, id: number, actor: Actor, escopo
       const filtroAntes = temEscopoEmpresa(r) ? { id, empresa_id: escopo.empresaId } : { id };
       const before = await s.findOneWhere(r, filtroAntes, tx);
       if (!before) throw new HttpError(404, `${r.singular} não encontrado(a).`);
+      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(before, escopo, tx);
       if (r.key === 'clientes' && idCarteiraDoEscopo(escopo) !== null) {
         if (!(await clienteNaCarteiraVigente(s, id, escopo, tx))) throw new HttpError(404, 'Cliente não encontrado(a).');
       } else {
