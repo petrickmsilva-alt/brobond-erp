@@ -301,13 +301,28 @@ function exigirAdminGlobal(actor: { perfil: string }, acao: string): void {
 }
 
 /**
+ * Escritas globais não podem ser autorizadas pelo privilégio de consolidação:
+ * `pode_consolidar` é deliberadamente somente leitura. Até existir uma
+ * capacidade explícita de administração do grupo, a política global só pode
+ * ser alterada por administrador operando na empresa-raiz, sem consolidação.
+ */
+function exigirAdminGrupoEscrita(actor: { perfil: string; empresa_id?: number; empresa_sessao?: number | null; consolidar?: boolean }, acao: string): void {
+  exigirAdmin(actor, acao);
+  const escopo = escopoDoAtor(actor as any);
+  const empresaPadrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
+  if (empresaPadrao !== 1 || escopo.empresaId !== 1 || escopo.consolidado) {
+    throw new HttpError(403, 'A consolidação é somente leitura. Esta alteração global exige administrador da empresa-raiz, com a empresa-raiz ativa.');
+  }
+}
+
+/**
  * A conta de usuário é global ao grupo, mesmo quando possui empresa padrão.
  * Um admin local só administra contas restritas à sua empresa ativa. Se o
  * usuário possui vínculos com outras empresas, a operação exige visão de grupo
  * explicitamente ativada e acesso autorizado a TODAS as empresas do usuário.
  * Isso protege sessões, MFA, credenciais e ciclo de vida compartilhados.
  */
-async function exigirAdminSobreUsuario(actor: { perfil: string }, row: Record<string, any>): Promise<void> {
+async function exigirAdminSobreUsuario(actor: { perfil: string }, row: Record<string, any>, modo: 'leitura' | 'escrita' = 'escrita'): Promise<void> {
   const empresaPadrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : 1;
   const empresas = await empresasDoUsuarioEstrito(Number(row.id), empresaPadrao);
   const escopo = escopoDoAtor(actor as any);
@@ -316,6 +331,11 @@ async function exigirAdminSobreUsuario(actor: { perfil: string }, row: Record<st
   if (!todasPermitidas || (atravessaEmpresas && !escopo.consolidado)) {
     // 404 evita confirmar a existência de uma conta fora do escopo autorizado.
     throw new HttpError(404, 'Usuário não encontrado.');
+  }
+  if (atravessaEmpresas && modo === 'escrita') {
+    // A visão consolidada não concede autoridade para alterar identidade,
+    // credenciais, MFA, sessões ou ciclo de vida compartilhados entre tenants.
+    throw new HttpError(403, 'A consolidação é somente leitura. A administração desta conta exige uma autorização de escrita de grupo.');
   }
 }
 
@@ -469,7 +489,7 @@ export async function atividadeUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
-  await exigirAdminSobreUsuario(actor, row);
+  await exigirAdminSobreUsuario(actor, row, 'leitura');
   const vencSenha = vencimentoSenha(row, await obterPolitica());
 
   const [sessoes, historico, acessos, acessosAmplos] = await Promise.all([
@@ -530,7 +550,7 @@ export async function sessoesUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
-  await exigirAdminSobreUsuario(actor, row);
+  await exigirAdminSobreUsuario(actor, row, 'leitura');
   const sessoes = await store.listSessoesAtivas(id);
   res.json({
     usuario: { id: Number(row.id), nome: String(row.nome || ''), email: String(row.email || '') },
@@ -859,7 +879,7 @@ export async function obterPoliticaSenha(req: Request, res: Response) {
 /** PUT /api/usuarios/politica-senha — grava a política (admin + reautenticação). */
 export async function salvarPoliticaSenha(req: Request, res: Response) {
   const actor = currentUser(req);
-  exigirAdminGlobal(actor, 'alteram a política global de senha.');
+  exigirAdminGrupoEscrita(actor, 'alteram a política global de senha.');
   exigirReautenticacao(req);
   const { salvarPolitica, validarPoliticaPatch } = await import('./politicaSenha');
   const v = validarPoliticaPatch(req.body);
