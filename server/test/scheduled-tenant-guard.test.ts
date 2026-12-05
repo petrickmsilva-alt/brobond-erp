@@ -74,11 +74,8 @@ test('operações globais separam leitura consolidada de escrita da empresa-raiz
     403,
     /empresa-raiz/i
   );
-  await esperarErro(
-    () => chamar(cronWebhooks, reqDe({}, { user: adminRaizEscrita })),
-    503,
-    /CRON_SECRET não configurado/i
-  );
+  const retryRaiz = await chamar(cronWebhooks, reqDe({}, { user: adminRaizEscrita }));
+  assert.equal(retryRaiz.ok, true, 'admin raiz autenticado pode processar retries sem reutilizar o Bearer como CRON_SECRET');
   await esperarErro(
     () => chamar(reconciliarWebhooksLegados, reqDe({ aplicar: true, confirmar: 'RECONCILIAR_WEBHOOKS' }, { user: adminGlobal })),
     403,
