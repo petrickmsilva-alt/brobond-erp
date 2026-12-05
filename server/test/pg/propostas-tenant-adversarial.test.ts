@@ -165,12 +165,15 @@ test('Propostas PostgreSQL adversarial: leitura, workflow, subitens e conversão
   } finally {
     if (empresas.length) {
       await query('DELETE FROM itens_venda WHERE venda_id IN (SELECT id FROM vendas WHERE empresa_id = ANY($1::int[]))', [empresas]);
-      await query('DELETE FROM vendas WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM proposta_itens WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM proposta_eventos WHERE empresa_id = ANY($1::int[])', [empresas]);
+      // A proposta referencia a venda e a venda referencia a proposta. Apagar
+      // primeiro o pai comercial remove a referência inversa sem violar
+      // propostas_convertida_tem_pedido caso uma regressão tenha convertido.
+      await query('DELETE FROM propostas WHERE empresa_id = ANY($1::int[])', [empresas]);
+      await query('DELETE FROM vendas WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM auditoria WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM operational_audit_events WHERE empresa_id = ANY($1::int[])', [empresas]);
-      await query('DELETE FROM propostas WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM clientes WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM produtos WHERE empresa_id = ANY($1::int[])', [empresas]);
       await query('DELETE FROM usuarios WHERE empresa_id = ANY($1::int[])', [empresas]);
