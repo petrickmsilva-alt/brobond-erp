@@ -79,10 +79,10 @@ export async function exigirPreservarAdministradoresGlobais(
 
   const outros = lidos.filter((row) => Number(row.id) !== Number(atual.id) && elegivel(row));
   if (perdeConsolidado && !outros.some((row) => row.pode_consolidar === true)) {
-    throw new HttpError(409, 'Não é possível remover, desativar ou bloquear o último administrador consolidado utilizável do ERP.');
+    throw new HttpError(400, 'Não é possível remover ou bloquear o único administrador consolidado utilizável do ERP.');
   }
   if (perdeRaiz && !outros.some((row) => Number(row.empresa_id || 1) === 1)) {
-    throw new HttpError(409, 'Não é possível remover, desativar ou bloquear o último administrador da empresa-raiz.');
+    throw new HttpError(400, 'Não é possível remover ou bloquear o único administrador da empresa-raiz.');
   }
 }
 
@@ -125,6 +125,6 @@ export async function exigirPreservarUltimoAdminConsolidado(
   }
   if (lidos.length < totalEsperado) throw new HttpError(503, 'A validação excedeu o limite seguro de administradores consolidados. Tente novamente.');
   if (!lidos.some((row) => Number(row.id) !== Number(atual.id) && elegivel(row))) {
-    throw new HttpError(409, 'Não é possível remover, desativar ou bloquear o último administrador consolidado utilizável do ERP.');
+    throw new HttpError(400, 'Não é possível remover ou bloquear o único administrador consolidado utilizável do ERP.');
   }
 }
