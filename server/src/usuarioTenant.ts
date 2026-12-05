@@ -6,7 +6,7 @@ import { getResource } from './resources';
  * concessões adicionais em usuario_empresas. Alterações de senha, MFA, perfil,
  * bloqueio e sessões afetam a identidade inteira. Um administrador local só
  * pode operar contas exclusivas da empresa ativa; contas compartilhadas exigem
- * administrador com consolidação explicitamente ativada.
+ * administrador com consolidação explicitamente ativada apenas para leitura.
  */
 async function listarVinculosUsuario(store: any, filtro?: Record<string, unknown>, tx?: any): Promise<any[]> {
   const recurso = getResource('usuario_empresas');
@@ -50,21 +50,32 @@ export async function exigirUsuarioNoEscopo(
   row: Record<string, any>,
   escopo: any,
   tx?: any,
+  modo: 'leitura' | 'escrita' = 'leitura',
 ): Promise<void> {
-  if (!escopo || escopo.consolidado) return;
+  if (!escopo) return;
+  const vinculos = await listarVinculosUsuario(store, { usuario_id: Number(row.id) }, tx);
+  const empresas = empresasDaConta(row, vinculos);
+  if (escopo.consolidado) {
+    const permitidas = new Set<number>(Array.isArray(escopo.permitidas) ? escopo.permitidas.map(Number) : []);
+    if (permitidas.size && !empresas.every((id) => permitidas.has(id))) {
+      throw new HttpError(404, 'Usuário não encontrado no grupo autorizado.');
+    }
+    if (modo === 'escrita') {
+      throw new HttpError(403, 'A visão consolidada é somente leitura. Alterações em identidades exigem uma autorização de escrita específica.');
+    }
+    return;
+  }
   // O privilégio de consolidação é global, mesmo quando a conta tem apenas
   // uma empresa vinculada. Um administrador local não pode resetar MFA,
   // senha ou sessões de uma identidade capaz de administrar o grupo.
   if (row.pode_consolidar === true) {
-    throw new HttpError(403, 'Conta com privilégio de consolidação exige administrador consolidado para gestão.');
+    throw new HttpError(403, 'Conta com privilégio de consolidação exige autorização específica para gestão.');
   }
-  const vinculos = await listarVinculosUsuario(store, { usuario_id: Number(row.id) }, tx);
-  const empresas = empresasDaConta(row, vinculos);
   if (!empresas.includes(Number(escopo.empresaId))) {
     throw new HttpError(404, 'Usuário não encontrado nesta empresa.');
   }
   if (empresas.length !== 1) {
-    throw new HttpError(403, 'Conta compartilhada entre empresas: a gestão global exige administrador com consolidação explícita.');
+    throw new HttpError(403, 'Conta compartilhada entre empresas: a gestão exige autorização de escrita de grupo.');
   }
 }
 
@@ -74,7 +85,7 @@ export async function filtrarUsuariosNoEscopo(
   escopo: any,
   tx?: any,
 ): Promise<Record<string, any>[]> {
-  if (!escopo || escopo.consolidado) return usuarios;
+  if (!escopo) return usuarios;
   const vinculos = await listarVinculosUsuario(store, undefined, tx);
   const porUsuario = new Map<number, any[]>();
   for (const vinculo of vinculos) {
@@ -85,8 +96,12 @@ export async function filtrarUsuariosNoEscopo(
     porUsuario.set(usuarioId, lista);
   }
   return usuarios.filter((usuario) => {
-    if (usuario.pode_consolidar === true) return false;
     const empresas = empresasDaConta(usuario, porUsuario.get(Number(usuario.id)) ?? []);
+    if (escopo.consolidado) {
+      const permitidas = new Set<number>(Array.isArray(escopo.permitidas) ? escopo.permitidas.map(Number) : []);
+      return !permitidas.size || empresas.every((id) => permitidas.has(id));
+    }
+    if (usuario.pode_consolidar === true) return false;
     return empresas.length === 1 && empresas[0] === Number(escopo.empresaId);
   });
 }
@@ -102,22 +117,34 @@ export async function exigirPreservarUltimoAdminConsolidado(
   patch: Record<string, unknown>,
   tx?: any,
 ): Promise<void> {
+  const recurso = getResource('usuarios');
+  if (!recurso) throw new HttpError(503, 'Não foi possível validar a continuidade da administração global.');
+
+  // Toda alteração que possa afetar elegibilidade compartilha o mesmo lock.
+  // O alvo é relido DEPOIS do lock: o snapshot recebido pode ter ficado obsoleto
+  // enquanto outra transação concedia o privilégio de consolidação.
+  if (store.kind === 'postgres') {
+    if (!tx || typeof tx.query !== 'function') {
+      throw new HttpError(503, 'A validação da continuidade administrativa exige uma transação PostgreSQL.');
+    }
+    await tx.query('SELECT pg_advisory_xact_lock($1::bigint)', [477223001]);
+  }
+  const atual = await store.findOneWhere(recurso, { id: Number(before.id) }, tx);
+  if (!atual) throw new HttpError(404, 'Usuário não encontrado durante a validação de continuidade.');
+
   const elegivel = (row: Record<string, any>) => {
     if (row.perfil !== 'admin' || row.ativo === false || row.pode_consolidar !== true || row.bloqueio_manual === true) return false;
+    if (row.acesso_expira_em) {
+      const expiraEm = new Date(String(row.acesso_expira_em)).getTime();
+      if (!Number.isFinite(expiraEm) || expiraEm <= Date.now()) return false;
+    }
     if (!row.bloqueado_ate) return true;
     const bloqueadoAte = new Date(String(row.bloqueado_ate)).getTime();
     return Number.isFinite(bloqueadoAte) && bloqueadoAte <= Date.now();
   };
-  const depois = { ...before, ...patch };
-  if (!elegivel(before) || elegivel(depois)) return;
+  const depois = { ...atual, ...patch };
+  if (!elegivel(atual) || elegivel(depois)) return;
 
-  if (store.kind === 'postgres' && tx && typeof tx.query === 'function') {
-    // Chave estável e exclusiva do guard de autoridade administrativa global.
-    await tx.query('SELECT pg_advisory_xact_lock($1::bigint)', [477223001]);
-  }
-
-  const recurso = getResource('usuarios');
-  if (!recurso) throw new HttpError(503, 'Não foi possível validar a continuidade da administração global.');
   let totalEsperado = 0;
   for (let page = 1; page <= 200; page += 1) {
     const lote = await store.list(
@@ -133,7 +160,9 @@ export async function exigirPreservarUltimoAdminConsolidado(
     } else if (Number(lote.total) !== totalEsperado) {
       throw new HttpError(503, 'A lista de administradores consolidados mudou durante a validação. Tente novamente.');
     }
-    const outroElegivel = lote.rows.some((row: Record<string, any>) => Number(row.id) !== Number(before.id) && elegivel(row));
+    const outroElegivel = lote.rows.some(
+      (row: Record<string, any>) => Number(row.id) !== Number(atual.id) && elegivel(row),
+    );
     if (outroElegivel) return;
     const lidos = (page - 1) * 1000 + lote.rows.length;
     if (lidos >= totalEsperado) break;
