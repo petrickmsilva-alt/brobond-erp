@@ -31,6 +31,7 @@ import type { Request, Response } from 'express';
 import { getStore } from './services';
 import type { Resource } from './resources';
 import { currentUser } from './auth';
+import { escopoDoAtor } from './empresa';
 import { HttpError } from './errors';
 import { getProvider, extrairRefDoPayload, lerPayloadWebhook, R_GATEWAY_COBRANCAS, R_GATEWAY_WEBHOOK_EVENTS } from './gateway';
 import type { Row, Tx } from './store';
@@ -160,8 +161,8 @@ export async function reconciliarWebhooksLegados(req: Request, res: Response) {
   // Defesa em profundidade: a rota vive sob /api/admin (requireAuth +
   // requireRole('admin')), mas a checagem local garante que uma futura mudança
   // na ordem de montagem não reabra a escrita entre empresas.
-  if (!actor || actor.perfil !== 'admin') {
-    throw new HttpError(403, 'Apenas administradores podem reconciliar webhooks.');
+  if (!actor || actor.perfil !== 'admin' || !escopoDoAtor(actor as any).consolidado) {
+    throw new HttpError(403, 'A reconciliação global de webhooks exige administrador com consolidação explicitamente ativada.');
   }
   const aplicar = req.body?.aplicar === true;
   if (aplicar && req.body?.confirmar !== CONFIRMACAO_RECONCILIACAO) {
