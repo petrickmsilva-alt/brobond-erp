@@ -459,6 +459,7 @@ export default function UsuariosPage() {
   const [politicaForm, setPoliticaForm] = useState<PoliticaSenha | null>(null);
   const [politicaLimites, setPoliticaLimites] = useState<{ tamanho_minimo: { min: number; max: number }; historico_qtd: { min: number; max: number }; expiracao_dias: { min: number; max: number } } | null>(null);
   const [politicaLoading, setPoliticaLoading] = useState(false);
+  const [politicaPodeAlterar, setPoliticaPodeAlterar] = useState(false);
   const [politicaSaving, setPoliticaSaving] = useState(false);
   const [politicaErro, setPoliticaErro] = useState('');
   const [politicaPendente, setPoliticaPendente] = useState(false);
@@ -737,10 +738,12 @@ export default function UsuariosPage() {
     setPoliticaLoading(true);
     setPoliticaErro('');
     try {
-      const d = await api.get<{ politica: PoliticaSenha; limites: NonNullable<typeof politicaLimites> }>(`/usuarios/politica-senha?${GLOBAL_READ_QUERY}`, GLOBAL_READ_REQUEST);
+      const d = await api.get<{ politica: PoliticaSenha; limites: NonNullable<typeof politicaLimites>; pode_alterar?: boolean }>(`/usuarios/politica-senha?${GLOBAL_READ_QUERY}`, GLOBAL_READ_REQUEST);
       setPoliticaForm(d.politica);
       setPoliticaLimites(d.limites);
+      setPoliticaPodeAlterar(d.pode_alterar === true);
     } catch (e: any) {
+      setPoliticaPodeAlterar(false);
       setPoliticaErro(e instanceof ApiError ? e.message : 'Não foi possível carregar a política.');
     } finally {
       setPoliticaLoading(false);
@@ -749,7 +752,7 @@ export default function UsuariosPage() {
 
   /** Grava a política (chamado direto e após a reautenticação confirmar). */
   async function salvarPolitica() {
-    if (!politicaForm) return;
+    if (!politicaForm || !politicaPodeAlterar) return;
     setPoliticaErro('');
     setPoliticaSaving(true);
     try {
@@ -1807,7 +1810,7 @@ export default function UsuariosPage() {
             <button className="btn-secondary" onClick={() => setPoliticaAberta(false)} disabled={politicaSaving}>
               Cancelar
             </button>
-            <button className="btn-primary" onClick={salvarPolitica} disabled={politicaSaving || politicaLoading || !politicaForm}>
+            <button className="btn-primary" onClick={salvarPolitica} disabled={politicaSaving || politicaLoading || !politicaForm || !politicaPodeAlterar}>
               {politicaSaving && <Loader2 className="h-4 w-4 animate-spin" />} Salvar política
             </button>
           </>
@@ -1816,7 +1819,9 @@ export default function UsuariosPage() {
         {politicaLoading || !politicaForm ? (
           <Spinner />
         ) : (
-          <div className="space-y-4">
+          <>
+            {!politicaPodeAlterar && <Alert tone="amber">Política global somente leitura. Alterações exigem administrador da empresa-raiz com a empresa-raiz ativa.</Alert>}
+            <fieldset disabled={!politicaPodeAlterar} className="space-y-4">
             {politicaErro && <Alert tone="red">{politicaErro}</Alert>}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="block">
@@ -1881,7 +1886,8 @@ export default function UsuariosPage() {
             <Alert tone="blue">
               Senhas temporárias (geradas pelo sistema) seguem isentas. Salvar exige a sua senha (reautenticação) e fica na auditoria.
             </Alert>
-          </div>
+            </fieldset>
+          </>
         )}
       </PainelInline>
 
