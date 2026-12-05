@@ -156,10 +156,28 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   assert.ok(!certificacaoLocal.linhas.some((linha: any) => Number(linha.id) === usuarioCId));
   await esperarErro(() => chamar(obterPoliticaSenha, reqDe({}, { user: adminA })), 403, /consolidação autorizada ou administrador da empresa-raiz/i);
 
-  // Consolidação permite leitura global, mas não concede escrita sobre
-  // identidade, credenciais, MFA, sessões ou ciclo de vida de outro tenant.
+  // Um usuário pode ter histórico antigo em uma empresa cujo vínculo já foi
+  // revogado. A consolidação só pode expor auditoria das empresas ainda
+  // permitidas ao ator, não todo o histórico global da identidade.
+  await s.insert(RESOURCES.auditoria, {
+    empresa_id: empresaAId, usuario_id: usuarioMultiId, usuario: String(usuarioMulti.email),
+    acao: 'login', recurso: 'usuarios', registro_id: usuarioMultiId,
+    descricao: 'Evento permitido no tenant A', data: new Date().toISOString(),
+  });
+  await s.insert(RESOURCES.auditoria, {
+    empresa_id: empresaCId, usuario_id: usuarioMultiId, usuario: String(usuarioMulti.email),
+    acao: 'login', recurso: 'usuarios', registro_id: usuarioMultiId,
+    descricao: 'Evento histórico fora do escopo', data: new Date().toISOString(),
+  });
+
+  // Consolidação permite leitura global somente nas empresas autorizadas,
+  // mas não concede escrita sobre identidade, credenciais, MFA ou sessões.
   const ficha = await chamar(atividadeUsuario, reqDe({}, { params: { id: usuarioMultiId }, user: adminGlobal }));
   assert.equal(Number(ficha.usuario.id), usuarioMultiId);
+  assert.equal(Number(ficha.historico_total), 1);
+  assert.equal(Number(ficha.acessos_total), 1);
+  assert.ok(ficha.historico.every((evento: any) => Number(evento.empresa_id) !== empresaCId));
+  assert.ok(ficha.acessos.every((evento: any) => Number(evento.empresa_id) !== empresaCId));
   const fichaImpressao = await construirFichaUsuarioPrintIR(usuarioMultiId, escopoDe(adminGlobal), adminGlobal as any);
   assert.equal(fichaImpressao.docType, 'ficha_usuario');
 
