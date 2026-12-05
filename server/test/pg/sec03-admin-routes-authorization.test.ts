@@ -241,7 +241,7 @@ test('SEC-03/P1-02: /api/admin/* exige administrador (HTTP real + PostgreSQL)', 
   for (const { metodo, rota } of ROTAS_ADMIN) {
     const precisaConsolidacaoLeitura = metodo === 'GET' && [
       '/admin/auditoria/verificar', '/admin/config/endereco-publico', '/admin/scheduled/status',
-      '/admin/scheduled/run', '/admin/notificacoes/status', '/admin/backup/info', '/admin/backup', '/admin/backup/xlsx',
+      '/admin/notificacoes/status', '/admin/backup/info', '/admin/backup', '/admin/backup/xlsx',
     ].includes(rota);
     const rotaAdmin = `${rota}${precisaConsolidacaoLeitura ? '?consolidado=1' : ''}`;
     const r = await req(baseUrl, metodo, rotaAdmin, metodo === 'GET' ? undefined : {}, adminToken);
