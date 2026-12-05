@@ -988,7 +988,7 @@ app.use('/api/admin', requireRole('admin'));
 // exige confirmação. Montada DEPOIS de requireAuth + requireRole('admin') de
 // propósito: antes da Fase 1 ela vivia acima do requireAuth e respondia 200
 // (inclusive no modo "aplicar") para qualquer cliente anônimo.
-app.post('/api/admin/webhooks/reconciliacao', wrap(reconciliarWebhooksLegados));
+app.post('/api/admin/webhooks/reconciliacao', requireRole('admin'), wrap(reconciliarWebhooksLegados));
 
 app.get('/api/auth/me', me);
 app.post('/api/auth/change-password', wrap(changePassword));
@@ -1023,9 +1023,9 @@ app.get('/api/usuarios/certificacao/export', wrap(exportarCertificacao));
 app.post('/api/usuarios/:id/certificar', wrap(certificarUsuario));
 // Endereço público do ERP (base dos links de e-mail/portal/QR) — configuração
 // self-service do admin: resolve o "URL inválida" sem redeploy (configSistema.ts).
-app.get('/api/admin/config/endereco-publico', wrap(obterEnderecoPublico));
-app.put('/api/admin/config/endereco-publico', wrap(salvarEnderecoPublico));
-app.delete('/api/admin/config/endereco-publico', wrap(removerEnderecoPublico));
+app.get('/api/admin/config/endereco-publico', requireRole('admin'), wrap(obterEnderecoPublico));
+app.put('/api/admin/config/endereco-publico', requireRole('admin'), wrap(salvarEnderecoPublico));
+app.delete('/api/admin/config/endereco-publico', requireRole('admin'), wrap(removerEnderecoPublico));
 // Onda 4: webhooks de eventos de usuário (admin)
 app.get('/api/webhooks', wrap(listarWebhooks));
 app.post('/api/webhooks', wrap(criarWebhook));
@@ -1103,7 +1103,7 @@ app.post('/api/financeiro/recorrencias/gerar', wrap(gerarRecorrencias));
 app.get('/api/financeiro/rentabilidade', wrap(rentabilidade));
 app.get('/api/financeiro/investidores', wrap(resumoInvestidores));
 app.post('/api/financeiro/conciliacao', wrap(conciliarExtrato));
-app.post('/api/admin/financeiro/recorrencias', wrap(cronRecorrencias));
+app.post('/api/admin/financeiro/recorrencias', requireRole('admin'), wrap(cronRecorrencias));
 
 // P2 — comissões efetivadas por recebimento
 app.get('/api/financeiro/comissoes', wrap(resumoComissoes));
@@ -1135,7 +1135,7 @@ app.post('/api/financeiro/gateway/cobrancas/:id/cancelar', wrap(cancelarCobranca
 app.post('/api/financeiro/gateway/cobrancas/:id/estornar', wrap(estornarCobranca));
 app.get('/api/financeiro/gateway/webhooks', wrap(listarEventosWebhook));
 app.post('/api/financeiro/gateway/webhooks/:id/reprocessar', wrap(reprocessarEvento));
-app.post('/api/admin/financeiro/gateway/webhooks/processar', wrap(cronWebhooks));
+app.post('/api/admin/financeiro/gateway/webhooks/processar', requireRole('admin'), wrap(cronWebhooks));
 
 // P2 — extrato bancário persistente (OFX/CSV) e conciliação
 app.post('/api/financeiro/extrato/importar', wrap(importarExtrato));
