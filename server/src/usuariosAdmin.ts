@@ -17,7 +17,7 @@ import { HttpError } from './errors';
 import { empresaDoAtorAudit, empresaExplicitaAudit, escopoDoAtor, podeAcessarEmpresa } from './empresa';
 import { limparToken } from './validate';
 import { currentUser, exigirReautenticacao, hashPassword, hashResetToken, gerarResetToken, validarSenhaNova, invalidateUserCache, clientIp, contaBloqueada, sidAtual } from './auth';
-import { getStore } from './services';
+import { filtrarUsuariosNoEscopo, getStore } from './services';
 import { empresasDoUsuarioEstrito } from './empresasAcesso';
 import { RESOURCES } from './resources';
 import { blocoLinkEmail, corpoEmail, escaparHtml, enviarEmail } from './mail';
@@ -295,8 +295,9 @@ function exigirAdmin(actor: { perfil: string }, acao: string): void {
 /** Dados e rotinas globais de usuários exigem administrador de grupo. */
 function exigirAdminGlobal(actor: { perfil: string }, acao: string): void {
   exigirAdmin(actor, acao);
-  if (!escopoDoAtor(actor as any).consolidado) {
-    throw new HttpError(403, 'Esta operação global exige privilégio de consolidação e ativação explícita da visão consolidada.');
+  const escopo = escopoDoAtor(actor as any);
+  if (!escopo.consolidado && !escopo.adminGrupo) {
+    throw new HttpError(403, 'Esta operação global exige consolidação autorizada ou administrador da empresa-raiz.');
   }
 }
 
@@ -306,7 +307,7 @@ function exigirAdminGlobal(actor: { perfil: string }, acao: string): void {
  * capacidade explícita de administração do grupo, a política global só pode
  * ser alterada por administrador operando na empresa-raiz, sem consolidação.
  */
-function exigirAdminGrupoEscrita(actor: { perfil: string; empresa_id?: number; empresa_sessao?: number | null; consolidar?: boolean }, acao: string): void {
+export function exigirAdminGrupoEscrita(actor: { perfil: string; empresa_id?: number; empresa_sessao?: number | null; consolidar?: boolean }, acao: string): void {
   exigirAdmin(actor, acao);
   const escopo = escopoDoAtor(actor as any);
   const empresaPadrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
@@ -322,20 +323,21 @@ function exigirAdminGrupoEscrita(actor: { perfil: string; empresa_id?: number; e
  * explicitamente ativada e acesso autorizado a TODAS as empresas do usuário.
  * Isso protege sessões, MFA, credenciais e ciclo de vida compartilhados.
  */
-async function exigirAdminSobreUsuario(actor: { perfil: string }, row: Record<string, any>, modo: 'leitura' | 'escrita' = 'escrita'): Promise<void> {
+export async function exigirAdminSobreUsuario(actor: { perfil: string; empresa_id?: number; empresa_sessao?: number | null }, row: Record<string, any>, modo: 'leitura' | 'escrita' = 'escrita'): Promise<void> {
   const empresaPadrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : 1;
   const empresas = await empresasDoUsuarioEstrito(Number(row.id), empresaPadrao);
   const escopo = escopoDoAtor(actor as any);
   const todasPermitidas = empresas.every((id) => podeAcessarEmpresa(actor as any, id));
   const atravessaEmpresas = empresas.some((id) => id !== escopo.empresaId);
+  const adminGrupo = escopo.adminGrupo === true;
   if (escopo.consolidado && modo === 'escrita') {
     throw new HttpError(403, 'A visão consolidada é somente leitura. Alterações em identidades exigem autorização de escrita específica.');
   }
-  if (!todasPermitidas || (atravessaEmpresas && !escopo.consolidado)) {
+  if (!todasPermitidas || (atravessaEmpresas && !escopo.consolidado && !adminGrupo)) {
     // 404 evita confirmar a existência de uma conta fora do escopo autorizado.
     throw new HttpError(404, 'Usuário não encontrado.');
   }
-  if (atravessaEmpresas && modo === 'escrita') {
+  if ((atravessaEmpresas || row.pode_consolidar === true) && modo === 'escrita' && !adminGrupo) {
     // A visão consolidada não concede autoridade para alterar identidade,
     // credenciais, MFA, sessões ou ciclo de vida compartilhados entre tenants.
     throw new HttpError(403, 'A consolidação é somente leitura. A administração desta conta exige uma autorização de escrita de grupo.');
@@ -354,6 +356,26 @@ function parseIdParam(req: Request): number {
  * acessos vencidos/a vencer, contas paradas). Tudo calculado sobre a lista
  * completa — a tabela de usuários é pequena (< milhares) em qualquer ERP.
  */
+async function listarUsuariosNoEscopo(actor: { perfil: string; empresa_id?: number; empresa_sessao?: number | null; empresas?: number[]; pode_consolidar?: boolean; consolidar?: boolean }): Promise<Record<string, any>[]> {
+  const store = getStore();
+  const pageSize = 5000;
+  const primeira = await store.list(RESOURCES.usuarios, { page: 1, pageSize, sort: 'nome', dir: 'asc' });
+  const candidatos = [...primeira.rows];
+  const total = Number(primeira.total);
+  if (!Number.isSafeInteger(total) || total < candidatos.length) {
+    throw new HttpError(503, 'Não foi possível confirmar a lista completa de usuários autorizados.');
+  }
+  const paginas = Math.ceil(total / pageSize);
+  for (let page = 2; page <= paginas; page += 1) {
+    const proxima = await store.list(RESOURCES.usuarios, { page, pageSize, sort: 'nome', dir: 'asc' });
+    if (Number(proxima.total) !== total || !proxima.rows.length) {
+      throw new HttpError(503, 'A lista de usuários mudou durante a leitura consolidada. Tente novamente.');
+    }
+    candidatos.push(...proxima.rows);
+  }
+  return await filtrarUsuariosNoEscopo(candidatos, escopoDoAtor(actor as any));
+}
+
 export async function resumoUsuarios(req: Request, res: Response) {
   const actor = currentUser(req);
   exigirAdminGlobal(actor, 'veem o resumo global de usuários.');
@@ -363,8 +385,7 @@ export async function resumoUsuarios(req: Request, res: Response) {
   const ha30d = agora - 30 * 24 * 3600_000;
   const em7d = agora + 7 * 24 * 3600_000;
 
-  const todos = await store.list(RESOURCES.usuarios, { page: 1, pageSize: 5000, sort: 'nome', dir: 'asc' });
-  const rows = todos.rows;
+  const rows = await listarUsuariosNoEscopo(actor);
   const politica = await obterPolitica();
 
   const t = {
@@ -925,11 +946,10 @@ type LinhaCertificacao = {
   precisa_recertificar: boolean;
 };
 
-async function linhasCertificacao(): Promise<{ linhas: LinhaCertificacao[]; resumo: { total: number; ativos: number; certificados: number; pendentes: number } }> {
-  const store = getStore();
+async function linhasCertificacao(actor: { perfil: string; empresa_id?: number; empresa_sessao?: number | null; empresas?: number[]; pode_consolidar?: boolean; consolidar?: boolean }): Promise<{ linhas: LinhaCertificacao[]; resumo: { total: number; ativos: number; certificados: number; pendentes: number } }> {
   const agora = Date.now();
-  const todos = await store.list(RESOURCES.usuarios, { page: 1, pageSize: 5000, sort: 'nome', dir: 'asc' });
-  const linhas: LinhaCertificacao[] = (todos.rows || []).map((u: Record<string, any>) => {
+  const usuarios = await listarUsuariosNoEscopo(actor);
+  const linhas: LinhaCertificacao[] = usuarios.map((u: Record<string, any>) => {
     const certMs = u.acesso_certificado_em ? new Date(String(u.acesso_certificado_em)).getTime() : NaN;
     const haDias = Number.isFinite(certMs) ? Math.floor((agora - certMs) / 86400000) : null;
     return {
@@ -955,15 +975,17 @@ async function linhasCertificacao(): Promise<{ linhas: LinhaCertificacao[]; resu
 
 /** GET /api/usuarios/certificacao — matriz quem-tem-o-quê (admin). */
 export async function certificacaoUsuarios(req: Request, res: Response) {
-  exigirAdminGlobal(currentUser(req), 'veem a certificação global de acessos.');
-  const { linhas, resumo } = await linhasCertificacao();
+  const actor = currentUser(req);
+  exigirAdminGlobal(actor, 'veem a certificação global de acessos.');
+  const { linhas, resumo } = await linhasCertificacao(actor);
   res.json({ ...resumo, validade_dias: CERTIFICACAO_VALIDADE_DIAS, linhas });
 }
 
 /** GET /api/usuarios/certificacao/export?format=csv|xlsx — matriz em arquivo (admin). */
 export async function exportarCertificacao(req: Request, res: Response) {
-  exigirAdminGlobal(currentUser(req), 'exportam a certificação global de acessos.');
-  const { linhas } = await linhasCertificacao();
+  const actor = currentUser(req);
+  exigirAdminGlobal(actor, 'exportam a certificação global de acessos.');
+  const { linhas } = await linhasCertificacao(actor);
   const PERFIL: Record<string, string> = { admin: 'Administrador', gerente: 'Gerente', operador: 'Operador' };
   const STATUS: Record<string, string> = { ativo: 'Ativo', convite_pendente: 'Convite pendente', convite_expirado: 'Convite expirado', provisoria: 'Senha provisória', bloqueado: 'Bloqueado', expirado: 'Acesso expirado', inativo: 'Desativado' };
   const colunas: ColunaExport[] = [
