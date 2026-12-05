@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 
 process.env.NODE_ENV = 'test';
 delete process.env.DATABASE_URL;
+delete process.env.CRON_SECRET;
 process.env.SCHEDULE_EMAILS = 'relatorios-grupo@example.test';
 process.env.SCHEDULE_POSICAO_ESTOQUE = 'off';
 process.env.SCHEDULE_VENDAS = 'off';
