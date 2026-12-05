@@ -1063,7 +1063,11 @@ function PreferenciasCard() {
 // ---------------------------------------------------------------------------
 function BackupCard() {
   const { user } = useAuth();
-  const globalRead = obterEscopoLeituraGlobal(user);
+  // Backup é leitura global protegida pelo privilégio explícito de consolidação,
+  // inclusive quando o administrador da raiz está com a empresa-raiz ativa.
+  const globalRead = user?.pode_consolidar === true
+    ? { query: '?consolidado=1', request: GLOBAL_ADMIN_REQUEST }
+    : { query: '', request: undefined };
   const toast = useToast();
   const [info, setInfo] = useState<{ kind: string; registros?: number; tabelas?: number } | null>(null);
   useEffect(() => {
