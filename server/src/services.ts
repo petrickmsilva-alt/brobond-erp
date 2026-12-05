@@ -2418,7 +2418,10 @@ async function prepareCatalogosPayload(data: Payload, before: Row | null, _actor
 
 async function ensureNotLastAdmin(before: Row, data: Payload, tx: Tx | null, escopo?: EscopoEmpresa) {
   const s = getStore();
-  await exigirPreservarAdministradoresGlobais(s, before, data, tx ?? undefined);
+  const camposElegibilidade = ['perfil', 'ativo', 'pode_consolidar', 'bloqueio_manual', 'bloqueado_ate', 'acesso_expira_em', 'empresa_id'];
+  if (Object.keys(data).some((campo) => camposElegibilidade.includes(campo))) {
+    await exigirPreservarAdministradoresGlobais(s, before, data, tx ?? undefined);
+  }
   const depois = { ...before, ...data };
   const losingAdmin = administradorElegivelParaContinuidade(before) && !administradorElegivelParaContinuidade(depois);
   if (!losingAdmin) return;
