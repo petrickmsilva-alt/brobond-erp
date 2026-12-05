@@ -306,8 +306,8 @@ function exigirAdminConsolidado(actor: any, acao: string): void {
  * ou alterar contas exclusivas da empresa ativa: senha, MFA, bloqueio e sessões
  * afetam a identidade inteira e poderiam derrubar o acesso em outros tenants.
  */
-async function exigirUsuarioDaEmpresa(row: Record<string, any>, actor: any): Promise<void> {
-  await exigirUsuarioNoEscopo(getStore(), row, escopoDoAtor(actor));
+async function exigirUsuarioDaEmpresa(row: Record<string, any>, actor: any, modo: 'leitura' | 'escrita' = 'escrita'): Promise<void> {
+  await exigirUsuarioNoEscopo(getStore(), row, escopoDoAtor(actor), undefined, modo);
 }
 
 /** Lista contas exclusivas do tenant; a visão consolidada pode listar o grupo. */
@@ -467,7 +467,7 @@ export async function atividadeUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
-  await exigirUsuarioDaEmpresa(row, actor);
+  await exigirUsuarioDaEmpresa(row, actor, 'leitura');
   const vencSenha = vencimentoSenha(row, await obterPolitica());
   const escopo = escopoDoAtor(actor);
   const filtroEmpresa = escopo.consolidado ? {} : { empresa_id: escopo.empresaId };
@@ -535,7 +535,7 @@ export async function sessoesUsuario(req: Request, res: Response) {
   const id = parseIdParam(req);
   const row = await store.findOneWhere(RESOURCES.usuarios, { id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
-  await exigirUsuarioDaEmpresa(row, actor);
+  await exigirUsuarioDaEmpresa(row, actor, 'leitura');
   const sessoes = await store.listSessoesAtivas(id);
   res.json({
     usuario: { id: Number(row.id), nome: String(row.nome || ''), email: String(row.email || '') },
