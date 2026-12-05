@@ -385,7 +385,7 @@ test('GOLIVE-03: projeção SQL reporta conflito de ID sem reescrever a empresa 
              NULL, $4, $5, 0, now(), now())`,
     [projectionId, unico('TENANT-OWNER-PROJECTION'), amountOriginal, b.ator.id, b.empresaId]
   );
-  const itemId = 'erp:item:tenant-conflict-preserve';
+  const itemId = `erp:item:${unico('TENANT-CONFLICT-ITEM')}`;
   await query(
     `INSERT INTO sale_items (id, sale_id, product_id, size_id, variacao_externa, quantity,
                              unit_price_cents, discount_cents, subtotal_cents, created_at)
