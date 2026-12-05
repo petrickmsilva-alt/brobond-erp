@@ -134,7 +134,7 @@ export async function listarEmpresasDoUsuario(req: Request, res: Response) {
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
 
   const padrao = Number(usuario.empresa_id) || 1;
-  exigirAdminSobreUsuario(actor, usuario);
+  await exigirAdminSobreUsuario(actor, usuario);
   const escopo = escopoDoAtor(actor as any);
   const ids = (await empresasDoUsuarioCacheSafe(usuarioId, padrao)).filter(
     (id) => id === escopo.empresaId || (escopo.consolidado && podeAcessarEmpresa(actor as any, id))
@@ -169,7 +169,7 @@ export async function concederEmpresa(req: Request, res: Response) {
     s.findOneWhere(getResource('empresas')!, { id: empresaId }),
   ]);
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
-  exigirAdminSobreUsuario(actor, usuario);
+  await exigirAdminSobreUsuario(actor, usuario);
   if (!empresa) throw new HttpError(404, 'Empresa não encontrada.');
 
   const r = getResource('usuario_empresas')!;
@@ -200,7 +200,7 @@ export async function configurarAlcadaCompra(req: Request, res: Response) {
   const s = getStore();
   const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId });
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
-  exigirAdminSobreUsuario(actor, usuario);
+  await exigirAdminSobreUsuario(actor, usuario);
   const body = (req.body || {}) as Record<string, unknown>;
   if (!Object.prototype.hasOwnProperty.call(body, 'limite_aprovacao_compra')) throw new HttpError(400, 'Informe a alçada ou null para removê-la.');
   const raw = body.limite_aprovacao_compra;
@@ -229,7 +229,7 @@ export async function revogarEmpresa(req: Request, res: Response) {
   const s = getStore();
   const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId });
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
-  exigirAdminSobreUsuario(actor, usuario);
+  await exigirAdminSobreUsuario(actor, usuario);
 
   // A empresa padrão não é revogável: deixaria o usuário sem lugar algum.
   if (Number(usuario.empresa_id || 1) === empresaId) {
