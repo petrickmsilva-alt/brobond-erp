@@ -50,6 +50,7 @@ function exigirAdminNaEmpresa(actor: ReturnType<typeof currentUser>, empresaId: 
   const alvo = Number(empresaId);
   if (!Number.isInteger(alvo) || alvo <= 0) throw new HttpError(400, 'Empresa inválida.');
   const escopo = escopoDoAtor(actor as any);
+  if (!podeAcessarEmpresa(actor as any, alvo)) throw new HttpError(404, 'Empresa não encontrada.');
   if (alvo !== escopo.empresaId) exigirAdminGrupoEscrita(actor);
   return alvo;
 }
@@ -60,12 +61,19 @@ async function exigirAdminSobreUsuario(actor: ReturnType<typeof currentUser>, us
   const escopo = escopoDoAtor(actor as any);
   const todasPermitidas = empresasDoUsuario.every((id) => podeAcessarEmpresa(actor as any, id));
   const atravessaEmpresas = empresasDoUsuario.some((id) => id !== escopo.empresaId);
-  if (!todasPermitidas || (atravessaEmpresas && !escopo.consolidado)) {
+  const padraoAtor = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : EMPRESA_PADRAO;
+  const adminGrupo = actor.perfil === 'admin' && padraoAtor === EMPRESA_PADRAO && escopo.empresaId === EMPRESA_PADRAO && !escopo.consolidado;
+  if (escopo.consolidado && modo === 'escrita') {
+    throw new HttpError(403, 'A consolidação é somente leitura. Escritas em identidades compartilhadas exigem administrador da empresa-raiz.');
+  }
+  if (!todasPermitidas || (atravessaEmpresas && !escopo.consolidado && !adminGrupo)) {
     // Não confirma a existência de usuários pertencentes a outro tenant nem
     // permite administrar uma conta compartilhada por empresas fora do escopo.
     throw new HttpError(404, 'Usuário não encontrado.');
   }
-  if (atravessaEmpresas && modo === 'escrita') exigirAdminGrupoEscrita(actor);
+  if ((atravessaEmpresas || usuario.pode_consolidar === true) && modo === 'escrita' && !adminGrupo) {
+    throw new HttpError(403, 'A gestão de identidades globais exige administrador da empresa-raiz.');
+  }
   return empresaId;
 }
 
@@ -116,7 +124,7 @@ export async function trocarEmpresaAtiva(req: Request, res: Response) {
   const sid = (req as any).sid as string | undefined;
   if (!sid) throw new HttpError(401, 'Sessão inválida. Entre novamente.');
 
-  const token = signToken({ ...actor, empresa_sessao: alvo }, { sid, emp: alvo });
+  const token = signToken({ ...actor, empresa_sessao: alvo, consolidar: false }, { sid, emp: alvo });
 
   await getStore().audit({
     usuario_id: actor.id || null,
