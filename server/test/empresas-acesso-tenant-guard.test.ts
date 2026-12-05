@@ -81,7 +81,7 @@ test('administração de concessões respeita o tenant do administrador e exige 
   await esperarErro(
     () => chamar(concederEmpresa, reqDe({ empresa_id: empresaBId }, { params: { id: usuarioAId }, user: adminSemAtivacao }), 201),
     403,
-    /consolidação é somente leitura/i
+    /administrador da empresa-raiz/i
   );
 
   // Admin A local não pode criar uma concessão de acesso a B.
