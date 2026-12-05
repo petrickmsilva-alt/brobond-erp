@@ -495,8 +495,10 @@ export async function atividadeUsuario(req: Request, res: Response) {
       return { historicoEmpresa, acessosEmpresa, acessosAmplosEmpresa };
     })),
   ]);
+  const instanteAuditoria = (valor: unknown): number =>
+    valor instanceof Date ? valor.getTime() : new Date(String(valor || 0)).getTime();
   const ordenarAuditoria = (a: Record<string, any>, b: Record<string, any>) =>
-    new Date(String(b.data || 0)).getTime() - new Date(String(a.data || 0)).getTime();
+    instanteAuditoria(b.data) - instanteAuditoria(a.data);
   const historicoRows = consultasAuditoria.flatMap((c) => c.historicoEmpresa.rows || []).sort(ordenarAuditoria);
   const acessosRows = consultasAuditoria.flatMap((c) => c.acessosEmpresa.rows || []).sort(ordenarAuditoria);
   const acessosAmplosRows = consultasAuditoria.flatMap((c) => c.acessosAmplosEmpresa.rows || []).sort(ordenarAuditoria);
