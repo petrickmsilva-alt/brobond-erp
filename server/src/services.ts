@@ -682,6 +682,24 @@ async function anotarUsoVinculado(r: Resource, rows: Row[], escopo?: EscopoEmpre
  * está restrito à empresa ativa. Conta compartilhada entre tenants é uma
  * identidade global: exige consolidação explícita para leitura e escrita.
  */
+async function listarVinculosEmpresa(usuarioId?: number, tx?: Tx): Promise<Row[]> {
+  const r = getResource('usuario_empresas');
+  if (!r) return [];
+  const pageSize = 1000;
+  const rows: Row[] = [];
+  for (let page = 1; page <= 1000; page++) {
+    const result = await getStore().list(r, {
+      page,
+      pageSize,
+      ...(usuarioId ? { filter: { usuario_id: usuarioId } } : {}),
+    }, tx);
+    rows.push(...result.rows);
+    if (page * pageSize >= result.total) return rows;
+  }
+  // Fail closed: nunca liberar contas se a leitura dos vínculos ficou truncada.
+  throw new HttpError(503, 'Não foi possível validar todos os vínculos de empresas dos usuários.');
+}
+
 async function usuarioDentroDoEscopo(
   row: Row,
   escopo: EscopoEmpresa | undefined,
@@ -689,15 +707,9 @@ async function usuarioDentroDoEscopo(
 ): Promise<boolean> {
   if (!escopo || escopo.consolidado) return true;
   const padrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : EMPRESA_PADRAO;
-  const r = getResource('usuario_empresas');
-  if (!r) return padrao === escopo.empresaId;
-  const links = await getStore().list(r, {
-    page: 1,
-    pageSize: 1000,
-    filter: { usuario_id: Number(row.id) },
-  }, tx);
+  const links = await listarVinculosEmpresa(Number(row.id), tx);
   const empresas = new Set<number>([padrao]);
-  for (const link of links.rows) {
+  for (const link of links) {
     const id = Number(link.empresa_id);
     if (Number.isInteger(id) && id > 0) empresas.add(id);
   }
@@ -706,12 +718,9 @@ async function usuarioDentroDoEscopo(
 
 export async function filtrarUsuariosNoEscopo(rows: Row[], escopo: EscopoEmpresa | undefined): Promise<Row[]> {
   if (!escopo || escopo.consolidado || !rows.length) return rows;
-  const r = getResource('usuario_empresas');
-  const links = r
-    ? await getStore().list(r, { page: 1, pageSize: 50_000 })
-    : { rows: [] as Row[] };
+  const links = await listarVinculosEmpresa();
   const porUsuario = new Map<number, Set<number>>();
-  for (const link of links.rows) {
+  for (const link of links) {
     const usuarioId = Number(link.usuario_id);
     const empresaId = Number(link.empresa_id);
     if (!Number.isInteger(usuarioId) || usuarioId <= 0 || !Number.isInteger(empresaId) || empresaId <= 0) continue;
