@@ -58,6 +58,7 @@ export async function obterEnderecoPublico(req: Request, res: Response) {
     convitesPendentes: await contarConvitesPendentes(),
     /** true quando o valor do ambiente está OK e o do banco é redundante. */
     ambienteValido: Boolean(status.doAmbiente) && !status.appUrlIgnorada,
+    pode_alterar: true,
   });
 }
 
@@ -90,6 +91,7 @@ export async function salvarEnderecoPublico(req: Request, res: Response) {
     ok: true,
     status: await statusOrigemAsync(req),
     convitesPendentes: await contarConvitesPendentes(),
+    pode_alterar: true,
   });
 }
 
@@ -113,5 +115,5 @@ export async function removerEnderecoPublico(req: Request, res: Response) {
       empresa_id: empresaDoAtorAudit(actor),
     })
     .catch(() => undefined);
-  res.json({ ok: true, status: await statusOrigemAsync(req) });
+  res.json({ ok: true, status: await statusOrigemAsync(req), pode_alterar: true });
 }
