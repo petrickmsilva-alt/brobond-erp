@@ -122,6 +122,14 @@ test('Propostas PostgreSQL adversarial: leitura, workflow, subitens e conversão
       propostas.cancelarProposta(reqDe({}, { user: atorAConsolidado, params: { id: idB } }), resFake().res)
     );
 
+    // Confirma o estado persistido ANTES de preparar o cenário de conversão:
+    // uma transição negada não pode ter alterado o status de B silenciosamente.
+    const statusBAntesDaAprovacao = await query<{ status: string }>(
+      'SELECT status FROM propostas WHERE id = $1 AND empresa_id = $2',
+      [idB, empresaB]
+    );
+    assert.equal(statusBAntesDaAprovacao.rows[0]?.status, 'rascunho', 'tentativas negadas não alteram o status de B');
+
     // A proposta B aprovada também não pode ser convertida pelo consolidador A.
     await query("UPDATE propostas SET status = 'aprovada', valida_ate = CURRENT_DATE + 5 WHERE id = $1 AND empresa_id = $2", [idB, empresaB]);
     await negar('converter B consolidado', () =>
