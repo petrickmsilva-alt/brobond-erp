@@ -1436,10 +1436,11 @@ export class PgStore implements Store {
     }, { isolation: 'read committed' });
   }
 
-  async revogarSessoes(usuarioId: number, exceto?: string): Promise<number> {
+  async revogarSessoes(usuarioId: number, exceto?: string, tx?: Tx): Promise<number> {
     const res = await q(
       `UPDATE sessoes SET revogada_em = CASE WHEN $2::text IS NULL OR id <> $2 THEN now() ELSE revogada_em END, reauth_valid_until = NULL WHERE usuario_id = $1 AND revogada_em IS NULL`,
-      [usuarioId, exceto ?? null]
+      [usuarioId, exceto ?? null],
+      tx
     );
     return res.rowCount ?? 0;
   }

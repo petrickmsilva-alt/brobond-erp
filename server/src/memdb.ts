@@ -1113,7 +1113,7 @@ export class MemStore implements Store {
     }
   }
 
-  async revogarSessoes(usuarioId: number, exceto?: string): Promise<number> {
+  async revogarSessoes(usuarioId: number, exceto?: string, _tx?: Tx): Promise<number> {
     let n = 0;
     for (const s of this.sessoes.values()) {
       if (Number(s.usuario_id) === Number(usuarioId) && !s.revogada_em) {

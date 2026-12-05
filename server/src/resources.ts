@@ -513,6 +513,9 @@ export const RESOURCES: Record<string, Resource> = {
     fields: [
       { name: 'nome', label: 'Nome', type: 'text', required: true, search: true, maxLength: 120 },
       { name: 'email', label: 'E-mail', type: 'email', required: true, unique: true, search: true, maxLength: 160, hint: 'Usado para o login e para o convite de acesso.' },
+      // Coluna de domínio persistida, mas nunca escolhida no formulário:
+      // a empresa padrão da conta é carimbada pelo servidor na criação.
+      { name: 'empresa_id', label: 'Empresa padrão', type: 'integer', readonly: true, form: false, list: false },
       { name: 'perfil', label: 'Perfil', type: 'select', required: true, options: PERFIS, default: 'operador', hint: 'Administrador: tudo (com MFA obrigatório). Gerente: tudo, exceto usuários. Operador: não exclui registros.' },
       { name: 'portal_representante', label: 'Acesso exclusivo ao Portal do Representante', type: 'boolean', default: false, section: 'Acesso comercial', hint: 'Habilite somente para usuário operador vinculado a um representante ativo na mesma empresa. A conta ficará restrita às rotas do portal.' },
       { name: 'cargo', label: 'Cargo / função', type: 'text', search: true, maxLength: 80, section: 'Dados profissionais', placeholder: 'Ex.: Vendedora, Estoquista, Costureira...', hint: 'Função da pessoa na empresa (aparece na ficha do usuário).' },
@@ -8342,7 +8345,7 @@ export function columnsOf(r: Resource): Field[] {
  * recurso (segredos/tokens): o store aceita gravá-las via API interna, porém
  * elas jamais voltam em consultas (ver COLUNAS_SECRETAS no pgstore/memdb).
  */
-export const COLUNAS_AUTENTICACAO = ['senha_hash', 'senha_historico', 'mfa_secret', 'mfa_backup_hashes', 'convite_token_hash', 'reset_token_hash', 'reset_expira_em', 'token_versao', 'senha_provisoria', 'acesso_certificado_em', 'acesso_certificado_por', 'acesso_certificado_obs'];
+export const COLUNAS_AUTENTICACAO = ['senha_hash', 'senha_historico', 'mfa_secret', 'mfa_backup_hashes', 'convite_token_hash', 'reset_token_hash', 'reset_expira_em', 'token_versao', 'senha_provisoria', 'acesso_certificado_em', 'acesso_certificado_por', 'acesso_certificado_obs', 'pode_consolidar'];
 
 /** Campos que o usuário pode gravar (não virtuais, não somente leitura). */
 export function writableFields(r: Resource): Field[] {

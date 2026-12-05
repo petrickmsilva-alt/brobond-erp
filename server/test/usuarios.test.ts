@@ -19,7 +19,18 @@ const { getStore } = await import('../src/services');
 const sessoesTeste = new Map<number, string>();
 
 function mockReq(user: any, body: any = {}, params: any = {}, ip = '198.51.100.20', headers: any = {}): any {
-  return { user, sid: sessoesTeste.get(Number(user?.id)), body, params, headers, socket: { remoteAddress: ip } };
+  // Os testes representam o administrador da empresa-raiz com escrita ativa.
+  // A consolidação é ativada explicitamente apenas nos testes de leitura.
+  const actor = user?.perfil === 'admin'
+    ? {
+        ...user,
+        empresa_id: user.empresa_id ?? 1,
+        empresas: user.empresas ?? [user.empresa_id ?? 1],
+        pode_consolidar: user.pode_consolidar ?? true,
+        consolidar: user.consolidar ?? false,
+      }
+    : user;
+  return { user: actor, sid: sessoesTeste.get(Number(user?.id)), body, params, headers, socket: { remoteAddress: ip } };
 }
 function mockRes() {
   let payload: any;
@@ -671,6 +682,9 @@ describe('Política de senha configurável (Onda 4)', () => {
     const { POLITICA_SENHA_PADRAO, salvarPolitica } = await import('../src/politicaSenha');
     const admin = await criarComSenha('admin', 'PolAdm#1000x');
     const ator = await reauthComo(admin.row, 'PolAdm#1000x');
+    // A política global é escrita da empresa-raiz, nunca do modo consolidado.
+    ator.consolidar = false;
+    ator.empresa_sessao = 1;
 
     const rGet = mockRes();
     await obterPoliticaSenha(mockReq(ator), rGet.res);
@@ -839,7 +853,7 @@ describe('Certificação de acessos (Onda 4)', () => {
 
     let buf = '';
     const res: any = { setHeader: () => res, end: (d: any) => { buf = String(d); return res; } };
-    await exportarCertificacao({ query: { format: 'csv' }, user: ator } as any, res);
+    await exportarCertificacao({ query: { format: 'csv' }, user: { ...ator, empresa_id: 1, empresas: [1], pode_consolidar: true, consolidar: true } } as any, res);
     assert.ok(buf.includes(String(a.row.email)));
     assert.ok(buf.includes('Recertificação vencida'));
     assert.ok(!buf.includes('senha_hash'), 'sem segredos');

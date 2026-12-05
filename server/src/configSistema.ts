@@ -23,6 +23,7 @@
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { empresaDoAtorAudit, escopoDoAtor } from './empresa';
+import { empresaDoAtorAudit, escopoDoAtor } from './empresa';
 import { currentUser, exigirReautenticacao } from './auth';
 import { getStore } from './services';
 import { RESOURCES } from './resources';
@@ -63,16 +64,40 @@ function exigirAdminGrupoEscrita(actor: { perfil?: string; empresa_id?: number; 
   }
 }
 
+function exigirAdminGlobal(actor: { perfil?: string; empresa_id?: number }, verbo: string): void {
+  exigirAdmin(actor, verbo);
+  const escopo = escopoDoAtor(actor as any);
+  const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
+  const adminRaiz = padrao === 1 && escopo.empresaId === 1;
+  if (!escopo.consolidado && !adminRaiz) {
+    throw new HttpError(403, 'A configuração global do endereço público exige consolidação autorizada ou administrador da empresa-raiz.');
+  }
+}
+
+/** A consolidação é leitura; escrita global fica restrita ao admin da empresa-raiz. */
+function exigirAdminGrupoEscrita(actor: { perfil?: string; empresa_id?: number; empresa_sessao?: number | null; consolidar?: boolean }, verbo: string): void {
+  exigirAdmin(actor, verbo);
+  const escopo = escopoDoAtor(actor as any);
+  const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
+  if (padrao !== 1 || escopo.empresaId !== 1 || escopo.consolidado) {
+    throw new HttpError(403, 'A consolidação é somente leitura. A alteração global exige administrador da empresa-raiz com a empresa-raiz ativa.');
+  }
+}
+
 /** GET /api/admin/config/endereco-publico — diagnóstico do endereço dos links. */
 export async function obterEnderecoPublico(req: Request, res: Response) {
   const actor = currentUser(req);
   exigirAdminGlobal(actor, 'configuram o endereço público do ERP');
+  exigirAdminGlobal(actor, 'configuram o endereço público do ERP');
   const status = await statusOrigemAsync(req);
+  const escopo = escopoDoAtor(actor as any);
+  const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
   const escopo = escopoDoAtor(actor as any);
   const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
   res.json({
     status,
     convitesPendentes: await contarConvitesPendentes(),
+    pode_alterar: padrao === 1 && escopo.empresaId === 1 && !escopo.consolidado,
     pode_alterar: padrao === 1 && escopo.empresaId === 1 && !escopo.consolidado,
     /** true quando o valor do ambiente está OK e o do banco é redundante. */
     ambienteValido: Boolean(status.doAmbiente) && !status.appUrlIgnorada,
@@ -82,6 +107,7 @@ export async function obterEnderecoPublico(req: Request, res: Response) {
 /** PUT /api/admin/config/endereco-publico — { valor } salva o endereço público. */
 export async function salvarEnderecoPublico(req: Request, res: Response) {
   const actor = currentUser(req);
+  exigirAdminGrupoEscrita(actor, 'configuram o endereço público do ERP');
   exigirAdminGrupoEscrita(actor, 'configuram o endereço público do ERP');
   exigirReautenticacao(req);
   const v = validarOrigemPublica(req.body?.valor);
@@ -114,6 +140,7 @@ export async function salvarEnderecoPublico(req: Request, res: Response) {
 /** DELETE /api/admin/config/endereco-publico — apaga o valor salvo (volta ao APP_URL/requisição). */
 export async function removerEnderecoPublico(req: Request, res: Response) {
   const actor = currentUser(req);
+  exigirAdminGrupoEscrita(actor, 'configuram o endereço público do ERP');
   exigirAdminGrupoEscrita(actor, 'configuram o endereço público do ERP');
   exigirReautenticacao(req);
   const antes = await carregarOrigemDoBanco();

@@ -31,10 +31,15 @@ test('lotes universais: enqueue idempotente, checkpoint por lote e retry são du
   db = await import('../src/db');
   lotes = await import('../src/importacaoUniversalLotes');
   await db.migrate();
-  const empresa = await db.query<{ id: number }>('SELECT id FROM empresas ORDER BY id LIMIT 1');
-  const usuario = await db.query<{ id: number }>('SELECT id FROM usuarios WHERE empresa_id = $1 ORDER BY id LIMIT 1', [empresa.rows[0]?.id]);
-  empresaId = Number(empresa.rows[0]?.id);
-  usuarioId = Number(usuario.rows[0]?.id);
+  // O fixture só precisa de FKs válidas; não presume que o primeiro tenant
+  // por ID tenha um usuário diretamente associado a ele.
+  const referencias = await db.query<{ empresa_id: number; usuario_id: number }>(
+    `SELECT
+       (SELECT id FROM empresas ORDER BY id LIMIT 1) AS empresa_id,
+       (SELECT id FROM usuarios ORDER BY id LIMIT 1) AS usuario_id`,
+  );
+  empresaId = Number(referencias.rows[0]?.empresa_id);
+  usuarioId = Number(referencias.rows[0]?.usuario_id);
   assert.ok(empresaId && usuarioId);
   await db.query(
     `INSERT INTO importacao_universal_sessoes

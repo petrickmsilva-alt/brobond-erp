@@ -12,6 +12,7 @@ import type { AuthUser } from './auth';
 import { formatarDocumento, formatarTelefone } from './documentos';
 import { assertRegistroDaEmpresa, type EscopoEmpresa } from './empresa';
 import { HttpError } from './errors';
+import { usuarioPertenceEmpresa } from './empresasAcesso';
 import { getResource, RESOURCES } from './resources';
 import { getStore } from './services';
 import type { Row, Tx } from './store';
@@ -145,6 +146,9 @@ export async function construirCupomPdvPrintIR(
   const operador = operadorId
     ? await s.findOneWhere(getResource('usuarios')!, { id: Number(operadorId) }, tx)
     : null;
+  const operadorNaEmpresa = operador
+    ? await usuarioPertenceEmpresa(Number(operador.id), escopo.empresaId, tx)
+    : false;
   const cliente = venda.cliente_id
     ? await s.findOneWhere(getResource('clientes')!, { id: Number(venda.cliente_id), empresa_id: escopo.empresaId }, tx)
     : null;
@@ -181,7 +185,7 @@ export async function construirCupomPdvPrintIR(
   const dataStr = dataHoraLegivel(venda.criado_em || venda.data);
   if (dataStr) blocks.push({ kind: 'kv', label: 'Data/Hora', value: dataStr });
   if (caixa?.numero) blocks.push({ kind: 'kv', label: 'Caixa / Terminal', value: String(caixa.numero) });
-  if (operador?.nome) blocks.push({ kind: 'kv', label: 'Operador', value: String(operador.nome) });
+  if (operadorNaEmpresa && operador?.nome) blocks.push({ kind: 'kv', label: 'Operador', value: String(operador.nome) });
   if (venda.local_saida) blocks.push({ kind: 'kv', label: 'Local', value: String(venda.local_saida) });
 
   // Cliente — omite silenciosamente se for o consumidor padrão anônimo sem CPF
@@ -860,6 +864,9 @@ export async function construirOrdemProducaoPrintIR(
   const responsavel = ordem.responsavel_id
     ? await s.findOneWhere(getResource('usuarios')!, { id: Number(ordem.responsavel_id) }, tx)
     : null;
+  const responsavelNaEmpresa = responsavel
+    ? await usuarioPertenceEmpresa(Number(responsavel.id), escopo.empresaId, tx)
+    : false;
 
   const titulo = `ORDEM DE PRODUÇÃO #${ordem.id}`;
   const blocks: PrintBlock[] = [
@@ -875,7 +882,7 @@ export async function construirOrdemProducaoPrintIR(
   if (ordem.inicio) blocks.push({ kind: 'kv', label: 'Início', value: dataHoraLegivel(ordem.inicio) });
   if (ordem.previsao) blocks.push({ kind: 'kv', label: 'Previsão', value: dataHoraLegivel(ordem.previsao) });
   if (ordem.faccao) blocks.push({ kind: 'kv', label: 'Facção / Oficina', value: String(ordem.faccao) });
-  if (responsavel?.nome) blocks.push({ kind: 'kv', label: 'Responsável', value: String(responsavel.nome) });
+  if (responsavelNaEmpresa && responsavel?.nome) blocks.push({ kind: 'kv', label: 'Responsável', value: String(responsavel.nome) });
 
   if (itensRes.rows.length > 0) {
     blocks.push({ kind: 'separator' });
@@ -932,21 +939,32 @@ export async function construirFichaUsuarioPrintIR(
   actor: AuthUser,
   opts: { tx?: Tx } = {}
 ): Promise<DocumentoConstruido> {
-  if (actor.perfil !== 'admin' && actor.perfil !== 'gerente') {
-    throw new HttpError(403, 'Apenas administradores e gerentes podem imprimir fichas de usuários.');
+  if (actor.perfil !== 'admin') {
+    throw new HttpError(403, 'Apenas administradores podem imprimir fichas de usuários.');
   }
   const s = getStore();
   const tx = opts.tx;
   const rUsers = getResource('usuarios')!;
   const u = await s.findOneWhere(rUsers, { id: usuarioId }, tx);
   if (!u) throw new HttpError(404, 'Usuário não encontrado nesta empresa.');
-  if (u.empresa_id != null && Number(u.empresa_id) !== escopo.empresaId) {
-    const vinculo = await s.findOneWhere(
-      getResource('usuarios_empresas')!,
-      { usuario_id: usuarioId, empresa_id: escopo.empresaId },
-      tx
-    );
-    if (!vinculo) throw new HttpError(404, 'Usuário não encontrado nesta empresa.');
+  const padrao = Number(u.empresa_id) > 0 ? Number(u.empresa_id) : 1;
+  const vinculos = await s.list(getResource('usuario_empresas')!, {
+    page: 1,
+    pageSize: 1000,
+    filter: { usuario_id: usuarioId },
+  }, tx);
+  if (vinculos.total > vinculos.rows.length) {
+    throw new HttpError(404, 'Usuário não encontrado nesta empresa.');
+  }
+  const empresasUsuario = new Set<number>([padrao]);
+  for (const vinculo of vinculos.rows) {
+    const empresaId = Number(vinculo.empresa_id);
+    if (Number.isInteger(empresaId) && empresaId > 0) empresasUsuario.add(empresaId);
+  }
+  const todasPermitidas = [...empresasUsuario].every((empresaId) => escopo.permitidas.includes(empresaId));
+  const atravessaEmpresas = [...empresasUsuario].some((empresaId) => empresaId !== escopo.empresaId);
+  if (!todasPermitidas || (atravessaEmpresas && !escopo.consolidado)) {
+    throw new HttpError(404, 'Usuário não encontrado nesta empresa.');
   }
 
   const { blocks: empBlocks } = await cabecalhoEmpresaBlocks(escopo.empresaId, tx);

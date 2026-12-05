@@ -9,7 +9,7 @@ import ExcelJS from 'exceljs';
 import { HttpError } from './errors';
 import { getPublicResource, type Resource } from './resources';
 import { aplicarFiltroEmpresa } from './empresa';
-import { checkAccess, escopoDe, getStore, validarReferenciasDeSaida } from './services';
+import { checkAccess, escopoDe, filtrarUsuariosNoEscopo, getStore, validarReferenciasDeSaida } from './services';
 import { currentUser } from './auth';
 import { diaISO } from './utils';
 import type { Row } from './store';
@@ -179,6 +179,9 @@ export async function exportarRecurso(req: Request, res: Response, resourceKey: 
     if (page * 500 >= resul.total) break;
   }
   if (linhas.length < totalEsperado) throw new HttpError(409, 'A exportação ficou incompleta. Nenhum arquivo parcial foi enviado.');
+  // A tabela de usuários não possui empresa_id no Resource genérico; seu
+  // isolamento depende do conjunto de vínculos em usuario_empresas.
+  if (r.key === 'usuarios') linhas = await filtrarUsuariosNoEscopo(linhas, escopo);
   if (idsSel.size) linhas = linhas.filter((u) => idsSel.has(Number(u.id)));
   if (r.key === 'usuarios' && (filtroStatus || filtroMfa || filtroParado || filtroSenha || filtroAcesso)) {
     const agora = Date.now();

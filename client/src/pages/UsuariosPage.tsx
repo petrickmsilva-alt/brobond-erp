@@ -71,6 +71,15 @@ import { PageShell } from '../components/ui-kit-negocios';
 import { DocumentPrintButton } from '../components/DocumentPrintButton';
 import ReauthModal from '../components/ReauthModal';
 
+// Leituras de grupo exigem opt-in explícito por requisição; mutações nunca usam este header.
+const GLOBAL_READ_REQUEST = { headers: { 'x-empresa-consolidado': '1' } };
+function obterEscopoLeituraGlobal(user: { empresa_id?: number; empresa_sessao?: number | null; pode_consolidar?: boolean } | null) {
+  const padrao = Number(user?.empresa_id) > 0 ? Number(user?.empresa_id) : 1;
+  const ativa = Number(user?.empresa_sessao) > 0 ? Number(user?.empresa_sessao) : padrao;
+  const consolidar = user?.pode_consolidar === true && !(padrao === 1 && ativa === 1);
+  return { query: consolidar ? 'consolidado=1' : '', request: consolidar ? GLOBAL_READ_REQUEST : undefined };
+}
+
 type Usuario = Record<string, any>;
 
 type Totais = {
@@ -395,6 +404,7 @@ export default function UsuariosPage() {
   // `meta` vem do contexto de auth: é dele que lemos smtp/emailLinks (diagnóstico
   // dos links de convite) — null durante o carregamento, por isso o uso é todo opcional.
   const { user: eu, meta } = useAuth();
+  const globalRead = useMemo(() => obterEscopoLeituraGlobal(eu), [eu?.empresa_id, eu?.empresa_sessao, eu?.pode_consolidar]);
   const toast = useToast();
 
   // Painel
@@ -455,6 +465,7 @@ export default function UsuariosPage() {
   const [politicaForm, setPoliticaForm] = useState<PoliticaSenha | null>(null);
   const [politicaLimites, setPoliticaLimites] = useState<{ tamanho_minimo: { min: number; max: number }; historico_qtd: { min: number; max: number }; expiracao_dias: { min: number; max: number } } | null>(null);
   const [politicaLoading, setPoliticaLoading] = useState(false);
+  const [politicaPodeAlterar, setPoliticaPodeAlterar] = useState(false);
   const [politicaSaving, setPoliticaSaving] = useState(false);
   const [politicaErro, setPoliticaErro] = useState('');
   const [politicaPendente, setPoliticaPendente] = useState(false);
@@ -493,19 +504,19 @@ export default function UsuariosPage() {
   const carregarResumo = useCallback(async () => {
     setResumoLoading(true);
     try {
-      setResumo(await api.get('/usuarios/resumo'));
+      setResumo(await api.get(`/usuarios/resumo${globalRead.query ? `?${globalRead.query}` : ''}`, globalRead.request));
     } catch {
       setResumo(null);
     } finally {
       setResumoLoading(false);
     }
-  }, []);
+  }, [globalRead.query, globalRead.request]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const d = await api.get<ListResult<Usuario>>(`/usuarios?page=${page}&pageSize=${pageSize}${paramsAtuais ? `&${paramsAtuais}` : ''}`);
+      const d = await api.get<ListResult<Usuario>>(`/usuarios?page=${page}&pageSize=${pageSize}${paramsAtuais ? `&${paramsAtuais}` : ''}${globalRead.query ? `&${globalRead.query}` : ''}`, globalRead.request);
       setData(d);
       if (d.total > 0 && d.rows.length === 0 && page > 1) setPage(Math.max(1, Math.ceil(d.total / pageSize)));
     } catch (e: any) {
@@ -513,7 +524,7 @@ export default function UsuariosPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, paramsAtuais]);
+  }, [page, pageSize, paramsAtuais, globalRead.query, globalRead.request]);
 
   async function recarregarTudo() {
     await Promise.all([load(), carregarResumo()]);
@@ -550,7 +561,7 @@ export default function UsuariosPage() {
 
   async function exportarLista(formato: 'csv' | 'xlsx') {
     try {
-      await downloadFile(`/usuarios/export?format=${formato}&${paramsAtuais}`, `usuarios.${formato}`);
+      await downloadFile(`/usuarios/export?format=${formato}&${paramsAtuais}${globalRead.query ? `&${globalRead.query}` : ''}`, `usuarios.${formato}`);
       toast.success(`Exportação ${formato.toUpperCase()} gerada.`);
     } catch (e: any) {
       toast.error(e.message || 'Não foi possível exportar.');
@@ -718,7 +729,7 @@ export default function UsuariosPage() {
 
   async function exportarSelecao(formato: 'csv' | 'xlsx' = 'csv') {
     try {
-      await downloadFile(`/usuarios/export?format=${formato}&ids=${selecao.map((u) => Number(u.id)).join(',')}`, `usuarios-selecao.${formato}`);
+      await downloadFile(`/usuarios/export?format=${formato}&ids=${selecao.map((u) => Number(u.id)).join(',')}${globalRead.query ? `&${globalRead.query}` : ''}`, `usuarios-selecao.${formato}`);
       toast.success(`Seleção exportada (${selecao.length} conta(s)).`);
     } catch (e: any) {
       toast.error(e.message || 'Não foi possível exportar a seleção.');
@@ -733,10 +744,12 @@ export default function UsuariosPage() {
     setPoliticaLoading(true);
     setPoliticaErro('');
     try {
-      const d = await api.get<{ politica: PoliticaSenha; limites: NonNullable<typeof politicaLimites> }>('/usuarios/politica-senha');
+      const d = await api.get<{ politica: PoliticaSenha; limites: NonNullable<typeof politicaLimites>; pode_alterar?: boolean }>(`/usuarios/politica-senha${globalRead.query ? `?${globalRead.query}` : ''}`, globalRead.request);
       setPoliticaForm(d.politica);
       setPoliticaLimites(d.limites);
+      setPoliticaPodeAlterar(d.pode_alterar === true);
     } catch (e: any) {
+      setPoliticaPodeAlterar(false);
       setPoliticaErro(e instanceof ApiError ? e.message : 'Não foi possível carregar a política.');
     } finally {
       setPoliticaLoading(false);
@@ -745,7 +758,7 @@ export default function UsuariosPage() {
 
   /** Grava a política (chamado direto e após a reautenticação confirmar). */
   async function salvarPolitica() {
-    if (!politicaForm) return;
+    if (!politicaForm || !politicaPodeAlterar) return;
     setPoliticaErro('');
     setPoliticaSaving(true);
     try {
@@ -767,7 +780,7 @@ export default function UsuariosPage() {
   async function recarregarCert() {
     setCertLoading(true);
     try {
-      setCertDados(await api.get<NonNullable<typeof certDados>>('/usuarios/certificacao'));
+      setCertDados(await api.get<NonNullable<typeof certDados>>(`/usuarios/certificacao${globalRead.query ? `?${globalRead.query}` : ''}`, globalRead.request));
     } catch (e: any) {
       toast.error(e instanceof ApiError ? e.message : 'Não foi possível carregar a certificação.');
     } finally {
@@ -783,7 +796,7 @@ export default function UsuariosPage() {
 
   async function exportarCertificacao(formato: 'csv' | 'xlsx') {
     try {
-      await downloadFile(`/usuarios/certificacao/export?format=${formato}`, `certificacao-acessos.${formato}`);
+      await downloadFile(`/usuarios/certificacao/export?format=${formato}${globalRead.query ? `&${globalRead.query}` : ''}`, `certificacao-acessos.${formato}`);
       toast.success('Matriz de certificação exportada.');
     } catch (e: any) {
       toast.error(e.message || 'Não foi possível exportar.');
@@ -835,7 +848,7 @@ export default function UsuariosPage() {
   async function abrirEdicao(id: number, chaveBusy: string) {
     setAlertaBusy(chaveBusy);
     try {
-      const row = await api.get<Usuario>(`/usuarios/${id}`);
+      const row = await api.get<Usuario>(`/usuarios/${id}${globalRead.query ? `?${globalRead.query}` : ''}`, globalRead.request);
       navigate(`/usuarios/${row.id}/editar`);
     } catch (e: any) {
       toast.error(e instanceof ApiError ? e.message : 'Não foi possível abrir o cadastro.');
@@ -1803,7 +1816,7 @@ export default function UsuariosPage() {
             <button className="btn-secondary" onClick={() => setPoliticaAberta(false)} disabled={politicaSaving}>
               Cancelar
             </button>
-            <button className="btn-primary" onClick={salvarPolitica} disabled={politicaSaving || politicaLoading || !politicaForm}>
+            <button className="btn-primary" onClick={salvarPolitica} disabled={politicaSaving || politicaLoading || !politicaForm || !politicaPodeAlterar}>
               {politicaSaving && <Loader2 className="h-4 w-4 animate-spin" />} Salvar política
             </button>
           </>
@@ -1812,7 +1825,9 @@ export default function UsuariosPage() {
         {politicaLoading || !politicaForm ? (
           <Spinner />
         ) : (
-          <div className="space-y-4">
+          <>
+            {!politicaPodeAlterar && <Alert tone="amber">Política global somente leitura. Alterações exigem administrador da empresa-raiz com a empresa-raiz ativa.</Alert>}
+            <fieldset disabled={!politicaPodeAlterar} className="space-y-4">
             {politicaErro && <Alert tone="red">{politicaErro}</Alert>}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="block">
@@ -1877,7 +1892,8 @@ export default function UsuariosPage() {
             <Alert tone="blue">
               Senhas temporárias (geradas pelo sistema) seguem isentas. Salvar exige a sua senha (reautenticação) e fica na auditoria.
             </Alert>
-          </div>
+            </fieldset>
+          </>
         )}
       </PainelInline>
 
@@ -2617,6 +2633,8 @@ function FichaUsuarioModal({
   busy: string | null;
   conviteBusyId: number | null;
 }) {
+  const { user: eu } = useAuth();
+  const globalRead = useMemo(() => obterEscopoLeituraGlobal(eu), [eu?.empresa_id, eu?.empresa_sessao, eu?.pode_consolidar]);
   const [tab, setTab] = useState<TabFicha>(tabInicial);
   const [dados, setDados] = useState<Atividade | null>(null);
   const [loading, setLoading] = useState(true);
@@ -2627,13 +2645,13 @@ function FichaUsuarioModal({
     setLoading(true);
     setErro('');
     try {
-      setDados(await api.get<Atividade>(`/usuarios/${id}/atividade`));
+      setDados(await api.get<Atividade>(`/usuarios/${id}/atividade${globalRead.query ? `?${globalRead.query}` : ''}`, globalRead.request));
     } catch (e: any) {
       setErro(e.message || 'Não foi possível carregar a ficha.');
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, globalRead.query, globalRead.request]);
 
   useEffect(() => {
     carregar();

@@ -9,8 +9,25 @@
 import { EMPRESA_PADRAO } from './empresa';
 import { getResource } from './resources';
 import { getStore } from './services';
+import type { Tx } from './store';
 
 export { EMPRESA_PADRAO };
+
+/**
+ * Confirma se uma identidade pode participar de operações da empresa indicada.
+ * Diferente da autorização para administrar a conta, aqui basta que a conta
+ * tenha empresa padrão ou concessão explícita para o tenant ativo.
+ */
+export async function usuarioPertenceEmpresa(usuarioId: number, empresaId: number, tx?: Tx): Promise<boolean> {
+  const s = getStore();
+  const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId }, tx);
+  if (!usuario) return false;
+  const empresaPadrao = Number(usuario.empresa_id) > 0 ? Number(usuario.empresa_id) : EMPRESA_PADRAO;
+  if (empresaPadrao === Number(empresaId)) return true;
+  const vinculos = getResource('usuario_empresas');
+  if (!vinculos) return false;
+  return Boolean(await s.findOneWhere(vinculos, { usuario_id: usuarioId, empresa_id: empresaId }, tx));
+}
 
 /** Janela do cache. Curta de propósito: revogar acesso tem efeito em ~30 s. */
 const CACHE_MS = 30_000;
@@ -51,6 +68,33 @@ export async function empresasDoUsuario(usuarioId: number, empresaPadrao: number
 
   cache.set(usuarioId, { at: Date.now(), empresas });
   return empresas;
+}
+
+/**
+ * Variante estrita para decisões administrativas sobre a conta de outro
+ * usuário. Não usa cache e não degrada para a empresa padrão em caso de erro:
+ * vínculos incompletos poderiam autorizar gestão indevida de uma conta
+ * compartilhada entre tenants.
+ */
+export async function empresasDoUsuarioEstrito(
+  usuarioId: number,
+  empresaPadrao: number = EMPRESA_PADRAO
+): Promise<number[]> {
+  const padrao = Number(empresaPadrao) > 0 ? Number(empresaPadrao) : EMPRESA_PADRAO;
+  if (!Number.isInteger(usuarioId) || usuarioId <= 0) return [padrao];
+  const r = getResource('usuario_empresas');
+  if (!r) throw new Error('Recurso de concessões de empresa indisponível.');
+  const pageSize = 500;
+  const ids = new Set<number>([padrao]);
+  for (let page = 1; page <= 1000; page++) {
+    const result = await getStore().list(r, { page, pageSize, filter: { usuario_id: usuarioId } });
+    for (const row of result.rows) {
+      const id = Number(row.empresa_id);
+      if (Number.isInteger(id) && id > 0) ids.add(id);
+    }
+    if (page * pageSize >= result.total) return [...ids];
+  }
+  throw new Error('Não foi possível enumerar todos os vínculos de empresa do usuário.');
 }
 
 /**

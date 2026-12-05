@@ -6,6 +6,7 @@ import { validarLote } from './loteValidacao';
 // (estoque, movimentações, ordens, usuários) + auditoria.
 import { randomBytes } from 'node:crypto';
 import { HttpError } from './errors';
+import { exigirPreservarAdministradoresGlobais, administradorElegivelParaContinuidade } from './usuarioTenant';
 import { MemStore } from './memdb';
 import { PgStore, isPgAvailable, translatePgError } from './pgstore';
 import { hasDatabaseUrl } from './db';
@@ -369,9 +370,7 @@ export async function listRecords(r: Resource, p: ListParams, escopoOuAtor?: Esc
   // Filtros virtuais do módulo Usuários (status consolidado, MFA, senha, acesso):
   // a tabela de usuários é pequena, então filtra em JS sobre a lista completa
   // — com total e paginação corretos — em vez de aproximar na página atual.
-  if (r.key === 'usuarios' && (p.filter?.status || p.filter?.mfa || p.filter?.parado30d || p.filter?.senha || p.filter?.acesso)) {
-    return listUsuariosFiltrados(p);
-  }
+  if (r.key === 'usuarios') return listUsuariosFiltrados(p, escopo);
   // MULTIEMPRESA: o recorte entra como filtro obrigatório (AND) e descarta
   // qualquer `f.empresa_id` que o cliente tenha tentado injetar.
   // A06-14: o mesmo vale para a CARTEIRA — o representante só lista a própria.
@@ -678,13 +677,104 @@ async function anotarUsoVinculado(r: Resource, rows: Row[], escopo?: EscopoEmpre
 }
 
 /** Lista de usuários com filtro por status consolidado, MFA, senha e/ou período de acesso (admin). */
-async function listUsuariosFiltrados(p: ListParams) {
+/**
+ * Usuários são identidades globais, mas o vínculo de acesso é multiempresa.
+ * Sem consolidação, só aparecem/operam contas cujo conjunto inteiro de vínculos
+ * está restrito à empresa ativa. Conta compartilhada entre tenants é uma
+ * identidade global: exige consolidação explícita para leitura e escrita.
+ */
+async function listarVinculosEmpresa(usuarioId?: number, tx?: Tx): Promise<Row[]> {
+  const r = getResource('usuario_empresas');
+  if (!r) return [];
+  const pageSize = 1000;
+  const rows: Row[] = [];
+  for (let page = 1; page <= 1000; page++) {
+    const result = await getStore().list(r, {
+      page,
+      pageSize,
+      ...(usuarioId ? { filter: { usuario_id: usuarioId } } : {}),
+    }, tx);
+    rows.push(...result.rows);
+    if (page * pageSize >= result.total) return rows;
+  }
+  // Fail closed: nunca liberar contas se a leitura dos vínculos ficou truncada.
+  throw new HttpError(503, 'Não foi possível validar todos os vínculos de empresas dos usuários.');
+}
+
+async function usuarioDentroDoEscopo(
+  row: Row,
+  escopo: EscopoEmpresa | undefined,
+  tx?: Tx
+): Promise<boolean> {
+  if (!escopo) return true;
+  const padrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : EMPRESA_PADRAO;
+  const links = await listarVinculosEmpresa(Number(row.id), tx);
+  const empresas = new Set<number>([padrao]);
+  for (const link of links) {
+    const id = Number(link.empresa_id);
+    if (Number.isInteger(id) && id > 0) empresas.add(id);
+  }
+  const todasPermitidas = [...empresas].every((id) => escopo.permitidas.includes(id));
+  const atravessaEmpresas = [...empresas].some((id) => id !== escopo.empresaId);
+  if (!escopo.consolidado && !escopo.adminGrupo && row.pode_consolidar === true) return false;
+  return todasPermitidas && (!atravessaEmpresas || escopo.consolidado || escopo.adminGrupo === true);
+}
+
+export async function filtrarUsuariosNoEscopo(rows: Row[], escopo: EscopoEmpresa | undefined): Promise<Row[]> {
+  if (!escopo || !rows.length) return rows;
+  const links = await listarVinculosEmpresa();
+  const porUsuario = new Map<number, Set<number>>();
+  for (const link of links) {
+    const usuarioId = Number(link.usuario_id);
+    const empresaId = Number(link.empresa_id);
+    if (!Number.isInteger(usuarioId) || usuarioId <= 0 || !Number.isInteger(empresaId) || empresaId <= 0) continue;
+    const ids = porUsuario.get(usuarioId) ?? new Set<number>();
+    ids.add(empresaId);
+    porUsuario.set(usuarioId, ids);
+  }
+  return rows.filter((row) => {
+    const padrao = Number(row.empresa_id) > 0 ? Number(row.empresa_id) : EMPRESA_PADRAO;
+    const ids = new Set<number>([padrao, ...(porUsuario.get(Number(row.id)) || [])]);
+    const todasPermitidas = [...ids].every((id) => escopo.permitidas.includes(id));
+    const atravessaEmpresas = [...ids].some((id) => id !== escopo.empresaId);
+    if (!escopo.consolidado && !escopo.adminGrupo && row.pode_consolidar === true) return false;
+    return todasPermitidas && (!atravessaEmpresas || escopo.consolidado || escopo.adminGrupo === true);
+  });
+}
+
+async function exigirUsuarioNoEscopo(row: Row, escopo: EscopoEmpresa | undefined, tx?: Tx, modo: 'leitura' | 'escrita' = 'leitura'): Promise<void> {
+  // Resolve primeiro a cobertura completa do ator para não diferenciar uma
+  // identidade inexistente de outra existente fora das empresas autorizadas.
+  if (!(await usuarioDentroDoEscopo(row, escopo, tx))) {
+    throw new HttpError(404, 'Usuário não encontrado(a).');
+  }
+  if (escopo?.consolidado && modo === 'escrita') {
+    throw new HttpError(403, 'A visão consolidada é somente leitura. Altere identidades com a empresa-raiz ativa.');
+  }
+  if (modo === 'escrita' && escopo && !escopo.adminGrupo && row.pode_consolidar === true) {
+    throw new HttpError(403, 'Conta com privilégio de consolidação exige administrador da empresa-raiz para alterações.');
+  }
+}
+
+async function listUsuariosFiltrados(p: ListParams, escopo: EscopoEmpresa | undefined) {
   const r = getResource('usuarios')!;
   const { status, mfa, parado30d, senha, acesso, ...base } = p.filter || {};
-  const full = await getStore().list(r, { q: p.q, page: 1, pageSize: 5000, sort: p.sort, dir: p.dir, filter: base });
-  await attachImages(r, full.rows);
-  anotarStatusSenha(r, full.rows);
-  let rows = full.rows;
+  const store = getStore();
+  const pageSize = 5000;
+  const primeira = await store.list(r, { q: p.q, page: 1, pageSize, sort: p.sort, dir: p.dir, filter: base });
+  const candidatos = [...primeira.rows];
+  const paginas = Math.ceil(primeira.total / pageSize);
+  for (let page = 2; page <= paginas; page++) {
+    const proxima = await store.list(r, { q: p.q, page, pageSize, sort: p.sort, dir: p.dir, filter: base });
+    if (!proxima.rows.length) {
+      throw new HttpError(503, 'Não foi possível carregar a lista completa de usuários com segurança. Tente novamente.');
+    }
+    candidatos.push(...proxima.rows);
+  }
+  const noEscopo = await filtrarUsuariosNoEscopo(candidatos, escopo);
+  await attachImages(r, noEscopo);
+  anotarStatusSenha(r, noEscopo);
+  let rows = noEscopo;
   if (typeof status === 'string' && status) rows = rows.filter((row) => row.status_conta === status);
   if (typeof senha === 'string' && senha) rows = rows.filter((row) => row.senha_status === senha);
   if (mfa === 'sim') rows = rows.filter((row) => !!row.mfa_ativado_em);
@@ -725,6 +815,7 @@ export async function getRecord(r: Resource, id: number, escopoOuAtor?: EscopoOu
   // usa get() para carregar os labels/joins do recurso, sem expor IDs alheios.
   const posse = await store.findOneWhere(r, filtro);
   if (!posse) throw new HttpError(404, `${r.singular} não encontrado(a).`);
+  if (r.key === 'usuarios') await exigirUsuarioNoEscopo(posse, escopo);
   const row = await store.get(r, id);
   if (!row) throw new HttpError(404, `${r.singular} não encontrado(a).`);
   // Clientes usam autorização temporal; o assert síncrono legado não é fonte de verdade.
@@ -1330,6 +1421,9 @@ export async function createRecord(r: Resource, body: unknown, actor: Actor, ctx
   // MULTIEMPRESA: a empresa do novo registro é decidida pelo SERVIDOR.
   const escopo = ctx.escopo === undefined ? escopoDe(actor) : (comoEscopo(ctx.escopo) ?? escopoDeSistema());
   carimbarEmpresa(r, data, escopo);
+  if (r.key === 'usuarios' && escopo.consolidado) {
+    throw new HttpError(403, 'A visão consolidada é somente leitura. Crie identidades com uma empresa específica ativa.');
+  }
   // A06-14: um representante só cria linha em nome da própria carteira. A
   // imposição e a recusa do valor do corpo acontecem dentro da transação.
   const carteiraImposta = idCarteiraDoEscopo(escopo);
@@ -1345,7 +1439,12 @@ export async function createRecord(r: Resource, body: unknown, actor: Actor, ctx
         await responsavelCheckout(escopo.empresaId, data);
       }
       // Regras específicas
-      if (r.key === 'usuarios') await prepareUserPayload(data, null, actor);
+      if (r.key === 'usuarios') {
+        // A conta nasce vinculada à empresa ativa do criador; o cliente não
+        // escolhe nem injeta empresa_id no formulário.
+        (data as Record<string, unknown>).empresa_id = escopo.empresaId;
+        await prepareUserPayload(data, null, actor, tx, escopo);
+      }
       if (r.key === 'catalogos') await prepareCatalogosPayload(data, null, actor);
       if (r.key === 'politicas_comerciais') prepararPoliticaComercial(data, null);
       if (r.key === 'unidade_conversoes') await validarConversaoDeUnidade(data, escopo.empresaId, tx);
@@ -1576,6 +1675,7 @@ export async function updateRecord(r: Resource, id: number, body: unknown, actor
       const filtroAntes = temEscopoEmpresa(r) ? { id, empresa_id: escopo.empresaId } : { id };
       const before = await s.findOneWhere(r, filtroAntes, tx);
       if (!before) throw new HttpError(404, `${r.singular} não encontrado(a).`);
+      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(before, escopo, tx, 'escrita');
       if (r.key === 'clientes' && idCarteiraDoEscopo(escopo) !== null) {
         if (!(await clienteNaCarteiraVigente(s, id, escopo, tx))) throw new HttpError(404, 'Cliente não encontrado(a).');
       } else {
@@ -1617,7 +1717,7 @@ export async function updateRecord(r: Resource, id: number, body: unknown, actor
       if (r.key === 'cotacoes_compra' && before.requisicao_estado) throw new HttpError(409, 'Requisição enviada é imutável; use o fluxo de aprovação.');
       await validarRegrasComerciais(r, data, before, s, escopo, tx);
 
-      if (r.key === 'usuarios') await prepareUserPayload(data, before, actor);
+      if (r.key === 'usuarios') await prepareUserPayload(data, before, actor, tx, escopo);
       if (r.key === 'catalogos') await prepareCatalogosPayload(data, before, actor);
       if (r.key === 'politicas_comerciais') prepararPoliticaComercial(data, before);
       if (r.key === 'crm_atividades') normalizarAtividadeCrm(data, before);
@@ -1921,6 +2021,7 @@ export async function deleteRecord(r: Resource, id: number, actor: Actor, escopo
       const filtroAntes = temEscopoEmpresa(r) ? { id, empresa_id: escopo.empresaId } : { id };
       const before = await s.findOneWhere(r, filtroAntes, tx);
       if (!before) throw new HttpError(404, `${r.singular} não encontrado(a).`);
+      if (r.key === 'usuarios') await exigirUsuarioNoEscopo(before, escopo, tx, 'escrita');
       if (r.key === 'clientes' && idCarteiraDoEscopo(escopo) !== null) {
         if (!(await clienteNaCarteiraVigente(s, id, escopo, tx))) throw new HttpError(404, 'Cliente não encontrado(a).');
       } else {
@@ -1930,7 +2031,7 @@ export async function deleteRecord(r: Resource, id: number, actor: Actor, escopo
 
       if (r.key === 'usuarios') {
         if (Number(before.id) === Number(actor.id)) throw new HttpError(400, 'Você não pode excluir o seu próprio usuário.');
-        await ensureNotLastAdmin(before, { ativo: false, perfil: 'x' }, tx);
+        await ensureNotLastAdmin(before, { ativo: false, perfil: 'x' }, tx, escopo);
         // Conta que já foi usada não é apagada: a trilha de auditoria precisa
         // dela. Desative em vez de excluir. Só contas virgens — que nunca
         // acessaram, nunca agiram no sistema e nunca tiveram senha definida
@@ -2178,7 +2279,7 @@ export function validarPoliticaSenha(senha: string, email?: string): string | nu
   return null;
 }
 
-async function prepareUserPayload(data: Payload, before: Row | null, actor: Actor) {
+async function prepareUserPayload(data: Payload, before: Row | null, actor: Actor, tx: Tx | null, escopo: EscopoEmpresa) {
   const { invalidateUserCache } = await import('./auth');
   // A senha NUNCA é digitada pelo admin no cadastro/edição: novos usuários
   // recebem um convite por e-mail e o admin pode gerar senha temporária de
@@ -2198,7 +2299,7 @@ async function prepareUserPayload(data: Payload, before: Row | null, actor: Acto
     if (data.ativo === false) throw new HttpError(400, 'Você não pode desativar o seu próprio usuário.');
     if (data.perfil && data.perfil !== 'admin') throw new HttpError(400, 'Você não pode remover o seu próprio perfil de administrador.');
   }
-  await ensureNotLastAdmin(before, data, null);
+  await ensureNotLastAdmin(before, data, tx, escopo);
   invalidateUserCache(Number(before.id));
 }
 
@@ -2226,7 +2327,7 @@ async function aplicarEfeitosUsuario(before: Row, row: Row, data: Payload, actor
     if (!row.desativado_em) patch.desativado_em = new Date().toISOString();
     if (!row.desativado_por) patch.desativado_por = actor.name;
     await s.update(r, id, patch, tx);
-    const sessoes = await revogarTodas(id);
+    const sessoes = await revogarTodas(id, undefined, tx);
     await s.audit(
       {
         usuario_id: actor.id || null,
@@ -2272,7 +2373,7 @@ async function aplicarEfeitosUsuario(before: Row, row: Row, data: Payload, actor
   if (perfilMudou && !desativou) {
     const atual = (await s.findOneWhere(r, { id }, tx)) ?? row;
     await s.update(r, id, { token_versao: Number(atual.token_versao || 0) + 1 }, tx);
-    const sessoes = await revogarTodas(id);
+    const sessoes = await revogarTodas(id, undefined, tx);
     await s.audit(
       {
         usuario_id: actor.id || null,
@@ -2315,14 +2416,20 @@ async function prepareCatalogosPayload(data: Payload, before: Row | null, _actor
   }
 }
 
-async function ensureNotLastAdmin(before: Row, data: Payload, tx: Tx) {
-  const losingAdmin = before.perfil === 'admin' && before.ativo !== false && ((data.perfil !== undefined && data.perfil !== 'admin') || data.ativo === false);
-  if (!losingAdmin) return;
+async function ensureNotLastAdmin(before: Row, data: Payload, tx: Tx | null, escopo: EscopoEmpresa) {
   const s = getStore();
+  const camposElegibilidade = ['perfil', 'ativo', 'pode_consolidar', 'bloqueio_manual', 'bloqueado_ate', 'acesso_expira_em', 'empresa_id'];
+  if (Object.keys(data).some((campo) => camposElegibilidade.includes(campo))) {
+    await exigirPreservarAdministradoresGlobais(s, before, data, tx ?? undefined);
+  }
+  const depois = { ...before, ...data };
+  const losingAdmin = administradorElegivelParaContinuidade(before) && !administradorElegivelParaContinuidade(depois);
+  if (!losingAdmin) return;
   const usuarios = getResource('usuarios')!;
-  const admins = await s.list(usuarios, { page: 1, pageSize: 1000 }, tx ?? undefined);
-  const others = admins.rows.filter((u) => u.perfil === 'admin' && u.ativo !== false && Number(u.id) !== Number(before.id));
-  if (!others.length) throw new HttpError(400, 'Este é o único administrador ativo. Cadastre outro administrador antes.');
+  const admins = await s.list(usuarios, { page: 1, pageSize: 50_000 }, tx ?? undefined);
+  const visiveis = await filtrarUsuariosNoEscopo(admins.rows, escopo);
+  const others = visiveis.filter((u) => Number(u.id) !== Number(before.id) && administradorElegivelParaContinuidade(u));
+  if (!others.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
 }
 
 /**

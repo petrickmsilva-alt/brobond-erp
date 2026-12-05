@@ -15,6 +15,7 @@ import { HttpError } from './errors';
 import { ipDoRequisitante } from './security';
 import { assertRegistroDaEmpresaParaEscrita, buscarRegistroDaEmpresa, clienteNaCarteiraVigente, idsClientesDaCarteira, empresaDoRegistroAudit, escopoDeSistema, type EscopoEmpresa } from './empresa';
 import { RESOURCES } from './resources';
+import { listarTodos } from './paginacaoCompleta';
 import { escopoDe, exigirComercial, getStore, toHttpError } from './services';
 import { currentUser } from './auth';
 import { parseId } from './validate';
@@ -653,22 +654,29 @@ export async function inteligenciaCatalogos(req: Request, res: Response) {
   const escopo = escopoDe(actor as never);
   const catalogosFiltro = escopo.consolidado ? undefined : { empresa_id: escopo.empresaId };
   const clientesFiltro = catalogosFiltro;
-  const [compR, eventosR, catalogosR, clientesR, usuariosR] = await Promise.all([
+  const [compR, eventosR, catalogosR, clientesR, usuariosRows, vinculosUsuarios] = await Promise.all([
     compartilhamentosDaEmpresa(escopo.empresaId, escopo.consolidado),
     s.list(RESOURCES.catalogo_eventos, { page: 1, pageSize: 50000, sort: 'criado_em', dir: 'desc' }),
     s.list(RESOURCES.catalogos, { page: 1, pageSize: 2000, filter: catalogosFiltro }),
     s.list(RESOURCES.clientes, { page: 1, pageSize: 5000, filter: clientesFiltro }),
-    s.list(RESOURCES.usuarios, { page: 1, pageSize: 1000 }),
+    listarTodos(RESOURCES.usuarios, {}),
+    listarTodos(RESOURCES.usuario_empresas, {}),
   ]);
   // BL-017: métricas comerciais também respeitam a carteira temporal. Links
   // gerais só aparecem ao representante que os criou; links de cliente só
   // aparecem quando o cliente pertence à carteira atual ou ao histórico.
+  const empresasPermitidas = new Set(escopo.permitidas.map(Number));
+  // A visão consolidada não significa acesso irrestrito: todos os resultados
+  // são limitados às empresas explicitamente autorizadas no escopo.
+  const catalogosVisiveis = catalogosR.rows.filter((c) => empresasPermitidas.has(Number(c.empresa_id)));
+  const clientesAutorizados = clientesR.rows.filter((cliente) => empresasPermitidas.has(Number(cliente.empresa_id)));
   const idsCarteira = await idsClientesDaCarteira(s, escopo);
   const clientesVisiveis = idsCarteira === null
-    ? clientesR.rows
-    : clientesR.rows.filter((cliente) => idsCarteira.has(Number(cliente.id)));
+    ? clientesAutorizados
+    : clientesAutorizados.filter((cliente) => idsCarteira.has(Number(cliente.id)));
   const idsClientesVisiveis = new Set(clientesVisiveis.map((cliente) => Number(cliente.id)));
-  const catalogoIds = new Set(catalogosR.rows.map((c) => Number(c.id)));
+  const catalogoIds = new Set(catalogosVisiveis.map((c) => Number(c.id)));
+  const empresaPorCatalogo = new Map(catalogosVisiveis.map((c) => [Number(c.id), Number(c.empresa_id)]));
   const comps = compR.rows.filter((x) =>
     catalogoIds.has(Number(x.catalogo_id))
     && new Date(String(x.criado_em)).getTime() >= desde
@@ -681,12 +689,46 @@ export async function inteligenciaCatalogos(req: Request, res: Response) {
   const abertos = new Set(porTipo('abertura').map((e) => Number(e.compartilhamento_id)));
   const pedidos = porTipo('pedido_enviado');
   const nomes = (rows: Row[]) => new Map(rows.map((x) => [Number(x.id), String(x.nome || x.email || `#${x.id}`)]));
-  const cats = nomes(catalogosR.rows), clientes = nomes(clientesVisiveis), usuarios = nomes(usuariosR.rows);
+  // O autor é validado contra a empresa do catálogo de cada compartilhamento.
+  // Na visão consolidada, a empresa ativa não representa todos os registros.
+  const usuariosVisiveis = new Map<string, Row>();
+  const usuarioPorId = new Map<number, Row>(usuariosRows.map((u) => [Number(u.id), u] as const));
+  const empresasPorUsuario = new Map<number, Set<number>>();
+  for (const vinculo of vinculosUsuarios) {
+    const usuarioId = Number(vinculo.usuario_id);
+    const empresaId = Number(vinculo.empresa_id);
+    if (!Number.isSafeInteger(usuarioId) || usuarioId <= 0 || !Number.isSafeInteger(empresaId) || empresaId <= 0) continue;
+    const empresas = empresasPorUsuario.get(usuarioId) ?? new Set<number>();
+    empresas.add(empresaId);
+    empresasPorUsuario.set(usuarioId, empresas);
+  }
+  const autoresPendentes = new Map<string, { usuarioId: number; empresaId: number; usuario: Row }>();
+  for (const compartilhamento of comps.slice(0, 100)) {
+    const usuarioId = Number(compartilhamento.usuario_id);
+    const empresaId = empresaPorCatalogo.get(Number(compartilhamento.catalogo_id));
+    if (!Number.isInteger(usuarioId) || usuarioId <= 0 || !Number.isInteger(empresaId) || Number(empresaId) <= 0) continue;
+    const usuario = usuarioPorId.get(usuarioId);
+    if (usuario) autoresPendentes.set(String(empresaId) + ':' + String(usuarioId), { usuarioId, empresaId: Number(empresaId), usuario });
+  }
+  // Memberships são carregadas uma vez e consultadas em memória: sem N+1,
+  // sem consultas sequenciais nem repetição por autor/catálogo.
+  for (const [chave, item] of autoresPendentes) {
+    const empresaPadrao = Number(item.usuario.empresa_id) > 0 ? Number(item.usuario.empresa_id) : 1;
+    const pertence = empresaPadrao === item.empresaId || empresasPorUsuario.get(item.usuarioId)?.has(item.empresaId) === true;
+    if (pertence) usuariosVisiveis.set(chave, item.usuario);
+  }
+  const cats = nomes(catalogosVisiveis), clientes = nomes(clientesVisiveis);
   const agora = Date.now();
   const recentes = comps.slice(0, 100).map((c) => ({
     id: Number(c.id), catalogo: cats.get(Number(c.catalogo_id)) || `#${c.catalogo_id}`,
     cliente: c.cliente_id ? clientes.get(Number(c.cliente_id)) || `#${c.cliente_id}` : 'Compartilhamento geral',
-    vendedor: c.usuario_id ? usuarios.get(Number(c.usuario_id)) || `#${c.usuario_id}` : '—', canal: c.canal,
+    vendedor: c.usuario_id
+      ? (() => {
+          const empresaId = empresaPorCatalogo.get(Number(c.catalogo_id));
+          const autor = usuariosVisiveis.get(String(empresaId) + ':' + String(c.usuario_id));
+          return autor ? String(autor.nome || autor.email || `#${c.usuario_id}`) : `#${c.usuario_id}`;
+        })()
+      : '—', canal: c.canal,
     criado_em: c.criado_em, expira_em: c.expira_em, primeiro_acesso_em: c.primeiro_acesso_em,
     ultimo_acesso_em: c.ultimo_acesso_em, acessos: Number(c.acessos || 0), revogado_em: c.revogado_em,
     status: c.revogado_em ? 'revogado' : c.expira_em && new Date(String(c.expira_em)).getTime() < agora ? 'expirado' : 'ativo',

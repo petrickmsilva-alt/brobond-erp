@@ -192,7 +192,12 @@ export const api = {
   post: <T = any>(path: string, body: unknown, options: RequestInit = {}) => apiFetch<T>(path, { ...options, method: 'POST', body: JSON.stringify(body) }),
   put: <T = any>(path: string, body: unknown, options: RequestInit = {}) => apiFetch<T>(path, { ...options, method: 'PUT', body: JSON.stringify(body) }),
   del: <T = any>(path: string, options: RequestInit = {}) => apiFetch<T>(path, { ...options, method: 'DELETE' }),
+  get: <T = any>(path: string, options: RequestInit = {}) => apiFetch<T>(path, options),
+  post: <T = any>(path: string, body: unknown, options: RequestInit = {}) => apiFetch<T>(path, { ...options, method: 'POST', body: JSON.stringify(body) }),
+  put: <T = any>(path: string, body: unknown, options: RequestInit = {}) => apiFetch<T>(path, { ...options, method: 'PUT', body: JSON.stringify(body) }),
+  del: <T = any>(path: string, options: RequestInit = {}) => apiFetch<T>(path, { ...options, method: 'DELETE' }),
   /** Envia multipart/form-data (upload de arquivo); o browser define o boundary. */
+  upload: <T = any>(path: string, form: FormData, options: RequestInit = {}) => apiFetch<T>(path, { ...options, method: 'POST', body: form }),
   upload: <T = any>(path: string, form: FormData, options: RequestInit = {}) => apiFetch<T>(path, { ...options, method: 'POST', body: form }),
 };
 
@@ -202,7 +207,11 @@ export const api = {
  * quando presente.
  */
 export async function downloadFile(path: string, fallbackName = 'download', extraHeaders?: HeadersInit): Promise<void> {
+export async function downloadFile(path: string, fallbackName = 'download', extraHeaders?: HeadersInit): Promise<void> {
   const token = getToken();
+  const headers = new Headers(extraHeaders);
+  if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
+  const res = await fetch(`/api${path}`, { headers });
   const headers = new Headers(extraHeaders);
   if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
   const res = await fetch(`/api${path}`, { headers });
