@@ -36,7 +36,7 @@ test('administração de concessões respeita o tenant do administrador e exige 
     perfil: 'admin' as const,
     empresa_id: empresaAId,
     empresa_sessao: empresaAId,
-    empresas: [empresaAId, empresaBId],
+    empresas: [1, empresaAId, empresaBId],
     pode_consolidar: true,
     consolidar: true,
   };
