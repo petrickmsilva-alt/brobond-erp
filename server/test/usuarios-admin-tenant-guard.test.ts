@@ -11,6 +11,7 @@ delete process.env.DATABASE_URL;
 
 const { RESOURCES } = await import('../src/resources');
 const { createRecord, getStore } = await import('../src/services');
+const { invalidarCacheEmpresas } = await import('../src/empresasAcesso');
 const {
   resumoUsuarios,
   atividadeUsuario,
@@ -47,6 +48,7 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   const usuarioBId = Number(usuarioB.id);
   await s.update(RESOURCES.usuarios, usuarioBId, { empresa_id: 1, senha_definida_em: new Date().toISOString(), trocar_senha: false });
   await s.insert(RESOURCES.usuario_empresas, { usuario_id: usuarioBId, empresa_id: empresaBId });
+  invalidarCacheEmpresas(usuarioBId);
 
   const usuarioMulti = await createRecord(
     RESOURCES.usuarios,
@@ -56,6 +58,7 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
   const usuarioMultiId = Number(usuarioMulti.id);
   await s.update(RESOURCES.usuarios, usuarioMultiId, { empresa_id: 1, senha_definida_em: new Date().toISOString(), trocar_senha: false });
   await s.insert(RESOURCES.usuario_empresas, { usuario_id: usuarioMultiId, empresa_id: empresaBId });
+  invalidarCacheEmpresas(usuarioMultiId);
 
   // Admin local A não consulta ficha/sessões de conta pertencente a B.
   await esperarErro(
