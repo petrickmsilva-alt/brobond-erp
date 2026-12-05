@@ -19,17 +19,28 @@ const { reconciliarWebhooksLegados } = await import('../src/webhookReconciliacao
 const { verificarAuditoriaHandler } = await import('../src/auth');
 const { ADMIN, reqDe, chamar, esperarErro } = await import('./_p1util');
 
-test('relatórios globais exigem admin com consolidação explicitamente ativada', async () => {
-  const adminLocal = { ...ADMIN, perfil: 'admin' as const, empresa_id: 1, empresas: [1] };
+test('operações globais separam leitura consolidada de escrita da empresa-raiz', async () => {
+  const adminLocal = { ...ADMIN, perfil: 'admin' as const, empresa_id: 2, empresas: [2] };
   const adminComPermissaoSemAtivacao = {
     ...adminLocal,
     pode_consolidar: true,
     consolidar: false,
   };
   const adminGlobal = {
-    ...adminLocal,
+    ...ADMIN,
+    perfil: 'admin' as const,
+    empresa_id: 1,
+    empresas: [1, 2],
     pode_consolidar: true,
     consolidar: true,
+  };
+  const adminRaizEscrita = {
+    ...ADMIN,
+    perfil: 'admin' as const,
+    empresa_id: 1,
+    empresas: [1],
+    pode_consolidar: false,
+    consolidar: false,
   };
 
   // A rota de status expunha a lista global de destinatários a qualquer sessão.
@@ -44,24 +55,38 @@ test('relatórios globais exigem admin com consolidação explicitamente ativada
     /consolidação.*ativação explícita/i
   );
 
-  // O disparo manual percorre todas as empresas; admin local não pode acioná-lo.
+  // A execução produz efeitos globais: consolidação de leitura não a autoriza.
   await esperarErro(
     () => chamar(runScheduled, reqDe({}, { user: adminLocal })),
     403,
-    /consolidação.*ativação explícita/i
+    /empresa-raiz/i
+  );
+  await esperarErro(
+    () => chamar(runScheduled, reqDe({}, { user: adminGlobal })),
+    403,
+    /sem modo de consolidação/i
   );
 
-  // Retries de gateway e reconciliação de webhooks também percorrem eventos
-  // globais; admin local não pode acioná-los.
+  // Retries de gateway e aplicação da reconciliação escrevem em vários tenants.
   await esperarErro(
     () => chamar(cronWebhooks, reqDe({}, { user: adminLocal })),
     403,
-    /processamento global.*consolidação/i
+    /empresa-raiz/i
+  );
+  await esperarErro(
+    () => chamar(cronWebhooks, reqDe({}, { user: adminRaizEscrita })),
+    503,
+    /CRON_SECRET não configurado/i
+  );
+  await esperarErro(
+    () => chamar(reconciliarWebhooksLegados, reqDe({ aplicar: true, confirmar: 'RECONCILIAR_WEBHOOKS' }, { user: adminGlobal })),
+    403,
+    /empresa-raiz/i
   );
   await esperarErro(
     () => chamar(reconciliarWebhooksLegados, reqDe({}, { user: adminLocal })),
     403,
-    /reconciliação global.*consolidação/i
+    /consolidação explicitamente ativada/i
   );
 
   // A verificação da cadeia de auditoria também é global e não pode ser
@@ -76,6 +101,11 @@ test('relatórios globais exigem admin com consolidação explicitamente ativada
   const status = await chamar(scheduledStatus, reqDe({}, { user: adminGlobal }));
   assert.ok(status.destinatarios.includes('relatorios-grupo@example.test'));
 
-  const execucao = await chamar(runScheduled, reqDe({}, { user: adminGlobal }));
+  await esperarErro(
+    () => chamar(runScheduled, reqDe({}, { user: adminGlobal })),
+    403,
+    /sem modo de consolidação/i
+  );
+  const execucao = await chamar(runScheduled, reqDe({}, { user: adminRaizEscrita }));
   assert.equal(execucao.ok, true);
 });
