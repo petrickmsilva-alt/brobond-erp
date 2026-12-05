@@ -909,9 +909,13 @@ export async function politicaSenhaPublica(_req: Request, res: Response) {
 
 /** GET /api/usuarios/politica-senha — política completa (admin). */
 export async function obterPoliticaSenha(req: Request, res: Response) {
-  exigirAdminGlobal(currentUser(req), 'veem a política global de senha.');
+  const actor = currentUser(req);
+  exigirAdminGlobal(actor, 'veem a política global de senha.');
+  const escopo = escopoDoAtor(actor as any);
+  const padrao = Number(actor.empresa_id) > 0 ? Number(actor.empresa_id) : 1;
+  const pode_alterar = actor.perfil === 'admin' && padrao === 1 && escopo.empresaId === 1;
   const { LIMITES_POLITICA } = await import('./politicaSenha');
-  res.json({ politica: await obterPolitica(), limites: LIMITES_POLITICA });
+  res.json({ politica: await obterPolitica(), limites: LIMITES_POLITICA, pode_alterar });
 }
 
 /** PUT /api/usuarios/politica-senha — grava a política (admin + reautenticação). */
