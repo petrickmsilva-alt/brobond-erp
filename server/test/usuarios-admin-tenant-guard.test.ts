@@ -45,7 +45,8 @@ test('administração de contas respeita todos os tenants vinculados ao usuário
     adminA
   );
   const usuarioBId = Number(usuarioB.id);
-  await s.update(RESOURCES.usuarios, usuarioBId, { empresa_id: empresaBId, senha_definida_em: new Date().toISOString(), trocar_senha: false });
+  await s.update(RESOURCES.usuarios, usuarioBId, { empresa_id: 1, senha_definida_em: new Date().toISOString(), trocar_senha: false });
+  await s.insert(RESOURCES.usuario_empresas, { usuario_id: usuarioBId, empresa_id: empresaBId });
 
   const usuarioMulti = await createRecord(
     RESOURCES.usuarios,
