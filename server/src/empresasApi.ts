@@ -200,7 +200,8 @@ export async function configurarAlcadaCompra(req: Request, res: Response) {
   const s = getStore();
   const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId });
   if (!usuario) throw new HttpError(404, 'Usuário não encontrado.');
-  await exigirAdminSobreUsuario(actor, usuario);
+  // A alçada é um atributo do vínculo específico usuario_empresas, não uma
+  // alteração global da conta. O vínculo do tenant é validado abaixo.
   const body = (req.body || {}) as Record<string, unknown>;
   if (!Object.prototype.hasOwnProperty.call(body, 'limite_aprovacao_compra')) throw new HttpError(400, 'Informe a alçada ou null para removê-la.');
   const raw = body.limite_aprovacao_compra;
