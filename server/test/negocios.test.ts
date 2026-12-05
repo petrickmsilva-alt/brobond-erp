@@ -380,6 +380,18 @@ test('BI multiempresa: sem empresa_id filtra pela ativa; consolidado autorizado 
   const tudo = await chamar(negociosResumo, mockReq(auditor, {}));
   assert.equal(tudo.payload.kpis.faturamentoCents - antesCons.payload.kpis.faturamentoCents, 6000, 'consolidado soma todas as empresas');
 
+  // Simula dado legado inconsistente: a venda continua na Empresa A, mas o
+  // produto passa a pertencer à Empresa B. O BI deve ocultar ID, SKU e nome.
+  const store = getStore();
+  try {
+    await store.update(RESOURCES.produtos, p1, { empresa_id: filial });
+    const semVazamento = await chamar(negociosResumo, mockReq(auditor, {}));
+    assert.ok(!semVazamento.payload.topProdutos.some((p: any) => Number(p.productId) === p1));
+    assert.equal(semVazamento.payload.kpis.faturamentoCents, tudo.payload.kpis.faturamentoCents);
+  } finally {
+    await store.update(RESOURCES.produtos, p1, { empresa_id: 1 });
+  }
+
   const abcB = await chamar(negociosABC, mockReq(gerenteB, {}));
   assert.ok(abcB.payload.linhas.length > 0, 'a filial tem linhas na curva ABC');
   assert.ok(abcB.payload.linhas.every((l: any) => l.empresaId === filial), 'ABC sem empresa_id filtra pela ativa');
