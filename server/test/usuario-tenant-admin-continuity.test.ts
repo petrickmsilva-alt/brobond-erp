@@ -23,21 +23,42 @@ async function novoAdmin(podeConsolidar: boolean, extra: Record<string, unknown>
   });
 }
 
+/** Isola o conjunto elegível sem deixar administradores criados por outros testes como substitutos. */
+async function isolarAdministradores(store: any, patch: Record<string, unknown>, preservarIds: number[] = []) {
+  const lista = await store.list(RESOURCES.usuarios, { page: 1, pageSize: 50000, filter: { perfil: 'admin' } });
+  const preservar = new Set(preservarIds);
+  const snapshot = lista.rows.map((row: any) => ({
+    id: Number(row.id),
+    empresa_id: row.empresa_id,
+    pode_consolidar: row.pode_consolidar,
+  }));
+  for (const row of snapshot) {
+    if (!preservar.has(row.id)) await store.update(RESOURCES.usuarios, row.id, patch);
+  }
+  return async () => {
+    for (const row of snapshot) {
+      if (preservar.has(row.id)) continue;
+      await store.update(RESOURCES.usuarios, row.id, {
+        empresa_id: row.empresa_id,
+        pode_consolidar: row.pode_consolidar,
+      });
+    }
+  };
+}
+
 test('preserva o último administrador de escrita da empresa-raiz', async () => {
   await garantirAdmin();
   const store = getStore();
-  const adminBase = await store.findOneWhere(RESOURCES.usuarios, { email: 'admin-p1@brobond.test' });
-  assert.ok(adminBase);
-  await store.update(RESOURCES.usuarios, Number(adminBase.id), { empresa_id: 2, pode_consolidar: false });
+  const restaurarAdmins = await isolarAdministradores(store, { empresa_id: 2, pode_consolidar: false });
   const alvoRaiz = await novoAdmin(false);
   try {
     await assert.rejects(
       () => exigirPreservarAdministradoresGlobais(store, alvoRaiz, { ativo: false }),
-      (error: any) => error?.status === 400 && /último administrador da empresa-raiz/i.test(error.message),
+      (error: any) => error?.status === 400 && /único administrador da empresa-raiz/i.test(error.message),
     );
   } finally {
     await store.remove(RESOURCES.usuarios, Number(alvoRaiz.id)).catch(() => undefined);
-    await store.update(RESOURCES.usuarios, Number(adminBase.id), { empresa_id: 1 });
+    await restaurarAdmins();
   }
 });
 
@@ -47,6 +68,11 @@ test('administrador-raiz expirado não conta como substituto de escrita', async 
   const adminBase = await store.findOneWhere(RESOURCES.usuarios, { email: 'admin-p1@brobond.test' });
   assert.ok(adminBase);
   const expiracaoOriginal = adminBase.acesso_expira_em ?? null;
+  const restaurarAdmins = await isolarAdministradores(
+    store,
+    { empresa_id: 2, pode_consolidar: false },
+    [Number(adminBase.id)],
+  );
   await store.update(RESOURCES.usuarios, Number(adminBase.id), {
     acesso_expira_em: new Date(Date.now() - 60_000).toISOString(),
   });
@@ -54,21 +80,19 @@ test('administrador-raiz expirado não conta como substituto de escrita', async 
   try {
     await assert.rejects(
       () => exigirPreservarAdministradoresGlobais(store, alvoRaiz, { ativo: false }),
-      (error: any) => error?.status === 400 && /último administrador da empresa-raiz/i.test(error.message),
+      (error: any) => error?.status === 400 && /único administrador da empresa-raiz/i.test(error.message),
     );
   } finally {
     await store.remove(RESOURCES.usuarios, Number(alvoRaiz.id)).catch(() => undefined);
     await store.update(RESOURCES.usuarios, Number(adminBase.id), { acesso_expira_em: expiracaoOriginal });
+    await restaurarAdmins();
   }
 });
 
 test('administrador com acesso expirado não conta como substituto elegível', async () => {
   await garantirAdmin();
   const store = getStore();
-  const adminBase = await store.findOneWhere(RESOURCES.usuarios, { email: 'admin-p1@brobond.test' });
-  assert.ok(adminBase);
-  const consolidacaoOriginal = adminBase.pode_consolidar ?? false;
-  await store.update(RESOURCES.usuarios, Number(adminBase.id), { pode_consolidar: false });
+  const restaurarAdmins = await isolarAdministradores(store, { pode_consolidar: false });
   const alvo = await novoAdmin(true);
   const expirado = await novoAdmin(true, { acesso_expira_em: new Date(Date.now() - 60_000).toISOString() });
   try {
@@ -79,17 +103,14 @@ test('administrador com acesso expirado não conta como substituto elegível', a
   } finally {
     await store.remove(RESOURCES.usuarios, Number(alvo.id)).catch(() => undefined);
     await store.remove(RESOURCES.usuarios, Number(expirado.id)).catch(() => undefined);
-    await store.update(RESOURCES.usuarios, Number(adminBase.id), { pode_consolidar: consolidacaoOriginal });
+    await restaurarAdmins();
   }
 });
 
 test('a continuidade revalida o alvo depois do lock, ignorando snapshot obsoleto', async () => {
   await garantirAdmin();
   const store = getStore();
-  const adminBase = await store.findOneWhere(RESOURCES.usuarios, { email: 'admin-p1@brobond.test' });
-  assert.ok(adminBase);
-  const consolidacaoOriginal = adminBase.pode_consolidar ?? false;
-  await store.update(RESOURCES.usuarios, Number(adminBase.id), { pode_consolidar: false });
+  const restaurarAdmins = await isolarAdministradores(store, { pode_consolidar: false });
   const alvo = await novoAdmin(false);
   const expirado = await novoAdmin(true, { acesso_expira_em: new Date(Date.now() - 60_000).toISOString() });
   const snapshotAntigo = { ...alvo };
@@ -103,6 +124,6 @@ test('a continuidade revalida o alvo depois do lock, ignorando snapshot obsoleto
   } finally {
     await store.remove(RESOURCES.usuarios, Number(alvo.id)).catch(() => undefined);
     await store.remove(RESOURCES.usuarios, Number(expirado.id)).catch(() => undefined);
-    await store.update(RESOURCES.usuarios, Number(adminBase.id), { pode_consolidar: consolidacaoOriginal });
+    await restaurarAdmins();
   }
 });
