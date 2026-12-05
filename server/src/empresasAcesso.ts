@@ -9,8 +9,24 @@
 import { EMPRESA_PADRAO } from './empresa';
 import { getResource } from './resources';
 import { getStore } from './services';
+import type { Tx } from './store';
 
 export { EMPRESA_PADRAO };
+
+/**
+ * Confirma se uma identidade pode participar de operações da empresa indicada.
+ * Diferente da autorização para administrar a conta, aqui basta que a conta
+ * tenha empresa padrão ou concessão explícita para o tenant ativo.
+ */
+export async function usuarioPertenceEmpresa(usuarioId: number, empresaId: number, tx?: Tx): Promise<boolean> {
+  const s = getStore();
+  const usuario = await s.findOneWhere(getResource('usuarios')!, { id: usuarioId }, tx);
+  if (!usuario || usuario.ativo === false) return false;
+  if (Number(usuario.empresa_id) === Number(empresaId)) return true;
+  const vinculos = getResource('usuario_empresas');
+  if (!vinculos) return false;
+  return Boolean(await s.findOneWhere(vinculos, { usuario_id: usuarioId, empresa_id: empresaId }, tx));
+}
 
 /** Janela do cache. Curta de propósito: revogar acesso tem efeito em ~30 s. */
 const CACHE_MS = 30_000;
