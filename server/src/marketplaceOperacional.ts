@@ -204,6 +204,12 @@ export async function converterOrdemMarketplaceEmVenda(
   const s = deps.store ?? getStore();
   const id = clean(saleId);
   if (!id) throw new HttpError(400, 'Informe o identificador da venda de marketplace.');
+  // Consolidação é uma autorização de LEITURA, nunca de efeito operacional.
+  // Converter uma ordem cria venda, baixa estoque e lança financeiro; portanto,
+  // exige uma empresa ativa explícita, mesmo que o usuário possa consolidar.
+  if (escopo.consolidado) {
+    throw new HttpError(403, 'A visão consolidada é somente leitura; selecione uma empresa para converter pedidos de marketplace.');
+  }
 
   return s
     .transaction(async (tx) => {
