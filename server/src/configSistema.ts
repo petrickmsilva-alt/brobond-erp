@@ -22,7 +22,7 @@
 // ============================================================
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
-import { empresaDoAtorAudit } from './empresa';
+import { empresaDoAtorAudit, escopoDoAtor } from './empresa';
 import { currentUser, exigirReautenticacao } from './auth';
 import { getStore } from './services';
 import { RESOURCES } from './resources';
@@ -43,10 +43,17 @@ function exigirAdmin(actor: { perfil?: string }, verbo: string): void {
   if (actor.perfil !== 'admin') throw new HttpError(403, `Apenas administradores ${verbo}.`);
 }
 
+function exigirAdminGlobal(actor: { perfil?: string }, verbo: string): void {
+  exigirAdmin(actor, verbo);
+  if (!escopoDoAtor(actor as any).consolidado) {
+    throw new HttpError(403, 'A configuração global do endereço público exige consolidação explicitamente ativada.');
+  }
+}
+
 /** GET /api/admin/config/endereco-publico — diagnóstico do endereço dos links. */
 export async function obterEnderecoPublico(req: Request, res: Response) {
   const actor = currentUser(req);
-  exigirAdmin(actor, 'configuram o endereço público do ERP');
+  exigirAdminGlobal(actor, 'configuram o endereço público do ERP');
   const status = await statusOrigemAsync(req);
   res.json({
     status,
