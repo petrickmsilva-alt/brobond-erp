@@ -567,7 +567,7 @@ test('GOLIVE-03: falha de conversão (ordem sem itens) não deixa venda nem baix
 });
 
 // ---------------------------------------------------------------------------
-// 8) Referência idempotente é determinística
+// 9) Referência idempotente é determinística
 // ---------------------------------------------------------------------------
 test('GOLIVE-03: a referência idempotente é determinística por empresa/canal/pedido', () => {
   assert.equal(marketplaceVendaReference(1, 'MERCADOLIVRE', 'A1'), marketplaceVendaReference(1, 'MERCADOLIVRE', 'A1'));
