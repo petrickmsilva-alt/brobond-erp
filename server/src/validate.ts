@@ -3,22 +3,13 @@ import type { Field, Resource } from './resources';
 import { writableFields } from './resources';
 import { apenasDigitos, erroDocumento, erroTelefone, telefoneNormalizado, ufValida } from './documentos';
 import { erroGtin } from './ean';
+import { parseNumber } from './utils';
+export { parseNumber };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function isBlank(v: unknown): boolean {
   return v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
-}
-
-/** Converte "1.234,56" / "1234.56" / 1234.56 em número. */
-export function parseNumber(v: unknown): number | null {
-  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-  if (typeof v !== 'string') return null;
-  let s = v.trim().replace(/\s|R\$|%/g, '');
-  if (!s) return null;
-  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-  const n = Number(s);
-  return Number.isFinite(n) ? n : null;
 }
 
 function parseBoolean(v: unknown): boolean | null {
