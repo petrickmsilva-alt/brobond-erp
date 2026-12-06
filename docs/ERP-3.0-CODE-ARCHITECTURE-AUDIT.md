@@ -16,7 +16,7 @@ Esta é uma rodada incremental. Os achados abaixo foram confirmados por leitura 
 | A-004 | Regra de e-mail replicada entre API e telas | A mesma expressão regular estava em `server/src/validate.ts`, `client/src/pages/ClienteFormPage.tsx` e `client/src/pages/UsuariosPage.tsx` | PR #241 cria `packages/domain/src/validacao.ts`; API e telas preservam seus contratos e usam a função compartilhada |
 | A-005 | Lista de UFs replicada entre cliente e servidor | `UFS_BRASIL` no cliente e `UFS`/`ufValida` no servidor contêm os mesmos 27 códigos | Extração pendente para o módulo brasileiro compartilhado, preservando a tipagem `UF` e o contrato de cada camada |
 
-**Estado dos PRs:** #237, #238, #239 e #241 abertos durante esta rodada; nenhum merge ou deploy autorizado por esta auditoria. A conclusão depende dos checks obrigatórios, inclusive PostgreSQL.
+**Estado dos PRs:** #237, #238, #239 e #241 abertos durante esta rodada; nenhum merge ou deploy realizado até a aprovação integral dos checks. A conclusão depende dos checks obrigatórios, inclusive PostgreSQL.
 
 ## 2. Dependências: risco transitivo separado
 
