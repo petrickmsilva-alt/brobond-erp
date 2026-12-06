@@ -71,13 +71,25 @@ Há taxonomias que não devem ser apagadas por padronização mecânica:
 
 **Ponto de atenção:** o erro de JSON malformado (`entity.parse.failed`) é serializado diretamente em `server/src/index.ts` como `{ error }`, fora do middleware comum. O cliente consegue ler a mensagem, mas o caminho não entrega a mesma taxonomia opcional de `code`/campos. Será tratado em uma revisão específica de compatibilidade e testes HTTP; não foi alterado sem teste de contrato.
 
-## 5. Semelhanças que foram corretamente preservadas
+## 5. Direção das dependências entre módulos e servidor
+
+A busca de imports encontrou **53 arquivos** nos módulos de pagamentos, logística e controle operacional que importam diretamente de `server/src/*`:
+
+- `modules/payments`: 14 arquivos;
+- `modules/logistics`: 17 arquivos;
+- `modules/operational-control`: 22 arquivos.
+
+Os imports abrangem autenticação, autorização, store, recursos, configuração, criptografia, logging e utilitários. Parte disso é integração de infraestrutura esperada no monólito, mas a dependência concreta de `server/src` reduz a autonomia dos módulos. Um exemplo mais sensível à direção de camadas é `modules/logistics/domain/rules.ts` importando `round2` de `server/src/utils.ts`.
+
+**Decisão:** não tentar desacoplar os 53 arquivos em uma refatoração ampla. O caminho arquitetural é definir portas explícitas para Store/Transação, identidade/autorização, configuração/segredos e logging, mantendo adaptadores no servidor. Começar pelos imports de utilitários puros e pelo domínio; migrar aplicações e infraestrutura em etapas, com testes de contrato. Os imports atuais não são tratados como duplicação por si só.
+
+## 6. Semelhanças que foram corretamente preservadas
 
 - `round2` em `server/src/utils.ts` e `server/src/commerce/regras.ts` não foi fundido: a primeira função usa arredondamento simples; a segunda contém lógica de centavos e correção de precisão relativa para cálculo comercial. Mesmo nome não significa mesma regra.
 - `server/src/chat.ts` não foi classificado como órfão: suas funções são importadas e suas rotas são montadas em `server/src/index.ts`.
 - `produto_composicao` não é órfão: `server/src/producaoCapacidade.ts` e `server/test/producao-capacidade-mrp.test.ts` usam a composição no cálculo MRP/BOM. `fornecedor_contatos` é um contrato interno sem rota pública ou consumidor funcional localizado na busca atual; é um candidato a legado/funcionalidade latente, mas não deve ser removido sem decisão de produto, verificação de dados existentes e plano de migração. Ambos aparecem na matriz nominal de isolamento; nenhum tem tela própria. Ausência de menu, isoladamente, não autoriza apagar tabela ou contrato.
 
-## 6. Próximas verificações da Frente A
+## 7. Próximas verificações da Frente A
 
 1. Concluir CI e revisão dos PRs #237–#239; corrigir qualquer falha antes de merge.
 2. Mapear outras regras puras duplicadas no servidor e entre módulos, comparando entradas, saídas, arredondamento, efeitos colaterais e contratos.
@@ -86,6 +98,6 @@ Há taxonomias que não devem ser apagadas por padronização mecânica:
 5. Revisar os contratos de erro e resposta por família de endpoint; manter as exceções de autenticação e provedores quando forem requisitos de protocolo.
 6. Planejar a convergência dos dois UI kits sem quebrar props, acessibilidade, ordenação server-side, seleção, loading ou padrão de navegação sem modal.
 
-## 7. Critério de aceite
+## 8. Critério de aceite
 
 Nenhuma duplicação será eliminada apenas por semelhança textual. Toda refatoração deve preservar contrato ou trazer migração explícita, testes de regressão, typecheck, lint, build e, quando houver acesso a banco, validação PostgreSQL. Não realizar merge ou deploy com checks pendentes ou reprovados.
