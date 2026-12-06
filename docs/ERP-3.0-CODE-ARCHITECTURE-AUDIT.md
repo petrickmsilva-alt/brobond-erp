@@ -75,7 +75,7 @@ Há taxonomias que não devem ser apagadas por padronização mecânica:
 
 - `round2` em `server/src/utils.ts` e `server/src/commerce/regras.ts` não foi fundido: a primeira função usa arredondamento simples; a segunda contém lógica de centavos e correção de precisão relativa para cálculo comercial. Mesmo nome não significa mesma regra.
 - `server/src/chat.ts` não foi classificado como órfão: suas funções são importadas e suas rotas são montadas em `server/src/index.ts`.
-- `fornecedor_contatos` e `produto_composicao` não foram removidos por ausência de tela própria. O inventário de navegação os classifica como recursos internos; composição é referenciada no cálculo de produção/MRP e ambos possuem cobertura de isolamento nominal. Ausência de menu não é prova de código morto.
+- `produto_composicao` não é órfão: `server/src/producaoCapacidade.ts` e `server/test/producao-capacidade-mrp.test.ts` usam a composição no cálculo MRP/BOM. `fornecedor_contatos` é um contrato interno sem rota pública ou consumidor funcional localizado na busca atual; é um candidato a legado/funcionalidade latente, mas não deve ser removido sem decisão de produto, verificação de dados existentes e plano de migração. Ambos aparecem na matriz nominal de isolamento; nenhum tem tela própria. Ausência de menu, isoladamente, não autoriza apagar tabela ou contrato.
 
 ## 6. Próximas verificações da Frente A
 
