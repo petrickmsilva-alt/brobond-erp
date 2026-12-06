@@ -192,7 +192,7 @@ export function formatDocumento(v: unknown): string {
 
 // ---- Telefone -------------------------------------------------------------
 
-/** DDDs brasileiros válidos (67 códicos — espelha server/src/documentos.ts). */
+// DDDs e normalização canônica: packages/domain/src/brasil.ts.
 export const MSG_TELEFONE_INVALIDO = 'Telefone inválido. Use DDD + número (ex.: (62) 99999-9999).';
 
 /**
