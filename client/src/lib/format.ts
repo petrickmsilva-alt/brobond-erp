@@ -1,4 +1,6 @@
 import type { Field } from './meta';
+import { emailValido } from '../../../packages/domain/src/validacao';
+export { emailValido };
 
 const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const num = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
