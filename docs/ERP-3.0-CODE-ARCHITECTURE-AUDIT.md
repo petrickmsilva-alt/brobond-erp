@@ -13,8 +13,9 @@ Esta é uma rodada incremental. Os achados abaixo foram confirmados por leitura 
 | A-001 | CPF/CNPJ, normalização de dígitos, lista de DDDs e normalização de telefone replicados entre front e API | `client/src/lib/format.ts` × `server/src/documentos.ts`; os 67 DDDs eram iguais, mas mantidos em duas listas | PR #237 extrai regras puras para `packages/domain/src/brasil.ts`; máscaras, mensagens e validação de cada camada permanecem locais |
 | A-002 | Parser numérico pt-BR duplicado no servidor | Implementações idênticas de `parseNumber` em `server/src/utils.ts` e `server/src/validate.ts`; o importador universal consumia a exportação de `validate.ts` | PR #239 mantém `utils.ts` como fonte única e reexporta pelo módulo de validação; teste verifica identidade da função |
 | A-003 | Dependência declarada duas vezes no mesmo workspace | `vite-plugin-pwa` aparecia em `dependencies` e `devDependencies` de `client/package.json`; uso identificado no `client/vite.config.ts` | PR #238 mantém a dependência em `devDependencies` e sincroniza `package-lock.json` |
+| A-004 | Regra de e-mail replicada entre API e telas | A mesma expressão regular estava em `server/src/validate.ts`, `client/src/pages/ClienteFormPage.tsx` e `client/src/pages/UsuariosPage.tsx` | PR #241 cria `packages/domain/src/validacao.ts`; API e telas preservam seus contratos e usam a função compartilhada |
 
-**Estado dos PRs:** #237, #238 e #239 abertos durante esta rodada; nenhum merge ou deploy autorizado por esta auditoria. A conclusão depende dos checks obrigatórios, inclusive PostgreSQL.
+**Estado dos PRs:** #237, #238, #239 e #241 abertos durante esta rodada; nenhum merge ou deploy autorizado por esta auditoria. A conclusão depende dos checks obrigatórios, inclusive PostgreSQL.
 
 ## 2. Componentes com sobreposição — não fundir sem migração
 
