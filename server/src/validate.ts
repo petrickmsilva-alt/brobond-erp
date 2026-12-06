@@ -4,7 +4,7 @@ import { writableFields } from './resources';
 import { apenasDigitos, erroDocumento, erroTelefone, telefoneNormalizado, ufValida } from './documentos';
 import { erroGtin } from './ean';
 import { parseNumber } from './utils';
-import { emailValido } from '../../packages/domain/src/validacao';
+import { emailValido } from '../../packages/domain/src/validacao'; // regra canônica compartilhada
 export { parseNumber, emailValido };
 
 
