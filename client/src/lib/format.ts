@@ -1,4 +1,6 @@
 import type { Field } from './meta';
+import { cnpjValido, cpfValido, DDDS_BRASIL, somenteDigitos, telefoneNormalizado } from '../../../packages/domain/src/brasil';
+export { cnpjValido, cpfValido, DDDS_BRASIL };
 
 const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const num = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
@@ -144,9 +146,9 @@ export function toInputValue(f: Field, v: unknown): string {
 // revalida tudo (nunca se confia só no front), mas o usuário vê o erro na hora.
 // ----------------------------------------------------------------------------
 
-/** Mantém apenas dígitos. */
+/** Mantém apenas dígitos; implementação compartilhada com o servidor. */
 export function soDigitos(v: unknown): string {
-  return String(v ?? '').replace(/\D/g, '');
+  return somenteDigitos(v);
 }
 
 /** CPF: 000.000.000-00 enquanto digita. */
@@ -173,31 +175,6 @@ export function maskDocumentoTipo(v: string, pessoa: 'pf' | 'pj' | string): stri
   return pessoa === 'pf' ? maskCpf(v) : pessoa === 'pj' ? maskCnpj(v) : soDigitos(v).slice(0, 16);
 }
 
-/** Dígito verificador por soma ponderada módulo 11 (comum a CPF e CNPJ). */
-function digitoMod11(digitos: number[], pesos: number[]): number {
-  const soma = digitos.reduce((acc, d, i) => acc + d * pesos[i], 0);
-  const resto = soma % 11;
-  return resto < 2 ? 0 : 11 - resto;
-}
-
-/** CPF válido? (11 dígitos + 2 DVs — sequências repetidas não contam). */
-export function cpfValido(valor: unknown): boolean {
-  const cpf = soDigitos(valor);
-  if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
-  const d = cpf.split('').map(Number);
-  if (digitoMod11(d.slice(0, 9), [10, 9, 8, 7, 6, 5, 4, 3, 2]) !== d[9]) return false;
-  return digitoMod11(d.slice(0, 10), [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]) === d[10];
-}
-
-/** CNPJ válido? (14 dígitos + 2 DVs — sequências repetidas não contam). */
-export function cnpjValido(valor: unknown): boolean {
-  const cnpj = soDigitos(valor);
-  if (cnpj.length !== 14 || /^(\d)\1{13}$/.test(cnpj)) return false;
-  const d = cnpj.split('').map(Number);
-  if (digitoMod11(d.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) !== d[12]) return false;
-  return digitoMod11(d.slice(0, 13), [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) === d[13];
-}
-
 /** Mensagem de erro do documento (null quando válido ou vazio). */
 export function erroDocumento(valor: unknown, tipo: 'pf' | 'pj'): string | null {
   const d = soDigitos(valor);
@@ -215,19 +192,7 @@ export function formatDocumento(v: unknown): string {
 
 // ---- Telefone -------------------------------------------------------------
 
-/** DDDs brasileiros válidos (67 códicos — espelha server/src/documentos.ts). */
-export const DDDS_BRASIL = new Set([
-  '11', '12', '13', '14', '15', '16', '17', '18', '19',
-  '21', '22', '24', '27', '28',
-  '31', '32', '33', '34', '35', '37', '38',
-  '41', '42', '43', '44', '45', '46', '47', '48', '49',
-  '51', '53', '54', '55',
-  '61', '62', '63', '64', '65', '66', '67', '68', '69',
-  '71', '73', '74', '75', '77', '79',
-  '81', '82', '83', '84', '85', '86', '87', '88', '89',
-  '91', '92', '93', '94', '95', '96', '97', '98', '99',
-]);
-
+// DDDs e normalização canônica: packages/domain/src/brasil.ts.
 export const MSG_TELEFONE_INVALIDO = 'Telefone inválido. Use DDD + número (ex.: (62) 99999-9999).';
 
 /**
@@ -235,23 +200,7 @@ export const MSG_TELEFONE_INVALIDO = 'Telefone inválido. Use DDD + número (ex.
  * com DDI. Inválido/ausente → null. É o valor que vai ao backend/banco.
  */
 export function normalizePhone(v: unknown): string | null {
-  const texto = String(v ?? '').trim();
-  if (!texto) return null;
-  const d = soDigitos(texto);
-  // +55 (ou 55… com 12–13 dígitos) é SEMPRE Brasil: tem que fechar como
-  // DDD+número — nunca cai no "internacional livre".
-  const comDdi55 = d.length >= 12 && d.length <= 13 && d.startsWith('55');
-  const local = comDdi55 ? d.slice(2) : d;
-  if (local.length === 10 || local.length === 11) {
-    if (DDDS_BRASIL.has(local.slice(0, 2))) {
-      const inicio = local[2];
-      if (local.length === 11 && inicio === '9') return local;
-      if (local.length === 10 && '2345'.includes(inicio)) return local;
-    }
-    if (comDdi55) return null;
-  }
-  if (!comDdi55 && texto.startsWith('+') && d.length >= 8 && d.length <= 15) return d;
-  return null;
+  return telefoneNormalizado(v);
 }
 
 /** Mensagem de erro do telefone (null quando válido ou vazio). */
