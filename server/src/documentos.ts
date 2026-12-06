@@ -94,9 +94,8 @@ export function ufValida(valor: unknown): boolean {
 // canônico DDD+número (10–11 dígitos), que é o que a NF-e (fone do destinatário)
 // e o link de WhatsApp precisam. A exibição "+55 (62) 99999-9999" é da UI.
 //
-// DDDs válidos do Brasil (67 códigos). Telefones internacionais (prefixo "+"
-// e DDI diferente de 55) passam como dígitos com DDI — clientes estrangeiros
-// também têm direito a telefone.
+// A lista canônica de DDDs e a normalização vivem no domínio compartilhado.
+// Esta camada mantém as mensagens e a formatação do contrato da API.
 // ----------------------------------------------------------------------------
 
 export const MSG_TELEFONE_INVALIDO = 'Telefone inválido. Use DDD + número (ex.: (62) 99999-9999).';
