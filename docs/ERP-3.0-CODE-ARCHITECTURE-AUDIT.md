@@ -1,0 +1,76 @@
+# Auditoria de código e arquitetura — rodada inicial
+
+**Data:** 2026-12-06  
+**Base examinada:** `main` em `9116eb4ddfc2f584e7da32158c6f885b9edc3246`  
+**Escopo:** duplicação de regras puras, dependências, componentes de interface, tratamento de erros e indícios de código órfão.
+
+Esta é uma rodada incremental. Os achados abaixo foram confirmados por leitura do código e comparação de contratos. A auditoria não considera semelhança nominal como prova suficiente para remover ou fundir implementações.
+
+## 1. Duplicações confirmadas encaminhadas para correção
+
+| ID | Achado | Evidência | Tratamento |
+|---|---|---|---|
+| A-001 | CPF/CNPJ, normalização de dígitos, lista de DDDs e normalização de telefone replicados entre front e API | `client/src/lib/format.ts` × `server/src/documentos.ts`; os 67 DDDs eram iguais, mas mantidos em duas listas | PR #237 extrai regras puras para `packages/domain/src/brasil.ts`; máscaras, mensagens e validação de cada camada permanecem locais |
+| A-002 | Parser numérico pt-BR duplicado no servidor | Implementações idênticas de `parseNumber` em `server/src/utils.ts` e `server/src/validate.ts`; o importador universal consumia a exportação de `validate.ts` | PR #239 mantém `utils.ts` como fonte única e reexporta pelo módulo de validação; teste verifica identidade da função |
+| A-003 | Dependência declarada duas vezes no mesmo workspace | `vite-plugin-pwa` aparecia em `dependencies` e `devDependencies` de `client/package.json`; uso identificado no `client/vite.config.ts` | PR #238 mantém a dependência em `devDependencies` e sincroniza `package-lock.json` |
+
+**Estado dos PRs:** #237, #238 e #239 abertos durante esta rodada; nenhum merge ou deploy autorizado por esta auditoria. A conclusão depende dos checks obrigatórios, inclusive PostgreSQL.
+
+## 2. Componentes com sobreposição — não fundir sem migração
+
+Foram identificadas duas famílias de componentes reutilizáveis:
+
+- `client/src/components/ui-kit.tsx`
+- `client/src/components/ui-kit-negocios.tsx`
+
+Ambas expõem componentes com nomes equivalentes — `Tabs`, `Combobox`, `DatePicker`, `DateRangePicker`, `DataTable` e `Pagination` —, mas os contratos e comportamentos não são intercambiáveis:
+
+| Componente | `ui-kit.tsx` | `ui-kit-negocios.tsx` |
+|---|---|---|
+| Tabs | `items/id/onValueChange`, suporta abas desabilitadas e controle de foco por referência | `tabs/key/onChange`, contrato genérico próprio |
+| Combobox | `value: string \| null`, `emptyText`, `disabled` e navegação por opções habilitadas | `value: string`, `hint` e apresentação/estado de busca diferentes |
+| DatePicker | Calendário customizado com navegação e foco por teclado | Campo nativo `input type=date` |
+| DateRangePicker | Valor composto `{de, ate}`, limites externos e validação do intervalo | Parâmetros separados `de`/`ate`, mensagem/hint próprios |
+| DataTable | Tabela genérica com loading, seleção, ações e ordenação local/controlada | Tabela com ordenação server-side por `sortKey` |
+| Pagination | Calcula páginas a partir de `pageSize` e `total` | Recebe `totalPages` diretamente |
+
+O uso também é desigual: a busca encontrou 8 arquivos consumidores diretos de `ui-kit.tsx` e mais de 80 referências consumidoras de `ui-kit-negocios.tsx` (incluindo páginas e testes). `ColecoesPage.tsx` consome as duas famílias.
+
+**Decisão:** não apagar nem substituir componentes nesta rodada. Primeiro será feito inventário de props, comportamento, acessibilidade e consumidores por componente; depois, migração gradual com testes de regressão. A tabela de dados não pode perder ordenação server-side, seleção, loading ou ações no processo.
+
+## 3. Tratamento de erros e contratos de API
+
+A base já possui um núcleo de tratamento de erros:
+
+- `server/src/errors.ts`: `HttpError` carrega status, campos, código estável e detalhes.
+- `server/src/services.ts`: `toHttpError` traduz erros conhecidos e evita expor SQL, tokens ou dados pessoais em erros inesperados.
+- `server/src/index.ts`: middleware global serializa `error`, `fields`, `code` e `details`.
+- `client/src/lib/api.ts`: `ApiError` consome esses campos.
+- `OperationalError` herda de `HttpError` e, portanto, usa o serializador central.
+
+Há taxonomias que não devem ser apagadas por padronização mecânica:
+
+- `ConnectorError` carrega `httpStatus`, provedor e `requiresReauth`; o módulo de conectores traduz esse erro para a API e precisa manter a ação de reconexão.
+- Webhooks e callbacks externos têm respostas próprias, exigidas pelos respectivos protocolos.
+- Rotas de autenticação têm mensagens específicas que o cliente já interpreta.
+
+**Ponto de atenção:** o erro de JSON malformado (`entity.parse.failed`) é serializado diretamente em `server/src/index.ts` como `{ error }`, fora do middleware comum. O cliente consegue ler a mensagem, mas o caminho não entrega a mesma taxonomia opcional de `code`/campos. Será tratado em uma revisão específica de compatibilidade e testes HTTP; não foi alterado sem teste de contrato.
+
+## 4. Semelhanças que foram corretamente preservadas
+
+- `round2` em `server/src/utils.ts` e `server/src/commerce/regras.ts` não foi fundido: a primeira função usa arredondamento simples; a segunda contém lógica de centavos e correção de precisão relativa para cálculo comercial. Mesmo nome não significa mesma regra.
+- `server/src/chat.ts` não foi classificado como órfão: suas funções são importadas e suas rotas são montadas em `server/src/index.ts`.
+- `fornecedor_contatos` e `produto_composicao` não foram removidos por ausência de tela própria. O inventário de navegação os classifica como recursos internos; composição é referenciada no cálculo de produção/MRP e ambos possuem cobertura de isolamento nominal. Ausência de menu não é prova de código morto.
+
+## 5. Próximas verificações da Frente A
+
+1. Concluir CI e revisão dos PRs #237–#239; corrigir qualquer falha antes de merge.
+2. Mapear outras regras puras duplicadas no servidor e entre módulos, comparando entradas, saídas, arredondamento, efeitos colaterais e contratos.
+3. Auditar dependências declaradas e imports não utilizados por workspace, distinguindo dependências de runtime, build, teste e scripts.
+4. Mapear exports e serviços sem consumidores reais, verificando rotas, jobs, webhooks, ferramentas e consumidores externos antes de classificar qualquer item como órfão.
+5. Revisar os contratos de erro e resposta por família de endpoint; manter as exceções de autenticação e provedores quando forem requisitos de protocolo.
+6. Planejar a convergência dos dois UI kits sem quebrar props, acessibilidade, ordenação server-side, seleção, loading ou padrão de navegação sem modal.
+
+## 6. Critério de aceite
+
+Nenhuma duplicação será eliminada apenas por semelhança textual. Toda refatoração deve preservar contrato ou trazer migração explícita, testes de regressão, typecheck, lint, build e, quando houver acesso a banco, validação PostgreSQL. Não realizar merge ou deploy com checks pendentes ou reprovados.
