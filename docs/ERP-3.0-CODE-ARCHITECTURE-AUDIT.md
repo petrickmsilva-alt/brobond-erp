@@ -17,6 +17,20 @@ Esta é uma rodada incremental. Os achados abaixo foram confirmados por leitura 
 
 **Estado dos PRs:** #237, #238, #239 e #241 abertos durante esta rodada; nenhum merge ou deploy autorizado por esta auditoria. A conclusão depende dos checks obrigatórios, inclusive PostgreSQL.
 
+## 2. Dependências: risco transitivo separado
+
+A instalação/CI registra **5 ocorrências moderadas no `npm audit`**, sem achados altos ou críticos nesta execução. A cadeia confirmada no lockfile é:
+
+`exceljs@4.4.0 → archiver@5.3.2 → archiver-utils@2.1.0 → glob@7.2.3`
+
+O advisory [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g) marca versões de `glob` anteriores a `14.0.6` como afetadas. O lockfile também contém o uso de `glob@7.2.3` por dependências transitivas do ExcelJS. O override já existente para `workbox-build.glob` não corrige essa cadeia distinta.
+
+**Não aplicar `npm audit fix --force`:** o próprio CI propõe `exceljs@0.3.0`, um downgrade incompatível que não é uma remediação aceitável. Forçar `glob@14` sobre consumidores que declaram a linha 7.x também exige comprovação de compatibilidade.
+
+**Tratamento:** manter como dívida de dependência moderada, separada do PR #238. A próxima análise deve avaliar atualização coordenada de ExcelJS/archiver ou substituição/fork, com regressão de leitura e escrita XLSX, importação universal, backup e exportação. Não declarar o achado resolvido até que o lockfile e o runtime instalem apenas versões corrigidas e os fluxos XLSX estejam aprovados.
+
+Referências técnicas adicionais: [issue do ExcelJS sobre dependências transitivas](https://github.com/exceljs/exceljs/issues/3043) e [advisory do glob](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g).
+
 ## 2. Componentes com sobreposição — não fundir sem migração
 
 Foram identificadas duas famílias de componentes reutilizáveis:
