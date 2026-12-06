@@ -62,7 +62,7 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { api, ApiError, downloadFile } from '../lib/api';
 import type { ListResult } from '../lib/meta';
-import { formatDateTime, formatRelative } from '../lib/format';
+import { emailValido, formatDateTime, formatRelative } from '../lib/format';
 import { imprimirFicha } from '../lib/fichaPrint';
 import { useAuth } from '../auth/AuthContext';
 import { useLocalStorageBool } from '../lib/useLocalStorage';
@@ -2404,7 +2404,7 @@ function UsuarioForm({ editing, onClose, onSaved }: { editing: Usuario | null; o
     const errs: Record<string, string> = {};
     if (!nome.trim()) errs.nome = 'Informe o nome';
     if (!email.trim()) errs.email = 'Informe o e-mail';
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) errs.email = 'E-mail inválido';
+    else if (!emailValido(email.trim())) errs.email = 'E-mail inválido';
     setErrors(errs);
     if (Object.keys(errs).length) {
       setFormError('Verifique os campos destacados.');
