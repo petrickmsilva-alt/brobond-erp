@@ -236,9 +236,11 @@ function columnsFromSchema(sql: string): Map<string, Set<string>> {
   return map;
 }
 
-test('parseNumber do validate.ts aceita formatos pt-BR', async () => {
+test('parseNumber do validate.ts reexporta a implementação canônica de utils.ts', async () => {
   const { parseNumber } = await import('../src/validate');
+  const { parseNumber: parseNumberUtils } = await import('../src/utils');
 
+  assert.equal(parseNumber, parseNumberUtils, 'validate.ts não deve manter uma cópia independente');
   assert.equal(parseNumber('1.234,56'), 1234.56);
   assert.equal(parseNumber('1234.56'), 1234.56);
   assert.equal(parseNumber('R$ 1.234,56'), 1234.56);
