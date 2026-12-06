@@ -35,7 +35,7 @@ Ambas expõem componentes com nomes equivalentes — `Tabs`, `Combobox`, `DatePi
 | DataTable | Tabela genérica com loading, seleção, ações e ordenação local/controlada | Tabela com ordenação server-side por `sortKey` |
 | Pagination | Calcula páginas a partir de `pageSize` e `total` | Recebe `totalPages` diretamente |
 
-O uso também é desigual: a busca encontrou 8 arquivos consumidores diretos de `ui-kit.tsx` e mais de 80 referências consumidoras de `ui-kit-negocios.tsx` (incluindo páginas e testes). `ColecoesPage.tsx` consome as duas famílias.
+O uso também é desigual: `ui-kit.tsx` tem 9 consumidores em produção (8 páginas e `client/src/components/Layout.tsx`) e 10 arquivos quando incluído `client/src/components/ui-kit.test.tsx`. A busca encontrou 89 arquivos consumidores de `ui-kit-negocios.tsx`, incluindo `client/src/test/page-shell.test.ts`. `ColecoesPage.tsx` consome as duas famílias.
 
 **Decisão:** não apagar nem substituir componentes nesta rodada. Primeiro será feito inventário de props, comportamento, acessibilidade e consumidores por componente; depois, migração gradual com testes de regressão. A tabela de dados não pode perder ordenação server-side, seleção, loading ou ações no processo.
 
