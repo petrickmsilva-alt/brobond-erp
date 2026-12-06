@@ -48,6 +48,7 @@ import {
   parseMoneyInput,
   soDigitos,
   UFS_BRASIL,
+  emailValido,
 } from '../lib/format';
 import { Alert, PageHeader, Spinner, useToast } from '../components/ui';
 import { PageShell } from '../components/ui-kit-negocios';
@@ -328,7 +329,7 @@ export default function ClienteFormPage() {
     }
 
     const email = values.email.trim();
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) errs.email = 'E-mail inválido.';
+    if (email && !emailValido(email)) errs.email = 'E-mail inválido.';
     if (values.telefone.trim() && erroTelefone(values.telefone)) errs.telefone = erroTelefone(values.telefone)!;
     if (values.whatsapp.trim() && erroTelefone(values.whatsapp)) errs.whatsapp = erroTelefone(values.whatsapp)!;
     const cep = soDigitos(values.cep);

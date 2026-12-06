@@ -250,3 +250,17 @@ test('parseNumber do validate.ts reexporta a implementação canônica de utils.
   assert.equal(parseNumber(42), 42);
   assert.equal(parseNumber('abc'), null);
 });
+
+
+test('emailValido do servidor reexporta a regra canônica compartilhada', async () => {
+  const { emailValido } = await import('../src/validate');
+  const { emailValido: emailValidoDomain } = await import('../../packages/domain/src/validacao');
+
+  assert.equal(emailValido, emailValidoDomain);
+  assert.equal(emailValido('diretor@brobond.com.br'), true);
+  assert.equal(emailValido('nome+tag@dominio.com'), true);
+  assert.equal(emailValido('nome @dominio.com'), false);
+  assert.equal(emailValido('nome@dominio'), false);
+  assert.equal(emailValido(''), false);
+  assert.equal(emailValido(null), false);
+});
