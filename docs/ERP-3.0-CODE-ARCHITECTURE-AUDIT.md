@@ -86,6 +86,7 @@ Os imports abrangem autenticação, autorização, store, recursos, configuraç�
 ## 6. Semelhanças que foram corretamente preservadas
 
 - `round2` em `server/src/utils.ts` e `server/src/commerce/regras.ts` não foi fundido: a primeira função usa arredondamento simples; a segunda contém lógica de centavos e correção de precisão relativa para cálculo comercial. Mesmo nome não significa mesma regra.
+- `cepNormalizado` em `server/src/documentos.ts` e `modules/logistics/domain/contract.ts` também não deve ser fundido como função pública: o primeiro retorna `string | null` e exige exatamente 8 dígitos; o segundo retorna todos os dígitos e é acompanhado por `cepValido`, que rejeita `00000000`. A extração de `somenteDigitos` é compartilhável, mas as regras de CEP são diferentes.
 - `server/src/chat.ts` não foi classificado como órfão: suas funções são importadas e suas rotas são montadas em `server/src/index.ts`.
 - `produto_composicao` não é órfão: `server/src/producaoCapacidade.ts` e `server/test/producao-capacidade-mrp.test.ts` usam a composição no cálculo MRP/BOM. `fornecedor_contatos` é um contrato interno sem rota pública ou consumidor funcional localizado na busca atual; é um candidato a legado/funcionalidade latente, mas não deve ser removido sem decisão de produto, verificação de dados existentes e plano de migração. Ambos aparecem na matriz nominal de isolamento; nenhum tem tela própria. Ausência de menu, isoladamente, não autoriza apagar tabela ou contrato.
 
