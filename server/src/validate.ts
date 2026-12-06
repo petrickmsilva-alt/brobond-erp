@@ -4,10 +4,9 @@ import { writableFields } from './resources';
 import { apenasDigitos, erroDocumento, erroTelefone, telefoneNormalizado, ufValida } from './documentos';
 import { erroGtin } from './ean';
 import { parseNumber } from './utils';
-export { parseNumber };
-
 import { emailValido } from '../../packages/domain/src/validacao';
-export { emailValido };
+export { parseNumber, emailValido };
+
 
 function isBlank(v: unknown): boolean {
   return v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
