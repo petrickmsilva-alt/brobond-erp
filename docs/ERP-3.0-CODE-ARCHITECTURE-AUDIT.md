@@ -31,7 +31,7 @@ O advisory [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv
 
 Referências técnicas adicionais: [issue do ExcelJS sobre dependências transitivas](https://github.com/exceljs/exceljs/issues/3043) e [advisory do glob](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g).
 
-## 2. Componentes com sobreposição — não fundir sem migração
+## 3. Componentes com sobreposição — não fundir sem migração
 
 Foram identificadas duas famílias de componentes reutilizáveis:
 
@@ -53,7 +53,7 @@ O uso também é desigual: `ui-kit.tsx` tem 9 consumidores em produção (8 pág
 
 **Decisão:** não apagar nem substituir componentes nesta rodada. Primeiro será feito inventário de props, comportamento, acessibilidade e consumidores por componente; depois, migração gradual com testes de regressão. A tabela de dados não pode perder ordenação server-side, seleção, loading ou ações no processo.
 
-## 3. Tratamento de erros e contratos de API
+## 4. Tratamento de erros e contratos de API
 
 A base já possui um núcleo de tratamento de erros:
 
@@ -71,13 +71,13 @@ Há taxonomias que não devem ser apagadas por padronização mecânica:
 
 **Ponto de atenção:** o erro de JSON malformado (`entity.parse.failed`) é serializado diretamente em `server/src/index.ts` como `{ error }`, fora do middleware comum. O cliente consegue ler a mensagem, mas o caminho não entrega a mesma taxonomia opcional de `code`/campos. Será tratado em uma revisão específica de compatibilidade e testes HTTP; não foi alterado sem teste de contrato.
 
-## 4. Semelhanças que foram corretamente preservadas
+## 5. Semelhanças que foram corretamente preservadas
 
 - `round2` em `server/src/utils.ts` e `server/src/commerce/regras.ts` não foi fundido: a primeira função usa arredondamento simples; a segunda contém lógica de centavos e correção de precisão relativa para cálculo comercial. Mesmo nome não significa mesma regra.
 - `server/src/chat.ts` não foi classificado como órfão: suas funções são importadas e suas rotas são montadas em `server/src/index.ts`.
 - `fornecedor_contatos` e `produto_composicao` não foram removidos por ausência de tela própria. O inventário de navegação os classifica como recursos internos; composição é referenciada no cálculo de produção/MRP e ambos possuem cobertura de isolamento nominal. Ausência de menu não é prova de código morto.
 
-## 5. Próximas verificações da Frente A
+## 6. Próximas verificações da Frente A
 
 1. Concluir CI e revisão dos PRs #237–#239; corrigir qualquer falha antes de merge.
 2. Mapear outras regras puras duplicadas no servidor e entre módulos, comparando entradas, saídas, arredondamento, efeitos colaterais e contratos.
@@ -86,6 +86,6 @@ Há taxonomias que não devem ser apagadas por padronização mecânica:
 5. Revisar os contratos de erro e resposta por família de endpoint; manter as exceções de autenticação e provedores quando forem requisitos de protocolo.
 6. Planejar a convergência dos dois UI kits sem quebrar props, acessibilidade, ordenação server-side, seleção, loading ou padrão de navegação sem modal.
 
-## 6. Critério de aceite
+## 7. Critério de aceite
 
 Nenhuma duplicação será eliminada apenas por semelhança textual. Toda refatoração deve preservar contrato ou trazer migração explícita, testes de regressão, typecheck, lint, build e, quando houver acesso a banco, validação PostgreSQL. Não realizar merge ou deploy com checks pendentes ou reprovados.
