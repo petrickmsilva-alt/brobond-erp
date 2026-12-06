@@ -3,8 +3,8 @@ import type { Field, Resource } from './resources';
 import { writableFields } from './resources';
 import { apenasDigitos, erroDocumento, erroTelefone, telefoneNormalizado, ufValida } from './documentos';
 import { erroGtin } from './ean';
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+import { emailValido } from '../../packages/domain/src/validacao';
+export { emailValido };
 
 function isBlank(v: unknown): boolean {
   return v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
@@ -91,7 +91,7 @@ function coerce(f: Field, raw: unknown): [unknown, string | null] {
       return [null, null];
     case 'email': {
       const s = String(raw).trim().toLowerCase();
-      if (!EMAIL_RE.test(s)) return [s, 'E-mail inválido'];
+      if (!emailValido(s)) return [s, 'E-mail inválido'];
       if (f.maxLength && s.length > f.maxLength) return [s, `Máximo de ${f.maxLength} caracteres`];
       return [s, null];
     }
