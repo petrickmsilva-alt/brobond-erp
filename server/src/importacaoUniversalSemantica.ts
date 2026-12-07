@@ -1,4 +1,5 @@
 import type { ArquivoInventariado, AbaInventariada } from './importacaoUniversalLeitura';
+import { normalizarCabecalho } from './csv';
 
 export type CampoCanonico =
   | 'sku' | 'sku_pai' | 'sku_base' | 'referencia_comercial' | 'familia_id' | 'politica_comercial' | 'nome' | 'razao_social' | 'pessoa' | 'tipo_cliente' | 'contato' | 'insumo' | 'custo_medio' | 'estoque_min' | 'categoria' | 'colecao' | 'cor' | 'tamanho' | 'quantidade'
@@ -118,11 +119,6 @@ for (const [field, aliases] of Object.entries(DICIONARIO) as [CampoCanonico, str
   for (const alias of aliases) ALIAS_TO_FIELD.set(alias, field);
 }
 
-function normalizar(texto: string): string {
-  return texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-}
-
 function inferirTipo(values: unknown[]): TipoCampo {
   const sample = values.filter(v => v !== null && v !== undefined && v !== '').slice(0, 20);
   if (!sample.length) return 'desconhecido';
@@ -145,7 +141,7 @@ function valoresColuna(aba: AbaInventariada, col: string): unknown[] {
 }
 
 function sugerir(aba: AbaInventariada, coluna: string): SugestaoCampo {
-  const norm = normalizar(coluna);
+  const norm = normalizarCabecalho(coluna);
   const exact = ALIAS_TO_FIELD.get(norm);
   if (exact) return {
     aba: aba.nome, colunaOriginal: coluna, campoCanonico: exact,
