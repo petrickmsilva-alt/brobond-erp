@@ -36,7 +36,7 @@ import {
   type TransactionOptions,
   type Tx,
 } from './store';
-import { round2 } from './utils';
+import { round2, round3 } from './utils';
 import { EMPRESA_PADRAO, temEscopoEmpresa, type EscopoEmpresa } from './empresa';
 import { chaveSemanaCivil, diaCivil, inicioSemanaCivil, mesCivil, mesCivilDeslocado } from './fuso';
 
@@ -78,11 +78,6 @@ function valorDaColuna(colunas: string[], coluna: string, id: number, empresaId:
 
 function norm(v: unknown): string {
   return v === null || v === undefined ? '' : String(v);
-}
-
-/** Arredonda para 3 casas decimais (quantidades de insumo). */
-function round3(n: number): number {
-  return Math.round(n * 1000) / 1000;
 }
 
 export class MemStore implements Store {
