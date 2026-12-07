@@ -80,7 +80,7 @@ function detectarCabecalho(matriz: unknown[][]): { indice: number; cabecalhos: s
     const preenchidos = row.filter(v => v !== null && v !== undefined && String(v).trim() !== '').length;
     if (preenchidos < 2) continue;
     const distintos = new Set(row.filter(v => v !== null && v !== undefined && String(v).trim() !== '')
-      .map(v => normalizarCabecalho(String(serializarValor(v) ?? '').trim()))).size;
+      .map(v => normalizarCabecalho(String(serializarValor(v) ?? '').trim()) || 'coluna_1')).size;
     const pontuacao = preenchidos * 2 + distintos - i * 0.15;
     if (!melhor || pontuacao > melhor.pontuacao) {
       const headers = row.map((v, j) => normalizarCabecalho(String(serializarValor(v) ?? '').trim()) || `coluna_${j + 1}`);
