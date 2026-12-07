@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import ExcelJS from 'exceljs';
 import { sanitizarXlsx } from './xlsxSanitizer';
-import { parseCSV } from './csv';
+import { normalizarCabecalho, parseCSV } from './csv';
 
 export type CelulaOriginal = {
   endereco: string;
@@ -72,13 +72,6 @@ function serializarValor(valor: unknown): unknown {
   return String(valor);
 }
 
-function normalizarCabecalho(valor: unknown, indice: number): string {
-  const texto = String(serializarValor(valor) ?? '').trim();
-  const normal = texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  return normal || `coluna_${indice + 1}`;
-}
-
 function detectarCabecalho(matriz: unknown[][]): { indice: number; cabecalhos: string[] } | null {
   let melhor: { indice: number; cabecalhos: string[]; pontuacao: number } | null = null;
   const limite = Math.min(matriz.length, MAX_LINHAS_CABECALHO);
@@ -87,10 +80,10 @@ function detectarCabecalho(matriz: unknown[][]): { indice: number; cabecalhos: s
     const preenchidos = row.filter(v => v !== null && v !== undefined && String(v).trim() !== '').length;
     if (preenchidos < 2) continue;
     const distintos = new Set(row.filter(v => v !== null && v !== undefined && String(v).trim() !== '')
-      .map(v => normalizarCabecalho(v, 0))).size;
+      .map(v => normalizarCabecalho(String(serializarValor(v) ?? '').trim()) || 'coluna_1')).size;
     const pontuacao = preenchidos * 2 + distintos - i * 0.15;
     if (!melhor || pontuacao > melhor.pontuacao) {
-      const headers = row.map((v, j) => normalizarCabecalho(v, j));
+      const headers = row.map((v, j) => normalizarCabecalho(String(serializarValor(v) ?? '').trim()) || `coluna_${j + 1}`);
       const seen = new Map<string, number>();
       const unique = headers.map(h => {
         const n = seen.get(h) ?? 0;

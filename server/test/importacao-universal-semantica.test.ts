@@ -26,6 +26,16 @@ test('semantic mapping assigns known headers and preserves unknown columns for m
   assert.equal(unknown?.confianca, 0);
 });
 
+test('semantic mapping normalizes accented headers through the shared CSV rule', () => {
+  const accented: ArquivoInventariado = {
+    ...fixture,
+    abas: [{ ...fixture.abas[0], cabecalhos: ['Descrição', 'Preço Venda'], linhas: [] }],
+  };
+  const result = interpretarCamposUniversal(accented);
+  assert.equal(result.sugestoes.find(s => s.colunaOriginal === 'Descrição')?.campoCanonico, 'descricao');
+  assert.equal(result.sugestoes.find(s => s.colunaOriginal === 'Preço Venda')?.campoCanonico, 'preco_venda');
+});
+
 test('semantic mapping marks duplicate target suggestions as ambiguous', () => {
   const duplicated: ArquivoInventariado = {
     ...fixture,
