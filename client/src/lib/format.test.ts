@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import {
   cpfValido,
   cnpjValido,
+  emailValido,
   erroTelefone,
   formatDocumento,
   formatPhone,
@@ -192,5 +193,17 @@ describe('UF', () => {
       expect(UFS_BRASIL).toContain(uf);
     }
     expect(UFS_BRASIL).not.toContain('BR' as never);
+  });
+});
+
+
+describe('e-mail', () => {
+  it('usa a validação compartilhada no formato canônico', () => {
+    expect(emailValido('diretor@brobond.com.br')).toBe(true);
+    expect(emailValido('nome+tag@dominio.com')).toBe(true);
+    expect(emailValido('nome @dominio.com')).toBe(false);
+    expect(emailValido('nome@dominio')).toBe(false);
+    expect(emailValido('')).toBe(false);
+    expect(emailValido(null)).toBe(false);
   });
 });

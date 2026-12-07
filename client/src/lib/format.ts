@@ -1,6 +1,7 @@
 import type { Field } from './meta';
+import { emailValido } from '../../../packages/domain/src/validacao';
 import { cnpjValido, cpfValido, DDDS_BRASIL, somenteDigitos, telefoneNormalizado } from '../../../packages/domain/src/brasil';
-export { cnpjValido, cpfValido, DDDS_BRASIL };
+export { emailValido, cnpjValido, cpfValido, DDDS_BRASIL };
 
 const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const num = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
