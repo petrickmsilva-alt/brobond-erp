@@ -1,7 +1,7 @@
 import type { Field } from './meta';
 import { emailValido } from '../../../packages/domain/src/validacao';
-import { cnpjValido, cpfValido, DDDS_BRASIL, somenteDigitos, telefoneNormalizado } from '../../../packages/domain/src/brasil';
-export { emailValido, cnpjValido, cpfValido, DDDS_BRASIL };
+import { cnpjValido, cpfValido, DDDS_BRASIL, somenteDigitos, telefoneNormalizado, UFS_BRASIL, ufValida } from '../../../packages/domain/src/brasil';
+export { emailValido, cnpjValido, cpfValido, DDDS_BRASIL, UFS_BRASIL, ufValida };
 
 const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const num = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
@@ -292,12 +292,7 @@ export function parseMoneyInput(v: unknown): number | null {
 }
 
 // ---- UFs ------------------------------------------------------------------
-
-/** Somente UFs brasileiras válidas — select fechado, nunca texto livre. */
-export const UFS_BRASIL = [
-  'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG',
-  'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO',
-] as const;
+// Lista e validação compartilhadas com a API em packages/domain/src/brasil.ts.
 
 /** Máscaras simples de digitação (documento/telefone). */
 export function maskDocument(v: string): string {
