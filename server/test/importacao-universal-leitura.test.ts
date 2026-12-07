@@ -49,7 +49,7 @@ test('XLSX inventory keeps fallback names for blank header cells', async () => {
   const wb = new ExcelJS.Workbook();
   const sheet = wb.addWorksheet('Produtos');
   sheet.addRow(['Descrição', '', 'Preço']);
-  sheet.addRow(['Camiseta', 'BB-01', 59.9]);
+  sheet.addRow(['Camiseta', 'BB-01']);
   const bytes = Buffer.from(await wb.xlsx.writeBuffer());
   const result = await inventariarArquivoUniversal({ nomeArquivo: 'cabecalhos.xlsx', bytes });
   assert.deepEqual(result.abas[0].cabecalhos, ['descricao', 'coluna_2', 'preco']);
