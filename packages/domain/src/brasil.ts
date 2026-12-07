@@ -76,3 +76,16 @@ export function telefoneNormalizado(valor: unknown): string | null {
   if (!comDdi55 && texto.startsWith('+') && digitos.length >= 8 && digitos.length <= 15) return digitos;
   return null;
 }
+
+/** Unidades federativas brasileiras — fonte única para cliente e servidor. */
+export const UFS_BRASIL = [
+  'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG',
+  'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO',
+] as const;
+
+export type UF = (typeof UFS_BRASIL)[number];
+
+/** Valida UF brasileira; aceita espaços externos e letras minúsculas. */
+export function ufValida(valor: unknown): boolean {
+  return (UFS_BRASIL as readonly string[]).includes(String(valor ?? '').trim().toUpperCase());
+}

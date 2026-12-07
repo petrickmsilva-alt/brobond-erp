@@ -24,6 +24,7 @@ import {
   parseMoneyInput,
   soDigitos,
   UFS_BRASIL,
+  ufValida,
 } from './format';
 
 describe('CPF', () => {
@@ -187,12 +188,28 @@ describe('moeda', () => {
 });
 
 describe('UF', () => {
-  it('lista somente as 27 UFs oficiais', () => {
+  const oficiais = [
+    'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG',
+    'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO',
+  ] as const;
+
+  it('expõe exatamente as 27 UFs oficiais a partir do domínio compartilhado', () => {
+    expect(UFS_BRASIL).toEqual(oficiais);
     expect(UFS_BRASIL).toHaveLength(27);
-    for (const uf of ['AC', 'GO', 'SP', 'MG', 'RS', 'TO', 'DF']) {
-      expect(UFS_BRASIL).toContain(uf);
+  });
+
+  it('valida todas as UFs oficiais e normaliza caixa/espaços externos', () => {
+    for (const uf of oficiais) {
+      expect(ufValida(uf)).toBe(true);
+      expect(ufValida(uf.toLowerCase())).toBe(true);
+      expect(ufValida(`  ${uf}  `)).toBe(true);
     }
-    expect(UFS_BRASIL).not.toContain('BR' as never);
+  });
+
+  it('rejeita códigos inexistentes, valores vazios e tipos inesperados', () => {
+    for (const valor of ['', ' ', 'BR', 'XX', 'GO1', 'G O', null, undefined, 0, {}]) {
+      expect(ufValida(valor)).toBe(false);
+    }
   });
 });
 

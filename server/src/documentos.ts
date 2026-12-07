@@ -1,5 +1,5 @@
-import { cnpjValido, cpfValido, DDDS_BRASIL, somenteDigitos, telefoneBrasileiro, telefoneNormalizado } from '../../packages/domain/src/brasil';
-export { cnpjValido, cpfValido, DDDS_BRASIL, telefoneBrasileiro, telefoneNormalizado };
+import { cnpjValido, cpfValido, DDDS_BRASIL, somenteDigitos, telefoneBrasileiro, telefoneNormalizado, UFS_BRASIL, ufValida } from '../../packages/domain/src/brasil';
+export { cnpjValido, cpfValido, DDDS_BRASIL, telefoneBrasileiro, telefoneNormalizado, ufValida };
 
 // ============================================================================
 // CPF / CNPJ — validação MATEMÁTICA (dígitos verificadores), não só formato.
@@ -74,17 +74,11 @@ export function cepNormalizado(valor: unknown): string | null {
   return d.length === 8 ? d : null;
 }
 
-/** UFs brasileiras — usadas na validação de endereço e nas regras fiscais. */
-export const UFS = [
-  'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG',
-  'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO',
-] as const;
+/** Alias de compatibilidade: consumidores existentes continuam importando UFS. */
+export const UFS = UFS_BRASIL;
 
+/** Tipo de compatibilidade preservado para os consumidores do servidor. */
 export type UF = (typeof UFS)[number];
-
-export function ufValida(valor: unknown): boolean {
-  return (UFS as readonly string[]).includes(String(valor ?? '').trim().toUpperCase());
-}
 
 // ----------------------------------------------------------------------------
 // TELEFONE — celular e fixo brasileiros, com tratamento profissional.
