@@ -15,8 +15,9 @@ Esta é uma rodada incremental. Os achados abaixo foram confirmados por leitura 
 | A-003 | Dependência declarada duas vezes no mesmo workspace | `vite-plugin-pwa` aparecia em `dependencies` e `devDependencies` de `client/package.json`; uso identificado no `client/vite.config.ts` | PR #238 mantém a dependência em `devDependencies` e sincroniza `package-lock.json` |
 | A-004 | Regra de e-mail replicada entre API e telas | A mesma expressão regular estava em `server/src/validate.ts`, `client/src/pages/ClienteFormPage.tsx` e `client/src/pages/UsuariosPage.tsx` | PR #241 cria `packages/domain/src/validacao.ts`; API e telas preservam seus contratos e usam a função compartilhada |
 | A-005 | Lista de UFs replicada entre cliente e servidor | `UFS_BRASIL` no cliente e `UFS`/`ufValida` no servidor continham os mesmos 27 códigos | Esta alteração centraliza `UFS_BRASIL`, `UF` e `ufValida` em `packages/domain/src/brasil.ts`; cliente e servidor mantêm aliases/reexports compatíveis e testes para as 27 UFs e entradas inválidas |
+| A-006 | Normalização de cabeçalhos repetida no fluxo de importação CSV/XLSX/semântica | `csv.ts`, `importacaoUniversalLeitura.ts` e `importacaoUniversalSemantica.ts` repetiam a mesma decomposição Unicode, remoção de acentos, normalização de separadores e trim | Reutiliza `normalizarCabecalho` de `csv.ts` como implementação única; serialização de células e fallback `coluna_N` permanecem no leitor XLSX; mapeamento semântico preserva aliases e níveis de confiança |
 
-**Estado da rodada:** as extrações A-001 a A-004 estão presentes na `main`. A-005 está sendo entregue em branch/PR independente; sua integração depende da aprovação integral dos checks aplicáveis.
+**Estado da rodada:** as extrações A-001 a A-005 estão integradas na `main`. A-006 está sendo entregue em branch/PR independente; sua integração depende da aprovação integral dos checks aplicáveis.
 
 ## 2. Dependências: risco transitivo separado
 
@@ -93,8 +94,8 @@ Os imports abrangem autenticação, autorização, store, recursos, configuraç�
 
 ## 7. Próximas verificações da Frente A
 
-1. Concluir CI e revisão da extração A-005; corrigir qualquer falha antes de merge.
-2. Mapear outras regras puras duplicadas no servidor e entre módulos, comparando entradas, saídas, arredondamento, efeitos colaterais e contratos.
+1. Concluir CI e revisão da extração A-006; corrigir qualquer falha antes de merge.
+2. Continuar o mapeamento de regras puras duplicadas no servidor e entre módulos, comparando entradas, saídas, arredondamento, efeitos colaterais e contratos; não unificar fórmulas com semânticas distintas.
 3. Auditar dependências declaradas e imports não utilizados por workspace, distinguindo dependências de runtime, build, teste e scripts.
 4. Mapear exports e serviços sem consumidores reais, verificando rotas, jobs, webhooks, ferramentas e consumidores externos antes de classificar qualquer item como órfão.
 5. Revisar os contratos de erro e resposta por família de endpoint; manter as exceções de autenticação e provedores quando forem requisitos de protocolo.
