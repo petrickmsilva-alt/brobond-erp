@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const css = readFileSync(new URL('../index.css', import.meta.url), 'utf8');
+// O Vitest executa módulos por URL virtual (não necessariamente file://).
+// Resolver pelo diretório de trabalho do monorepo evita ERR_INVALID_URL_SCHEME.
+const css = readFileSync(resolve(process.cwd(), 'client/src/index.css'), 'utf8');
 
 function token(nome: string): [number, number, number] {
   const match = css.match(new RegExp(`--${nome}:\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)`));
