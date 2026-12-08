@@ -18,7 +18,7 @@ import { getStore } from '../../../server/src/services';
 import { withTransaction } from '../../../server/src/db';
 import { R_OAUTH_TOKENS } from '../infrastructure/resources';
 import { RESOURCES } from '../../../server/src/resources';
-import { empresasDoUsuario } from '../../../server/src/empresasAcesso';
+import { usuarioPertenceEmpresa } from '../../../server/src/empresasAcesso';
 import { obterChaves } from './keys';
 import { OperationalError } from '../domain/errors';
 import { normalizarEscopos } from '../domain/scopes';
@@ -71,8 +71,7 @@ export async function emitirAccessToken(dados: {
   const store = getStore();
   const usuario = await store.findOneWhere(RESOURCES.usuarios, { id: dados.usuarioId }, tx);
   if (!usuarioOAuthElegivel(usuario)) throw new OperationalError('NAO_AUTENTICADO', 'Conta sem autorização para emitir credenciais OAuth.');
-  const empresas = await empresasDoUsuario(dados.usuarioId, Number(usuario.empresa_id) || 1);
-  if (!empresas.includes(Number(dados.empresaId))) throw new OperationalError('SEM_PERMISSAO', 'Usuário sem acesso à empresa do consentimento OAuth.');
+  if (!(await usuarioPertenceEmpresa(dados.usuarioId, Number(dados.empresaId), tx))) throw new OperationalError('SEM_PERMISSAO', 'Usuário sem acesso à empresa do consentimento OAuth.');
   const chaves = await obterChaves();
   const scope = normalizarEscopos(dados.scopes).join(' ');
   const agora = Math.floor(Date.now() / 1000);
@@ -116,8 +115,7 @@ export async function emitirRefreshToken(dados: {
 }, tx?: Tx): Promise<{ token: string; expires_in: number }> {
   const usuario = await getStore().findOneWhere(RESOURCES.usuarios, { id: dados.usuarioId }, tx);
   if (!usuarioOAuthElegivel(usuario)) throw new OperationalError('NAO_AUTENTICADO', 'Conta sem autorização para emitir credenciais OAuth.');
-  const empresas = await empresasDoUsuario(dados.usuarioId, Number(usuario.empresa_id) || 1);
-  if (!empresas.includes(Number(dados.empresaId))) throw new OperationalError('SEM_PERMISSAO', 'Usuário sem acesso à empresa do consentimento OAuth.');
+  if (!(await usuarioPertenceEmpresa(dados.usuarioId, Number(dados.empresaId), tx))) throw new OperationalError('SEM_PERMISSAO', 'Usuário sem acesso à empresa do consentimento OAuth.');
   const valor = randomBytes(32).toString('base64url');
   await getStore().insert(R_OAUTH_TOKENS, {
     jti: novoJti(),
@@ -203,8 +201,7 @@ export async function trocarRefreshToken(refresh: string, clientId: string): Pro
       await revogarTudoDoUsuario(Number(row.usuario_id), tx);
       return { ok: false, motivo: 'invalido' };
     }
-    const empresas = await empresasDoUsuario(Number(row.usuario_id), Number(usuario.empresa_id) || 1);
-    if (!empresas.includes(Number(row.empresa_id))) {
+    if (!(await usuarioPertenceEmpresa(Number(row.usuario_id), Number(row.empresa_id), tx))) {
       await revogarTudoDoUsuario(Number(row.usuario_id), tx);
       return { ok: false, motivo: 'invalido' };
     }
