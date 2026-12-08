@@ -265,8 +265,9 @@ describe('MFA/TOTP obrigatório para administradores', () => {
     assert.ok(r2.payload().segredo && r2.payload().qr.startsWith('data:image/'), 'QR + segredo do desafio');
 
     // passo 3: código correto ativa o MFA e entra
+    const codigo = codigoTOTP(r2.payload().segredo);
     let r3 = mockRes();
-    await loginMFA(mockReq(null, { mfa_ticket: ticket, codigo: codigoTOTP(r2.payload().segredo) }), r3.res);
+    await loginMFA(mockReq(null, { mfa_ticket: ticket, codigo }), r3.res);
     assert.equal(r3.code(), 200);
     const { verifyToken } = await import('../src/auth');
     const payload = verifyToken(r3.payload().token);
