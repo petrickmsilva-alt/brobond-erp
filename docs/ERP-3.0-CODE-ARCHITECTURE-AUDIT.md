@@ -1,10 +1,11 @@
-# Auditoria de código e arquitetura — rodada inicial
+# Auditoria de código e arquitetura — Fase A integrada
 
-**Data:** 2026-12-06  
-**Base examinada:** `main` em `9116eb4ddfc2f584e7da32158c6f885b9edc3246`  
-**Escopo:** duplicação de regras puras, dependências, componentes de interface, tratamento de erros e indícios de código órfão.
+**Data da atualização:** 2026-12-08  
+**Base de trabalho:** `main` após o merge do PR #245 (`b1fd6235e1042e5e87b285dce80a8177e0161288`)  
+**Frente de execução:** `audit/fase-a-integral-2026-12`  
+**Escopo:** duplicações, dependências e vulnerabilidades, direção arquitetural dos imports, código potencialmente órfão, contratos de erros, UI Kits e documentação.
 
-Esta é uma rodada incremental. Os achados abaixo foram confirmados por leitura do código e comparação de contratos. A auditoria não considera semelhança nominal como prova suficiente para remover ou fundir implementações.
+Esta frente consolida a auditoria e as correções restantes em um único fluxo. Os achados A-001 a A-008 permanecem concluídos e não serão reabertos. As demais frentes só serão marcadas como concluídas após análise de impacto, testes e evidência de CI. Os achados abaixo foram confirmados por leitura do código e comparação de contratos. A auditoria não considera semelhança nominal como prova suficiente para remover ou fundir implementações.
 
 ## 1. Duplicações confirmadas encaminhadas para correção
 
@@ -18,19 +19,17 @@ Esta é uma rodada incremental. Os achados abaixo foram confirmados por leitura 
 | A-006 | Normalização de cabeçalhos repetida no fluxo de importação CSV/XLSX/semântica | `csv.ts`, `importacaoUniversalLeitura.ts` e `importacaoUniversalSemantica.ts` repetiam a mesma decomposição Unicode, remoção de acentos, normalização de separadores e trim | PR #243 integrado: reutiliza `normalizarCabecalho` de `csv.ts`; serialização de células e fallback `coluna_N` permanecem no leitor XLSX; mapeamento semântico preserva aliases e níveis de confiança |
 | A-007 | Arredondamento de quantidades repetido no adaptador MemStore | `server/src/memdb.ts` mantinha uma cópia literal de `round3` já existente em `server/src/utils.ts`; a regra é idêntica (`Math.round(n * 1000) / 1000`) | PR #244 integrado: MemStore importa a implementação canônica; `aiPlatform.round3` permanece separado porque usa `toFixed(3)` e tem semântica de arredondamento distinta |
 
-| A-008 | Normalização textual para busca duplicada no cliente | `ui-kit.tsx` e `CommandPalette.tsx` aplicavam a mesma sequência: decomposição Unicode NFD, remoção de marcas diacríticas, conversão para minúsculas e `trim()` | Branch atual extrai `normalizarTextoBusca` para `client/src/lib/texto.ts`; `ui-kit-negocios.tsx` não é incluído porque sua regra não remove acentos e tem contrato diferente |
+| A-008 | Normalização textual para busca duplicada no cliente | `ui-kit.tsx` e `CommandPalette.tsx` aplicavam a mesma sequência: decomposição Unicode NFD, remoção de marcas diacríticas, conversão para minúsculas e `trim()` | PR #245 integrado: `normalizarTextoBusca` centralizada em `client/src/lib/texto.ts`, com testes; `ui-kit-negocios.tsx` permanece separado porque sua regra não remove acentos e tem contrato diferente |
 
-**Estado da rodada:** A-001 a A-007 estão integradas na `main`. A-008 está em branch/PR; sua integração depende da aprovação integral dos checks aplicáveis.
+**Estado:** A-001 a A-008 estão integradas na `main` (PRs #237 a #245, conforme inventário). Não há correção desses oito achados pendente nesta frente.
 
 ## 2. Dependências: risco transitivo separado
 
-A instalação/CI registra **5 ocorrências moderadas no `npm audit`**, sem achados altos ou críticos nesta execução. A cadeia confirmada no lockfile é:
+A leitura estática do `package-lock.json` na base desta frente confirmou `exceljs@4.4.0`, `archiver@5.3.2`, `archiver-utils@2.1.0` e `glob@7.2.3` no caminho transitivo. Também há `glob@7.2.3` sob `zip-stream/node_modules/archiver-utils`; o `glob@14.0.6` existente sob `workbox-build` é outra instalação e não corrige os consumidores 7.x.
 
-`exceljs@4.4.0 → archiver@5.3.2 → archiver-utils@2.1.0 → glob@7.2.3`
+O advisory [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g) marca versões de `glob` anteriores a `14.0.6` como afetadas. A evidência histórica `docs/evidencias/external-homologation-results.json` é de 2026-10-31 e reportava 29 ocorrências de auditoria (27 moderadas, 2 baixas); ela não deve ser apresentada como resultado atual. O estado atual do `npm audit` ainda precisa ser reexecutado na branch desta frente.
 
-O advisory [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g) marca versões de `glob` anteriores a `14.0.6` como afetadas. O lockfile também contém o uso de `glob@7.2.3` por dependências transitivas do ExcelJS. O override já existente para `workbox-build.glob` não corrige essa cadeia distinta.
-
-**Não aplicar `npm audit fix --force`:** o próprio CI propõe `exceljs@0.3.0`, um downgrade incompatível que não é uma remediação aceitável. Forçar `glob@14` sobre consumidores que declaram a linha 7.x também exige comprovação de compatibilidade.
+**Não aplicar `npm audit fix --force`:** o lockfile mostra consumidores que declaram a linha 7.x e a troca forçada de major pode quebrar contratos. O resultado antigo também sugeria downgrade de ExcelJS, que não é remediação aceitável. A correção exige atualização coordenada/substituição ou patch validado com regressão.
 
 **Tratamento:** manter como dívida de dependência moderada, separada do PR #238. A próxima análise deve avaliar atualização coordenada de ExcelJS/archiver ou substituição/fork, com regressão de leitura e escrita XLSX, importação universal, backup e exportação. Não declarar o achado resolvido até que o lockfile e o runtime instalem apenas versões corrigidas e os fluxos XLSX estejam aprovados.
 
@@ -95,15 +94,23 @@ Os imports abrangem autenticação, autorização, store, recursos, configuraç�
 - `server/src/chat.ts` não foi classificado como órfão: suas funções são importadas e suas rotas são montadas em `server/src/index.ts`.
 - `produto_composicao` não é órfão: `server/src/producaoCapacidade.ts` e `server/test/producao-capacidade-mrp.test.ts` usam a composição no cálculo MRP/BOM. `fornecedor_contatos` é um contrato interno sem rota pública ou consumidor funcional localizado na busca atual; é um candidato a legado/funcionalidade latente, mas não deve ser removido sem decisão de produto, verificação de dados existentes e plano de migração. Ambos aparecem na matriz nominal de isolamento; nenhum tem tela própria. Ausência de menu, isoladamente, não autoriza apagar tabela ou contrato.
 
-## 7. Próximas verificações da Frente A
+## 7. Plano de execução da Frente Única
 
-1. Concluir CI e revisão da extração A-007; corrigir qualquer falha antes de merge.
-2. Continuar o mapeamento de regras puras duplicadas no servidor e entre módulos, comparando entradas, saídas, arredondamento, efeitos colaterais e contratos; não unificar fórmulas com semânticas distintas.
-3. Auditar dependências declaradas e imports não utilizados por workspace, distinguindo dependências de runtime, build, teste e scripts.
-4. Mapear exports e serviços sem consumidores reais, verificando rotas, jobs, webhooks, ferramentas e consumidores externos antes de classificar qualquer item como órfão.
-5. Revisar os contratos de erro e resposta por família de endpoint; manter as exceções de autenticação e provedores quando forem requisitos de protocolo.
-6. Planejar a convergência dos dois UI kits sem quebrar props, acessibilidade, ordenação server-side, seleção, loading ou padrão de navegação sem modal.
+1. **Dependências e segurança:** reexecutar `npm audit`, identificar cada advisory por pacote/caminho/ambiente, corrigir sem downgrade e provar compatibilidade de ExcelJS, XLSX, importação, backup e exportação.
+2. **Imports e limites arquiteturais:** inventariar dependências `modules/* → server/src/*`; classificar domínio, aplicação e infraestrutura; extrair apenas contratos puros e portas com consumidores e testes identificados.
+3. **Código potencialmente órfão:** mapear exports, serviços, rotas, jobs, webhooks, scripts, schemas e tabelas; confirmar referências dinâmicas/registro e uso operacional antes de qualquer remoção.
+4. **Contratos de erro:** padronizar respostas HTTP internas quando compatível; testar JSON malformado e preservar formatos obrigatórios de autenticação, conectores, webhooks e protocolos externos.
+5. **UI Kits:** inventariar consumidores e contratos de `ui-kit.tsx` e `ui-kit-negocios.tsx`; corrigir duplicações seguras e documentar migração incremental para componentes com contratos realmente equivalentes.
+6. **Duplicações remanescentes:** procurar regras puras duplicadas além de A-001..A-008; comparar semântica, efeitos colaterais, precisão e contratos antes de consolidar.
+7. **Documentação e aceite:** atualizar este inventário com evidências, arquivos, decisões, riscos aceitos e resultados reais de CI.
 
-## 8. Critério de aceite
+## 8. Critério de aceite da Fase A
 
-Nenhuma duplicação será eliminada apenas por semelhança textual. Toda refatoração deve preservar contrato ou trazer migração explícita, testes de regressão, typecheck, lint, build e, quando houver acesso a banco, validação PostgreSQL. Não realizar merge ou deploy com checks pendentes ou reprovados.
+- A-001 a A-008 permanecem integradas e cobertas por seus testes.
+- Todos os achados adicionais têm evidência, classificação de risco, decisão e rastreabilidade para código/testes.
+- Nenhuma dependência vulnerável é declarada corrigida sem versão efetiva no lockfile e validação dos fluxos consumidores; riscos não corrigíveis ficam explicitamente justificados.
+- Nenhum código é removido apenas por ausência de referência textual; rotas dinâmicas, jobs, webhooks, registros e contratos de dados são verificados.
+- Mudanças de arquitetura preservam contratos e respeitam a direção de dependências.
+- Contratos HTTP e UI têm testes de regressão; acessibilidade e comportamento existentes não são degradados.
+- CI aprovado: testes, testes PostgreSQL aplicáveis, typecheck, lint e builds relevantes. Falhas ambientais são identificadas e não convertidas em aprovação.
+- PR integrado somente após checks aprovados; deploy somente após autorização e confirmação do Diretor.
