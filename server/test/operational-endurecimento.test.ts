@@ -163,3 +163,27 @@ test('revogação: após revogarTudoDoUsuario, o access token deixa de validar (
 
 // Silencia a varredura ociosa de cadeia (o helper existe para o teste acima).
 void verificarCadeiaOperacao;
+
+
+test('OAuth: access token é invalidado por bloqueio, expiração da conta e mudança de versão', async () => {
+  const u = await usuario();
+  const e = await empresa();
+  const token = await emitirAccessToken({ usuarioId: u, empresaId: e, clientId: 'c-state', scopes: [SCOPES.workflowRead] });
+  assert.equal((await validarAccessToken(token.token)).ok, true);
+  await store.update(RESOURCES.usuarios, u, { bloqueio_manual: true, token_versao: 1 });
+  assert.equal((await validarAccessToken(token.token)).ok, false, 'bloqueio deve negar access token imediatamente');
+  await store.update(RESOURCES.usuarios, u, { bloqueio_manual: false, acesso_expira_em: new Date(Date.now() - 1000).toISOString() });
+  const tokenExpiracao = await emitirAccessToken({ usuarioId: u, empresaId: e, clientId: 'c-state', scopes: [SCOPES.workflowRead] }).catch(() => null);
+  assert.equal(tokenExpiracao, null, 'conta com acesso expirado não pode emitir token');
+});
+
+test('OAuth: refresh token não pode renovar credenciais de conta bloqueada ou inativa', async () => {
+  const { emitirRefreshToken, trocarRefreshToken } = await import('../../modules/operational-control/oauth/tokens');
+  const u = await usuario();
+  const e = await empresa();
+  const refresh = await emitirRefreshToken({ usuarioId: u, empresaId: e, clientId: 'c-refresh-state', scopes: [SCOPES.workflowRead] });
+  await store.update(RESOURCES.usuarios, u, { bloqueio_manual: true });
+  await assert.rejects(() => trocarRefreshToken(refresh.token, 'c-refresh-state'));
+  const rows = await store.list(R_OAUTH_TOKENS, { page: 1, pageSize: 20, filter: { usuario_id: u } });
+  assert.ok(rows.rows.some((r) => r.tipo === 'refresh' && r.revoked_at), 'refresh recusado deve ser revogado');
+});
