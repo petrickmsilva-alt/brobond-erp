@@ -1,6 +1,8 @@
 -- MFA/TOTP replay protection.
 -- NULL preserves existing accounts until their first successful TOTP after deploy.
 -- The application atomically advances this counter; a step can be consumed once.
+-- Rollback (only after reverting the application code):
+-- ALTER TABLE usuarios DROP COLUMN IF EXISTS mfa_ultimo_passo;
 ALTER TABLE usuarios
   ADD COLUMN IF NOT EXISTS mfa_ultimo_passo BIGINT;
 
