@@ -10,7 +10,7 @@
 // é a ÚNICA implementação da lógica comercial — RETAIL e WHOLESALE usam o mesmo
 // motor, recortadas por `store_key`.
 // ============================================================================
-import { round2 } from '../../../packages/domain/src/numeros.js';
+import { round2 } from '../../../packages/domain/src/numeros';
 import type { OpcaoFrete, StoreKey, VolumeValidado, Modalidade } from './contract';
 
 export type TipoRegra =
