@@ -10108,6 +10108,23 @@ BEGIN
 END
 $wms_foreign_keys$;
 
+-- 0139 — validação histórica após auditoria dos vínculos WMS.
+-- VALIDATE CONSTRAINT falha se existir qualquer referência cruzada legada.
+ALTER TABLE estoque_transferencias
+  VALIDATE CONSTRAINT fk_wms_transferencias_empresa_origem;
+ALTER TABLE estoque_transferencias
+  VALIDATE CONSTRAINT fk_wms_transferencias_empresa_destino;
+ALTER TABLE estoque_transferencia_itens
+  VALIDATE CONSTRAINT fk_wms_transf_itens_empresa_documento;
+ALTER TABLE estoque_transferencia_itens
+  VALIDATE CONSTRAINT fk_wms_transf_itens_empresa_produto;
+ALTER TABLE estoque_transferencia_eventos
+  VALIDATE CONSTRAINT fk_wms_transf_eventos_empresa_documento;
+ALTER TABLE estoque_reservas
+  VALIDATE CONSTRAINT fk_wms_reservas_empresa_produto;
+ALTER TABLE estoque_reservas
+  VALIDATE CONSTRAINT fk_wms_reservas_empresa_local;
+
 COMMENT ON INDEX uq_wms_transferencias_empresa_id IS
   'WMS 0136: chave composta de destino para referências de transferência limitadas à empresa.';
 
