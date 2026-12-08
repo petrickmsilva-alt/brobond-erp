@@ -144,7 +144,8 @@ body {
     @apply btn bg-navy-800 text-white shadow-sm hover:bg-navy-700 active:bg-navy-900;
   }
   .btn-accent {
-    @apply btn bg-brand-500 text-white shadow-sm hover:bg-brand-600 active:bg-brand-700;
+    /* Amber + navy passes WCAG AA; hover stays light, pressed uses white on dark amber. */
+    @apply btn bg-brand-500 text-navy-950 shadow-sm hover:bg-brand-400 active:bg-brand-700 active:text-white;
   }
   .btn-secondary {
     @apply btn border border-slate-300 bg-white text-slate-700 shadow-sm hover:bg-slate-50 active:bg-slate-100
