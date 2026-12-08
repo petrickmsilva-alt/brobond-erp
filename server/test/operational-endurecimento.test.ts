@@ -39,7 +39,7 @@ async function empresa(): Promise<number> {
 }
 async function usuario(): Promise<number> {
   seq++;
-  const r = await store.insert(RESOURCES.usuarios, { nome: `H ${seq}`, email: `h-${seq}-${Date.now()}@b.test`, perfil: 'admin', ativo: true });
+  const r = await store.insert(RESOURCES.usuarios, { nome: `H ${seq}`, email: `h-${seq}-${Date.now()}@b.test`, perfil: 'admin', ativo: true, senha_hash: 'fixture-hash', senha_definida_em: new Date().toISOString() });
   return Number(r.id);
 }
 
