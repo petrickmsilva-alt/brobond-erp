@@ -1108,6 +1108,27 @@ export class MemStore implements Store {
     }
   }
 
+  async consumeMfaTotpStep(usuarioId: number, step: number): Promise<boolean> {
+    if (!Number.isSafeInteger(step) || step < 0) return false;
+    const anterior = this.mfaBackupLocks.get(usuarioId) || Promise.resolve();
+    let liberar!: () => void;
+    const atual = new Promise<void>((resolve) => { liberar = resolve; });
+    const fila = anterior.then(() => atual);
+    this.mfaBackupLocks.set(usuarioId, fila);
+    await anterior;
+    try {
+      const row = await this.findOneWhere(RESOURCES.usuarios, { id: usuarioId });
+      if (!row) return false;
+      const ultimo = row.mfa_ultimo_passo == null ? null : Number(row.mfa_ultimo_passo);
+      if (ultimo !== null && (!Number.isSafeInteger(ultimo) || ultimo >= step)) return false;
+      await this.update(RESOURCES.usuarios, usuarioId, { mfa_ultimo_passo: step });
+      return true;
+    } finally {
+      liberar();
+      if (this.mfaBackupLocks.get(usuarioId) === fila) this.mfaBackupLocks.delete(usuarioId);
+    }
+  }
+
   async revogarSessoes(usuarioId: number, exceto?: string, _tx?: Tx): Promise<number> {
     let n = 0;
     for (const s of this.sessoes.values()) {
