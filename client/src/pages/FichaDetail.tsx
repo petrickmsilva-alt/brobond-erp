@@ -314,7 +314,7 @@ export default function FichaDetail() {
               </div>
               <div className="flex justify-between">
                 <dt className="text-slate-500">Preço sugerido</dt>
-                <dd className="text-base font-bold tabular-nums text-brand-600">{formatMoney(ficha.preco_sugerido)}</dd>
+                <dd className="text-base font-bold tabular-nums text-brand-700 dark:text-brand-400">{formatMoney(ficha.preco_sugerido)}</dd>
               </div>
               {ficha.calculado_em && <p className="pt-1 text-[11px] text-slate-400">Recalculado automaticamente a cada alteração.</p>}
             </dl>
