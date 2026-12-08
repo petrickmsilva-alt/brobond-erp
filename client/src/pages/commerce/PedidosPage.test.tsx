@@ -82,6 +82,33 @@ describe('Commerce — Pedidos omnichannel (/commerce/pedidos)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('envia filtros e paginação ao servidor e avança sem filtrar apenas os 200 primeiros', async () => {
+    const segunda = { ...PEDIDO, sale_id: 'SAL3f00d0000000000000002', pedido_externo: 'CHK-2026-002' };
+    fetchMock
+      .mockResolvedValueOnce({ total: 51, pedidos: [PEDIDO] })
+      .mockResolvedValueOnce({ total: 51, pedidos: [segunda] });
+    const user = userEvent.setup();
+    renderPagina();
+
+    expect(await screen.findByText('CHK-2026-001')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('page=1'));
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('pageSize=50'));
+
+    await user.click(screen.getByRole('button', { name: 'Próxima página' }));
+    expect(await screen.findByText('CHK-2026-002')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining('page=2'));
+  });
+
+  it('envia o filtro de estado para o servidor, antes da paginação', async () => {
+    fetchMock.mockResolvedValue({ total: 1, pedidos: [PEDIDO] });
+    const user = userEvent.setup();
+    renderPagina();
+    await screen.findByText('CHK-2026-001');
+    await user.selectOptions(screen.getByLabelText('Estado'), 'PAGO');
+    expect(await screen.findByText('CHK-2026-001')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining('estado=PAGO'));
+  });
+
   it('erro da API vira Alert honesto', async () => {
     fetchMock.mockImplementation(async () => { throw new ApiError(500, 'Falha ao consultar pedidos.'); });
     renderPagina();
