@@ -61,7 +61,7 @@ test('OAuth PG: bloqueio e revogação transacional invalidam access e refresh t
 
     assert.equal(revogados, 2, 'a transação deve revogar o access e o refresh token');
     assert.equal((await validarAccessToken(access.token)).ok, false, 'access token deve falhar após o commit');
-    await assert.rejects(() => trocarRefreshToken(refresh.token, cliente), 'refresh token bloqueado não pode emitir novo par');
+    await assert.rejects(() => trocarRefreshToken(refresh.token, cliente));
 
     // Reativar não pode ressuscitar tokens assinados com a versão anterior.
     await store.update(RESOURCES.usuarios, usuarioId, { bloqueio_manual: false });
