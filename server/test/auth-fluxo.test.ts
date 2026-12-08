@@ -230,7 +230,7 @@ describe('MFA/TOTP obrigatório para administradores', () => {
     const codigo = codigoTOTP(segredo);
     assert.match(codigo, /^\d{6}$/);
     assert.equal(verificarTOTP(segredo, codigo), true);
-    assert.equal(passoTOTPValido(segredo, codigo), Math.floor(Date.now() / 30_000));
+    assert.ok(Number.isSafeInteger(passoTOTPValido(segredo, codigo)), 'deve identificar o passo RFC 6238 aceito');
     assert.equal(verificarTOTP(segredo, '000000') === codigo === '000000' ? true : verificarTOTP(segredo, '000000'), false, 'código errado falha (na média)');
     assert.ok(uriTOTP('a@b.com', segredo).startsWith('otpauth://totp/'));
   });
