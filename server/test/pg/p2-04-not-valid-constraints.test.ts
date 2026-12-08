@@ -7,9 +7,8 @@
 //
 //   A. INVENTÁRIO — as 8 constraints NOT VALID do achado existem, são CHECK e
 //      cobrem exatamente as tabelas financeiras esperadas;
-//   B. VALIDITY   — nenhuma constraint NOT VALID fora da allowlist explícita
-//      das 7 FKs compostas WMS 0136, adiadas para preservar legado sem backfill;
-//      todas as demais constraints permanecem validadas;
+//   B. VALIDITY   — as 7 FKs compostas WMS 0136 foram validadas pela 0139 e nenhuma
+//      constraint pública permanece NOT VALID;
 //   C. VIOLAÇÃO   — cada regra recusa escrita inválida com SQLSTATE 23514
 //      (o que prova que a constraint está ATIVA, não só presente);
 //   D. HISTÓRICO  — dados legítimos (valor > 0, contas distintas, vocabulário
@@ -99,11 +98,10 @@ test('P2-04 inventário: as 8 constraints do achado existem como CHECK nas tabel
 });
 
 // ----------------------------------------------------------------------------
-// B. VALIDITY — somente as 7 FKs WMS 0136 podem permanecer NOT VALID.
-// Elas preservam referências legadas sem backfill e, no PostgreSQL, continuam
-// impondo a regra a INSERT/UPDATE novos. Qualquer outra NOT VALID é regressão.
+// B. VALIDITY — as 7 FKs WMS 0136 foram validadas pela migration 0139,
+// após a auditoria histórica. Nenhuma constraint pública pode permanecer NOT VALID.
 // ----------------------------------------------------------------------------
-const WMS_NOT_VALID: { tabela: string; nome: string }[] = [
+const WMS_VALIDADAS: { tabela: string; nome: string }[] = [
   { tabela: 'estoque_transferencias', nome: 'fk_wms_transferencias_empresa_origem' },
   { tabela: 'estoque_transferencias', nome: 'fk_wms_transferencias_empresa_destino' },
   { tabela: 'estoque_transferencia_itens', nome: 'fk_wms_transf_itens_empresa_documento' },
@@ -113,7 +111,25 @@ const WMS_NOT_VALID: { tabela: string; nome: string }[] = [
   { tabela: 'estoque_reservas', nome: 'fk_wms_reservas_empresa_local' },
 ];
 
-test('P2-04 validity: somente as 7 FKs WMS explicitamente adiadas podem permanecer NOT VALID', async () => {
+test('P2-04 validity: as 7 FKs WMS existem e estão validadas', async () => {
+  const r = await query<Ck>(
+    `SELECT c.conname, c.conrelid::regclass::text AS tabela, c.contype::text AS contype,
+            c.convalidated, pg_get_constraintdef(c.oid) AS definicao
+       FROM pg_constraint c
+      WHERE c.conname = ANY($1::text[])
+      ORDER BY c.conname`,
+    [WMS_VALIDADAS.map((e) => e.nome)]
+  );
+  assert.equal(r.rows.length, WMS_VALIDADAS.length, 'alguma FK WMS 0136 desapareceu');
+  for (const expected of WMS_VALIDADAS) {
+    const row = r.rows.find((item) => item.conname === expected.nome && item.tabela === expected.tabela);
+    assert.ok(row, `${expected.tabela}.${expected.nome} deveria existir`);
+    assert.equal(row!.contype, 'f', `${expected.nome} deve ser uma FK`);
+    assert.equal(row!.convalidated, true, `${expected.nome} continua NOT VALID`);
+  }
+});
+
+test('P2-04 validity: nenhuma constraint pública permanece NOT VALID', async () => {
   const r = await query<Ck>(
     `SELECT c.conname, c.conrelid::regclass::text AS tabela, c.contype::text AS contype,
             c.convalidated, pg_get_constraintdef(c.oid) AS definicao
@@ -122,21 +138,11 @@ test('P2-04 validity: somente as 7 FKs WMS explicitamente adiadas podem permanec
       WHERE NOT c.convalidated AND n.nspname = 'public'
       ORDER BY c.conname`
   );
-  const inesperadas = r.rows.filter((row) =>
-    !WMS_NOT_VALID.some((expected) => expected.nome === row.conname && expected.tabela === row.tabela)
-  );
   assert.deepEqual(
-    inesperadas.map((row) => `${row.tabela}.${row.conname}`),
+    r.rows.map((row) => `${row.tabela}.${row.conname}`),
     [],
-    `há constraints NOT VALID fora da allowlist WMS: ${inesperadas.map((x) => `${x.tabela}.${x.conname}`).join(', ')}`
+    'o schema público não pode manter constraints NOT VALID após a migration 0139'
   );
-  assert.equal(r.rows.length, WMS_NOT_VALID.length, 'a allowlist WMS deve corresponder exatamente às 7 FKs da migration 0136');
-  for (const expected of WMS_NOT_VALID) {
-    const row = r.rows.find((item) => item.conname === expected.nome && item.tabela === expected.tabela);
-    assert.ok(row, `${expected.tabela}.${expected.nome} deveria existir`);
-    assert.equal(row!.contype, 'f', `${expected.nome} deve ser uma FK`);
-    assert.equal(row!.convalidated, false, `${expected.nome} deve permanecer NOT VALID até reconciliação histórica`);
-  }
 });
 
 test('P2-04 validity: cada constraint do achado tem convalidated = true', async () => {
