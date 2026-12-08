@@ -843,7 +843,7 @@ function ResourceCrud({ module, resource }: { module: Module; resource: Resource
             >
               <ListFilter className="h-4 w-4" aria-hidden="true" />
               <span className="hidden sm:inline">Filtros</span>
-              {filtrosAtivos > 0 && <span className="badge ml-1 !bg-brand-500 !text-white">{filtrosAtivos}</span>}
+              {filtrosAtivos > 0 && <span className="badge ml-1 !bg-brand-500 !text-navy-950">{filtrosAtivos}</span>}
             </button>
           )}
           {filtrosAtivos > 0 && (
