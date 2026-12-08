@@ -27,14 +27,10 @@ import {
   somarMeses,
   validarIntervalo,
 } from '../lib/datas';
+import { normalizarTextoBusca } from '../lib/texto';
 
 function cx(...partes: Array<string | false | null | undefined>): string {
   return partes.filter(Boolean).join(' ');
-}
-
-/** Texto para comparação sem caixa e sem acento ("Ação" casa com "acao"). */
-function normalizarTexto(t: string): string {
-  return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 }
 
 // ----------------------------------------------------------------------------
@@ -491,8 +487,8 @@ export function Combobox({
 
   const selecionada = options.find((o) => o.value === value) ?? null;
   const filtradas = useMemo(() => {
-    const termo = normalizarTexto(busca);
-    return termo ? options.filter((o) => normalizarTexto(o.label).includes(termo)) : options;
+    const termo = normalizarTextoBusca(busca);
+    return termo ? options.filter((o) => normalizarTextoBusca(o.label).includes(termo)) : options;
   }, [busca, options]);
 
   const indicesHabilitados = filtradas.map((o, i) => (o.disabled ? -1 : i)).filter((i) => i >= 0);
