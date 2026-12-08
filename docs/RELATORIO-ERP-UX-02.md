@@ -97,7 +97,7 @@ O resultado verde de `audit:menu` em UX-01-AB é **evidência histórica**, não
 | Recursos | **80 centrais (46/34)** + **8 internos locais** |
 | Órfãos de navegação confirmados | **4 famílias de URL gerada**: `/listas_preco/:id`, `/propostas/:id`, `/pdv_caixas/:id`, `/conectores` |
 | Backend sem superfície funcional completa | **13 famílias** em §6.3; algumas convivem com página parcial. Não somar com URLs: há sobreposição de domínio |
-| Contratos internos sem consumidor funcional localizado | **2**: `fornecedor_contatos`, `produto_composicao`; não implicam criação de menu próprio |
+| Contratos internos sem consumidor funcional localizado | **1 candidato**: `fornecedor_contatos`; `produto_composicao` é consumido pelo MRP/BOM e não é órfão |
 | Duplicidades de identidade / path de módulo / registro verbo-template API | **0 / 0 / 0** |
 | Ambiguidades exatas de label | **2 rótulos repetidos**: Produtos e Categorias; domínios distintos, não duplicidade de dado |
 | Legado e paralelismo | **1 família explicitamente LEGACY** (marketplace por token), **2 famílias de API paralelas/compatibilidade** (NF-e e frete/CEP); **3 artefatos candidatos à limpeza** (SW fonte, helper sem consumidor, patch não aplicado); **0 segunda Sidebar ativa** |
@@ -842,7 +842,7 @@ A classificação ORPHAN abaixo refere-se à **função/ação de produto**, nã
 | OR-FN-12 | WooCommerce: `/marketplace/loja/{status,produtos,pedidos,estoque}` | produtos/vendas/itens/movimentos; import/push gerente/admin, tenant e mapeamento de SKU | **ORPHAN de superfície / FORA DO CORE**; módulo de loja real no backend, não quinta tela de conector já disponível. Posicionar em Commerce/Canais após contrato |
 | OR-FN-13 | Chat: conversas, não-lidas, mensagens GET/POST | usuários/mensagens + sessão; superfície Socket.IO relacionada | **ORPHAN de superfície / FORA DA OPERAÇÃO CORE**; nenhum componente de cliente consumidor localizado; utilidade de comunicação somente se produto aprovar |
 
-**Dois contratos internos sem consumidor funcional localizado:** `fornecedor_contatos` e `produto_composicao` aparecem na definição/armazenamento, mas não foram localizados serviços/telas consumidores de negócio. São **ORPHAN técnico/latente**, distintos de “resource público sem menu”. Se ativados, pertencem ao detalhe de Fornecedor/Produto, não a novos grupos. Não confundir o campo textual/composição do produto com uso da tabela interna.
+**Contrato interno sem consumidor funcional localizado:** `fornecedor_contatos` aparece na definição/armazenamento e na matriz de isolamento, mas a busca atual não localizou consumidor de negócio nem rota pública própria. É candidato **ORPHAN técnico/latente**, não uma autorização para apagar tabela ou dados; confirmar uso por formulário genérico e registros existentes antes de decidir. `produto_composicao` foi removido desta classificação: `server/src/producaoCapacidade.ts` e `server/test/producao-capacidade-mrp.test.ts` usam a tabela no cálculo MRP/BOM multinível.
 
 **Ausência de menu legítima, não órfão:** tabelas de itens/eventos/saldos de insumos, sessions/tokens/assinaturas, projeção analítica, APIs de cron/Swagger/status/notificações/socket/backup e os 12 destinos frontend adicionais. Os 5 recursos públicos sem `module.resource` direto são empresas, estoques, inventarios (páginas dedicadas), estoque_insumos e movimentacoes_insumos (subdomínio por fluxos). O script de menu não deve transformá-los todos em listagens principais.
 

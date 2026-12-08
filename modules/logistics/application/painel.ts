@@ -14,7 +14,7 @@
 // ============================================================================
 import { getStore } from '../../../server/src/services';
 import { getResource } from '../../../server/src/resources';
-import { round2, somaMoeda } from '../../../server/src/utils';
+import { round2, somaMoeda } from '../../../packages/domain/src/numeros';
 import { carriers } from '../providers/contract';
 import { obterConfigCarrier } from '../infrastructure/config';
 import { listarEntregas, contarEntregas } from '../infrastructure/webhookInbox';

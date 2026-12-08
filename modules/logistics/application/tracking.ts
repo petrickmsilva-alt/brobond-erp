@@ -20,7 +20,7 @@
 import { createHash } from 'node:crypto';
 import { getStore } from '../../../server/src/services';
 import { getResource } from '../../../server/src/resources';
-import { round2 } from '../../../server/src/utils';
+import { round2 } from '../../../packages/domain/src/numeros';
 import { normalizarStatus } from '../domain/status';
 import { podeAvancar, ehStatusLogistico, type StatusLogistico } from '../domain/contract';
 import type { EventoRastreioBruto } from '../providers/contract';

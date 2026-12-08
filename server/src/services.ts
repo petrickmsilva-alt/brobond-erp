@@ -89,6 +89,7 @@ export function getStore(): Store {
 /** Converte qualquer erro em HttpError legível para o cliente. */
 export function toHttpError(e: any, r?: Resource): HttpError {
   if (e instanceof HttpError) return e;
+  if (e?.type === 'entity.parse.failed') return new HttpError(400, 'JSON inválido no corpo da requisição');
   const pg = translatePgError(e, r);
   if (pg) return pg;
   if (e?.message === 'NO_DB') return new HttpError(503, 'Banco de dados indisponível.');

@@ -23,7 +23,7 @@
 // DESABILITADOS: sem credencial devolvem `nao_configurado` e o painel mostra
 // exatamente o que falta. NÃO são simulados como integração real.
 // ============================================================================
-import { round2 } from '../../../server/src/utils';
+import { round2 } from '../../../packages/domain/src/numeros';
 import {
   criarMelhorEnvio,
   criarCorreios,

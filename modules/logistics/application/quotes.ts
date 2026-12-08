@@ -14,7 +14,7 @@
 // frete enviado pelo navegador NUNCA é confiado: a cotação é revalidada.
 // ============================================================================
 import { getStore } from '../../../server/src/services';
-import { round2 } from '../../../server/src/utils';
+import { round2 } from '../../../packages/domain/src/numeros';
 import {
   cepValido,
   cepNormalizado,

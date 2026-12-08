@@ -18,7 +18,7 @@
 // ============================================================================
 import { getStore } from '../../../server/src/services';
 import { getResource } from '../../../server/src/resources';
-import { round2 } from '../../../server/src/utils';
+import { round2 } from '../../../packages/domain/src/numeros';
 import { podeAvancar, ehStatusLogistico, type StatusLogistico, type StoreKey, type VolumeFrete } from '../domain/contract';
 import { validarVolumes } from '../domain/contract';
 import { carrier, CARRIER_NULO, type CarrierAdapter } from '../providers/contract';
