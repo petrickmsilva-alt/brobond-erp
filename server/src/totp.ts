@@ -54,16 +54,22 @@ export function codigoTOTP(segredoBase32: string, tempoSegundos: number = Math.f
   return String(bin % 10 ** TOTP_DIGITOS).padStart(TOTP_DIGITOS, '0');
 }
 
+/** Retorna o contador RFC 6238 aceito, priorizando o passo mais recente. */
+export function passoTOTPValido(segredoBase32: string, codigo: unknown, janela = 1): number | null {
+  const alvo = String(codigo ?? '').replace(/\D/g, '');
+  if (alvo.length !== TOTP_DIGITOS) return null;
+  const passoAtual = Math.floor(Date.now() / 1000 / TOTP_PERIODO);
+  for (let deslocamento = janela; deslocamento >= -janela; deslocamento--) {
+    const passo = passoAtual + deslocamento;
+    const esperado = codigoTOTP(segredoBase32, passo * TOTP_PERIODO);
+    if (esperado.length === alvo.length && timingSafeEqual(Buffer.from(esperado), Buffer.from(alvo))) return passo;
+  }
+  return null;
+}
+
 /** Verifica o código com janela de tolerância (±1 passo = ±30 s). */
 export function verificarTOTP(segredoBase32: string, codigo: unknown, janela = 1): boolean {
-  const alvo = String(codigo ?? '').replace(/\D/g, '');
-  if (alvo.length !== TOTP_DIGITOS) return false;
-  const agora = Math.floor(Date.now() / 1000);
-  for (let i = -janela; i <= janela; i++) {
-    const esperado = codigoTOTP(segredoBase32, agora + i * TOTP_PERIODO);
-    if (esperado.length === alvo.length && timingSafeEqual(Buffer.from(esperado), Buffer.from(alvo))) return true;
-  }
-  return false;
+  return passoTOTPValido(segredoBase32, codigo, janela) !== null;
 }
 
 /** Segredo novo (160 bits, Base32 — o formato que os apps autenticadores esperam). */
