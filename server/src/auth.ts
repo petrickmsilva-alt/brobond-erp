@@ -619,10 +619,16 @@ async function registrarFalhaUsuario(row: Row, ip: string): Promise<void> {
       patch.motivo_bloqueio = `Bloqueio automático: ${falhas} tentativas incorretas seguidas`;
       patch.token_versao = Number(row.token_versao || 0) + 1;
     }
-    await store.update(RESOURCES.usuarios, Number(row.id), patch);
     if (falhas >= USER_LOCK_MAX) {
       const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
-      await revogarTudoDoUsuario(Number(row.id));
+      await store.transaction(async (tx) => {
+        await store.update(RESOURCES.usuarios, Number(row.id), patch, tx);
+        await revogarTudoDoUsuario(Number(row.id), tx);
+      });
+    } else {
+      await store.update(RESOURCES.usuarios, Number(row.id), patch);
+    }
+    if (falhas >= USER_LOCK_MAX) {
       await store
         .audit({
           usuario_id: Number(row.id),
