@@ -89,7 +89,11 @@
   },
   "overrides": {
     "exceljs": {
-      "uuid": "11.1.1"
+      "uuid": "11.1.1",
+      "unzipper": "0.12.5"
+    },
+    "archiver-utils": {
+      "glob": "14.0.6"
     },
     "workbox-build": {
       "glob": "14.0.6"
