@@ -279,7 +279,9 @@ export async function ensureAdmin(): Promise<void> {
 
 export async function login(req: Request, res: Response) {
   const email = normalizeEmail(req.body?.email);
-  const password = String(req.body?.password ?? '').trim();
+  // Senha é credencial opaca: não normalizar espaços nem qualquer caractere.
+  // E-mail continua normalizado separadamente.
+  const password = String(req.body?.password ?? '');
 
   if (!email || !password) {
     return res.status(400).json({ error: 'E-mail e senha são obrigatórios' });
@@ -349,8 +351,13 @@ export async function login(req: Request, res: Response) {
         } catch { /* indiferente */ }
       }
 
-      // Migração gradual: hash bcrypt válido → regrava em Argon2id (transparente).
-      if (verificacao.rehash || !hashAtualizado(row.senha_hash)) {
+      // Bcrypt considera no máximo 72 bytes UTF-8. Não migrar automaticamente
+      // entradas nesse limite: os bytes excedentes podem não ter sido verificados.
+      // Hashes Argon2id antigos continuam elegíveis à atualização de parâmetros.
+      const migracaoSegura = verificacao.rehash
+        ? Buffer.byteLength(password, 'utf8') < 72
+        : !hashAtualizado(row.senha_hash);
+      if (migracaoSegura) {
         try {
           await store.update((await import('./resources')).RESOURCES.usuarios, user.id, { senha_hash: await hashPassword(password) });
           await store
@@ -399,7 +406,8 @@ export async function login(req: Request, res: Response) {
   // Acesso de emergência: banco indisponível e credenciais do administrador
   // configuradas nas variáveis de ambiente (sessão de 1 h, sem MFA — o banco
   // está fora; token carrega id 0 e não permite ações de escrita sensíveis).
-  if (lookupFailed && emergencyLoginPermitido(req) && ADMIN_PASSWORD && email === ADMIN_EMAIL && senhasIguais(password, ADMIN_PASSWORD)) {
+  // ADMIN_PASSWORD é normalizada na configuração; trim restrito ao fallback emergencial.
+  if (lookupFailed && emergencyLoginPermitido(req) && ADMIN_PASSWORD && email === ADMIN_EMAIL && senhasIguais(password.trim(), ADMIN_PASSWORD)) {
     const user: AuthUser = { id: 0, name: 'Administrador', email, perfil: 'admin' };
     console.warn('⚠️  Login de emergência do administrador (banco indisponível).');
     return res.json({ token: signToken(user, { expiresIn: '1h' }), user });
