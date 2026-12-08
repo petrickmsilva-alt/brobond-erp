@@ -54,7 +54,8 @@ Os bounded contexts **reusam** a infraestrutura do ERP em vez de reimplementá-l
 
 | Origem | Destino | O que reusa |
 |---|---|---|
-| `modules/logistics/infrastructure/*` | `server/src/{services,resources,store,empresa,errors,utils}` | `getStore`, `getResource`, `EMPRESA_PADRAO`, `HttpError`, `round2` |
+| `modules/logistics/infrastructure/*` | `server/src/{services,resources,store,empresa,errors,utils}` | `getStore`, `getResource`, `EMPRESA_PADRAO`, `HttpError` |
+| `modules/logistics/domain/rules.ts` | `packages/domain/src/numeros.ts` | `round2` (regra pura canônica; sem dependência do servidor) |
 | `modules/logistics/infrastructure/config.ts` | `server/src/{segredos,configuracoes,logistica}` | cifra AES-256-GCM + config |
 | `modules/logistics/infrastructure/webhookInbox.ts` | `server/src/commerce/outbox` | `enfileirarOutbox` |
 | `modules/payments/*` | `server/src/{services,store,resources,errors}` | store + tipos |
