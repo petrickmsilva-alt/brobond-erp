@@ -168,6 +168,7 @@ void verificarCadeiaOperacao;
 test('OAuth: access token é invalidado por bloqueio, expiração da conta e mudança de versão', async () => {
   const u = await usuario();
   const e = await empresa();
+  await store.update(RESOURCES.usuarios, u, { empresa_id: e });
   const token = await emitirAccessToken({ usuarioId: u, empresaId: e, clientId: 'c-state', scopes: [SCOPES.workflowRead] });
   assert.equal((await validarAccessToken(token.token)).ok, true);
   await store.update(RESOURCES.usuarios, u, { bloqueio_manual: true, token_versao: 1 });
@@ -181,6 +182,7 @@ test('OAuth: refresh token não pode renovar credenciais de conta bloqueada ou i
   const { emitirRefreshToken, trocarRefreshToken } = await import('../../modules/operational-control/oauth/tokens');
   const u = await usuario();
   const e = await empresa();
+  await store.update(RESOURCES.usuarios, u, { empresa_id: e });
   const refresh = await emitirRefreshToken({ usuarioId: u, empresaId: e, clientId: 'c-refresh-state', scopes: [SCOPES.workflowRead] });
   await store.update(RESOURCES.usuarios, u, { bloqueio_manual: true });
   await assert.rejects(() => trocarRefreshToken(refresh.token, 'c-refresh-state'));
