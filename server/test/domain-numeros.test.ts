@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { round2 as round2Domain } from '../../packages/domain/src/numeros.js';
+import { round2 as round2Domain } from '../../packages/domain/src/numeros';
 import { round2 as round2Server } from '../src/utils';
 
 test('server reexports the canonical pure domain round2 implementation', () => {
