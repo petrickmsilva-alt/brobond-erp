@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { HttpError } from '../../../../server/src/errors';
-import { round2 } from '../../../../server/src/utils';
+import { round2 } from '../../../../packages/domain/src/numeros';
 import type {
   GatewayContext,
   CobrancaInput,
