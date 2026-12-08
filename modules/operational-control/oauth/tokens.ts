@@ -134,7 +134,7 @@ export async function emitirRefreshToken(dados: {
 /** Estado da conta é autoridade para todos os consumidores OAuth (Control Plane e MCP). */
 function usuarioOAuthElegivel(usuario: Row | null): usuario is Row {
   if (!usuario || usuario.ativo === false || usuario.trocar_senha === true) return false;
-  if (!usuario.senha_hash || !usuario.senha_definida_em || usuario.bloqueio_manual === true) return false;
+  if (!usuario.senha_hash || usuario.bloqueio_manual === true) return false;
   if (usuario.bloqueado_ate) {
     const bloqueadoAte = new Date(String(usuario.bloqueado_ate)).getTime();
     if (!Number.isFinite(bloqueadoAte) || bloqueadoAte > Date.now()) return false;
