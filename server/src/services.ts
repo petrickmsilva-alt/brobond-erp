@@ -2394,7 +2394,7 @@ async function aplicarEfeitosUsuario(before: Row, row: Row, data: Payload, actor
       tx
     );
   }
-  if (desativou || reativou || perfilMudou) invalidateUserCache(id);
+  if (desativou || reativou || perfilMudou || estadoSegurancaMudou) invalidateUserCache(id);
 }
 
 
