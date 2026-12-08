@@ -10064,7 +10064,7 @@ BEGIN
 
   IF referencias_invalidas > 0 THEN
     RAISE NOTICE
-      'WMS 0136: encontradas % referências históricas ausentes ou pertencentes a outra empresa. Nenhuma linha será reatribuída ou apagada; as FKs NOT VALID protegerão novas gravações e a validação histórica ficará pendente de reconciliação explícita.',
+      'WMS 0136: encontradas % referências históricas ausentes ou pertencentes a outra empresa. Nenhuma linha será reatribuída ou apagada; as FKs protegem novas gravações e a validação histórica 0139 falhará se restar vínculo inválido.',
       referencias_invalidas;
   END IF;
 END
