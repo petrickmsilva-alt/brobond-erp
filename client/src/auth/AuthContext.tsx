@@ -113,6 +113,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   function logout() {
+    // Inicia a revogação persistente antes de limpar o token local. keepalive
+    // permite que o POST continue durante a navegação para a tela de login.
+    const token = getToken();
+    if (token) {
+      void api.post('/auth/logout', {}, { keepalive: true }).catch(() => undefined);
+    }
     clearToken();
     setUser(null);
     setMeta(null);

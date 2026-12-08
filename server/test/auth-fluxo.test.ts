@@ -367,6 +367,41 @@ describe('Sessões com invalidação por dispositivo', () => {
     assert.equal(capturada.code(), 401, 'token com sessão revogada cai na hora');
   });
 
+  test('revogação persistida por outra instância derruba token mesmo com cache local aquecido', async () => {
+    const { login, requireAuth, verifyToken } = await import('../src/auth');
+    const { hashPassword } = await import('../src/password');
+    const row = await criarUsuario({});
+    await getStore().update(RESOURCES.usuarios, Number(row.id), { senha_hash: await hashPassword('CacheSessao#2026') });
+
+    const loginRes = mockRes();
+    await login(mockReq(null, { email: row.email, password: 'CacheSessao#2026' }), loginRes.res);
+    const token = loginRes.payload().token;
+    const payload = verifyToken(token);
+    assert.ok(payload?.sid);
+
+    // Primeira requisição aquece o cache de usuário deste processo.
+    let passou = false;
+    await requireAuth(
+      mockReq(null, {}, {}, '203.0.113.20', { authorization: `Bearer ${token}` }),
+      mockRes().res,
+      () => { passou = true; }
+    );
+    assert.equal(passou, true);
+
+    // Simula revogação por outra instância: altera PostgreSQL/MemStore sem
+    // chamar invalidateUserCache neste processo.
+    assert.equal(await getStore().revogarSessao(String(payload!.sid)), true);
+
+    passou = false;
+    const depois = mockRes();
+    await requireAuth(
+      mockReq(null, {}, {}, '203.0.113.20', { authorization: `Bearer ${token}` }),
+      depois.res,
+      () => { passou = true; }
+    );
+    assert.equal(depois.code(), 401, 'sid revogado deve cair mesmo com userCache ainda válido');
+  });
+
   test('token antigo SEM sid (pré-sessões) é recusado', async () => {
     const { signToken, requireAuth } = await import('../src/auth');
     const tokenLegado = signToken({ id: 1, name: 'X', email: 'x@x.com', perfil: 'admin' });
