@@ -68,8 +68,10 @@ function base32Decode(s) {
   return Buffer.from(bytes);
 }
 
-function totp(segredo) {
-  const contador = Math.floor(Date.now() / 1000 / 30);
+function totp(segredo, deslocamentoPassos = 0) {
+  // O smoke executa dois logins consecutivos. Com proteção anti-replay, cada
+  // autenticação precisa consumir um passo RFC 6238 diferente.
+  const contador = Math.floor(Date.now() / 1000 / 30) + deslocamentoPassos;
   const buf = Buffer.alloc(8);
   buf.writeBigUInt64BE(BigInt(contador));
   const h = createHmac('sha1', base32Decode(segredo)).update(buf).digest();
@@ -103,7 +105,7 @@ const troca = await req('POST', '/auth/change-password', { senha_atual: SENHA_IN
 check('POST /auth/change-password', troca.status === 200, `status ${troca.status} ${msg(troca.json)}`);
 
 const login2 = await req('POST', '/auth/login', { email: EMAIL, password: SENHA_NOVA }, null);
-const mfa2 = await req('POST', '/auth/login/mfa', { mfa_ticket: login2.json?.mfa_ticket, codigo: totp(segredo) }, null);
+const mfa2 = await req('POST', '/auth/login/mfa', { mfa_ticket: login2.json?.mfa_ticket, codigo: totp(segredo, 1) }, null);
 token = mfa2.json?.token;
 check('relogin com senha definitiva + MFA', !!token, `status ${mfa2.status}`);
 
