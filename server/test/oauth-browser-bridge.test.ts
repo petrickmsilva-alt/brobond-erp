@@ -91,6 +91,8 @@ async function criarSessaoErp(opts: {
     email,
     perfil: opts.perfil ?? 'admin',
     ativo: true,
+    senha_hash: 'fixture-hash',
+    senha_definida_em: new Date().toISOString(),
     trocar_senha: opts.trocarSenha === true,
     empresa_id: empresaId,
   });

@@ -39,7 +39,7 @@ async function empresa(): Promise<number> {
 }
 async function usuario(): Promise<number> {
   seq++;
-  const r = await store.insert(RESOURCES.usuarios, { nome: `H ${seq}`, email: `h-${seq}-${Date.now()}@b.test`, perfil: 'admin', ativo: true });
+  const r = await store.insert(RESOURCES.usuarios, { nome: `H ${seq}`, email: `h-${seq}-${Date.now()}@b.test`, perfil: 'admin', ativo: true, senha_hash: 'fixture-hash', senha_definida_em: new Date().toISOString() });
   return Number(r.id);
 }
 
@@ -138,6 +138,7 @@ test('F6: cliente público continua trocando sem segredo (nenhuma credencial exi
 test('F7: MemStore NÃO garante unicidade de idempotência (a autoridade é o índice UNIQUE do PostgreSQL)', async () => {
   const e = await empresa();
   const u = await usuario();
+  await store.update(RESOURCES.usuarios, u, { empresa_id: e });
   const chave = `k-${Date.now()}`;
   // Duas inserções cruas com a MESMA (empresa_id, idempotency_key): o MemStore
   // aceita as duas. No PostgreSQL o índice `uq_operational_operations_idempotencia`
@@ -155,6 +156,7 @@ test('F7: MemStore NÃO garante unicidade de idempotência (a autoridade é o í
 test('revogação: após revogarTudoDoUsuario, o access token deixa de validar (401)', async () => {
   const e = await empresa();
   const u = await usuario();
+  await store.update(RESOURCES.usuarios, u, { empresa_id: e });
   const { token } = await emitirAccessToken({ usuarioId: u, empresaId: e, clientId: 'c', scopes: [SCOPES.workflowRead] });
   assert.equal((await validarAccessToken(token)).ok, true);
   await revogarTudoDoUsuario(u);
@@ -163,3 +165,45 @@ test('revogação: após revogarTudoDoUsuario, o access token deixa de validar (
 
 // Silencia a varredura ociosa de cadeia (o helper existe para o teste acima).
 void verificarCadeiaOperacao;
+
+
+test('OAuth: access token é invalidado por bloqueio, expiração da conta e mudança de versão', async () => {
+  const u = await usuario();
+  const e = await empresa();
+  await store.update(RESOURCES.usuarios, u, { empresa_id: e });
+  const token = await emitirAccessToken({ usuarioId: u, empresaId: e, clientId: 'c-state', scopes: [SCOPES.workflowRead] });
+  assert.equal((await validarAccessToken(token.token)).ok, true);
+  await store.update(RESOURCES.usuarios, u, { bloqueio_manual: true, token_versao: 1 });
+  assert.equal((await validarAccessToken(token.token)).ok, false, 'bloqueio deve negar access token imediatamente');
+  await store.update(RESOURCES.usuarios, u, { bloqueio_manual: false });
+  assert.equal((await validarAccessToken(token.token)).ok, false, 'reativação não pode ressuscitar token de versão anterior');
+  await store.update(RESOURCES.usuarios, u, { acesso_expira_em: new Date(Date.now() - 1000).toISOString() });
+  const tokenExpiracao = await emitirAccessToken({ usuarioId: u, empresaId: e, clientId: 'c-state', scopes: [SCOPES.workflowRead] }).catch(() => null);
+  assert.equal(tokenExpiracao, null, 'conta com acesso expirado não pode emitir token');
+});
+
+test('OAuth: refresh token não pode renovar credenciais de conta bloqueada ou inativa', async () => {
+  const { emitirRefreshToken, trocarRefreshToken } = await import('../../modules/operational-control/oauth/tokens');
+  const u = await usuario();
+  const e = await empresa();
+  await store.update(RESOURCES.usuarios, u, { empresa_id: e });
+  const refresh = await emitirRefreshToken({ usuarioId: u, empresaId: e, clientId: 'c-refresh-state', scopes: [SCOPES.workflowRead] });
+  await store.update(RESOURCES.usuarios, u, { bloqueio_manual: true });
+  await assert.rejects(() => trocarRefreshToken(refresh.token, 'c-refresh-state'));
+  const rows = await store.list(R_OAUTH_TOKENS, { page: 1, pageSize: 20, filter: { usuario_id: u } });
+  assert.ok(rows.rows.some((r) => r.tipo === 'refresh' && r.revoked_at), 'refresh recusado deve ser revogado');
+});
+
+
+test('OAuth: revogação global encerra access e refresh tokens da conta', async () => {
+  const { emitirRefreshToken, trocarRefreshToken, revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
+  const u = await usuario();
+  const e = await empresa();
+  await store.update(RESOURCES.usuarios, u, { empresa_id: e });
+  const access = await emitirAccessToken({ usuarioId: u, empresaId: e, clientId: 'c-global-revoke', scopes: [SCOPES.workflowRead] });
+  const refresh = await emitirRefreshToken({ usuarioId: u, empresaId: e, clientId: 'c-global-revoke', scopes: [SCOPES.workflowRead] });
+  const revogados = await revogarTudoDoUsuario(u);
+  assert.equal(revogados, 2, 'access e refresh precisam ser revogados em conjunto');
+  assert.equal((await validarAccessToken(access.token)).ok, false);
+  await assert.rejects(() => trocarRefreshToken(refresh.token, 'c-global-revoke'));
+});

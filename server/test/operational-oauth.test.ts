@@ -34,7 +34,7 @@ const VERIFIER = 'verifier-de-teste-com-43-caracteres-ou-mais-abcdefghij';
 let seq = 0;
 async function usuario(): Promise<number> {
   seq++;
-  const row = await getStore().insert(RESOURCES.usuarios, { nome: `OAuth ${seq}`, email: `oauth-${seq}-${Date.now()}@brobond.test`, perfil: 'admin', ativo: true });
+  const row = await getStore().insert(RESOURCES.usuarios, { nome: `OAuth ${seq}`, email: `oauth-${seq}-${Date.now()}@brobond.test`, perfil: 'admin', ativo: true, senha_hash: 'fixture-hash', senha_definida_em: new Date().toISOString() });
   return Number(row.id);
 }
 async function empresa(): Promise<number> {
@@ -103,6 +103,7 @@ test('PKCE: challenge = base64url(SHA-256(verifier)) e a conferência recusa ver
 test('PKCE: challenge curta (não-S256) é recusada na criação do código', async () => {
   const uid = await usuario();
   const eid = await empresa();
+  await getStore().insert(RESOURCES.usuario_empresas, { usuario_id: uid, empresa_id: eid });
   await assert.rejects(
     () => criarCodigo({ clientId: CLIENTE, usuarioId: uid, empresaId: eid, perfil: 'admin', redirectUri: REDIRECT, scope: SCOPES.githubRead, codeChallenge: 'curto' }),
     /PKCE/i
@@ -115,6 +116,7 @@ test('PKCE: challenge curta (não-S256) é recusada na criação do código', as
 test('código: troca válida consome; reutilizar o mesmo código é CONFLITO', async () => {
   const uid = await usuario();
   const eid = await empresa();
+  await getStore().insert(RESOURCES.usuario_empresas, { usuario_id: uid, empresa_id: eid });
   const codigo = await criarCodigo({ clientId: CLIENTE, usuarioId: uid, empresaId: eid, perfil: 'admin', redirectUri: REDIRECT, scope: `${SCOPES.githubRead} ${SCOPES.workflowRead}`, codeChallenge: derivarChallenge(VERIFIER) });
 
   const consumido = await consumirCodigo(codigo, CLIENTE, REDIRECT, VERIFIER);
@@ -128,6 +130,7 @@ test('código: troca válida consome; reutilizar o mesmo código é CONFLITO', a
 test('código: verifier errado, cliente errado e redirect divergente são recusados', async () => {
   const uid = await usuario();
   const eid = await empresa();
+  await getStore().insert(RESOURCES.usuario_empresas, { usuario_id: uid, empresa_id: eid });
   const novo = () => criarCodigo({ clientId: CLIENTE, usuarioId: uid, empresaId: eid, perfil: 'admin', redirectUri: REDIRECT, scope: SCOPES.auditRead, codeChallenge: derivarChallenge(VERIFIER) });
 
   await assert.rejects(async () => consumirCodigo(await novo(), CLIENTE, REDIRECT, 'verifier-errado-mas-com-tamanho-suficiente-xxxxxxxx'), /PKCE/i);
@@ -153,6 +156,7 @@ test('cliente: redirect_uri só passa por IGUALDADE EXATA e escopo pedido é sub
 test('access token: RS256 válido é aceito; token de outro audience é recusado', async () => {
   const uid = await usuario();
   const eid = await empresa();
+  await getStore().insert(RESOURCES.usuario_empresas, { usuario_id: uid, empresa_id: eid });
   const { token } = await emitirAccessToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes: [SCOPES.githubRead] });
 
   const ok = await validarAccessToken(token);
@@ -173,6 +177,7 @@ test('access token: RS256 válido é aceito; token de outro audience é recusado
 test('revogação: um cliente não revoga tokens pertencentes a outro cliente', async () => {
   const uid = await usuario();
   const eid = await empresa();
+  await getStore().insert(RESOURCES.usuario_empresas, { usuario_id: uid, empresa_id: eid });
   const emitido = await emitirAccessToken({
     usuarioId: uid,
     empresaId: eid,
@@ -189,6 +194,7 @@ test('revogação: um cliente não revoga tokens pertencentes a outro cliente', 
 test('access token: expirado e revogado são recusados', async () => {
   const uid = await usuario();
   const eid = await empresa();
+  await getStore().insert(RESOURCES.usuario_empresas, { usuario_id: uid, empresa_id: eid });
   const { token, jti } = await emitirAccessToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes: [SCOPES.auditRead] });
   assert.ok(TTL_ACCESS_S > 0 && TTL_ACCESS_S <= 3600, 'o access token é curto (≤ 1h)');
 
@@ -210,6 +216,7 @@ test('access token: expirado e revogado são recusados', async () => {
 test('refresh concorrente: somente uma requisição consome o token', async () => {
   const uid = await usuario();
   const eid = await empresa();
+  await getStore().insert(RESOURCES.usuario_empresas, { usuario_id: uid, empresa_id: eid });
   const refresh = await emitirRefreshToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes: [SCOPES.githubRead] });
 
   const resultados = await Promise.allSettled([
@@ -240,6 +247,7 @@ test('refresh concorrente: somente uma requisição consome o token', async () =
 test('refresh: reutilização do token anterior revoga toda a família derivada', async () => {
   const uid = await usuario();
   const eid = await empresa();
+  await getStore().insert(RESOURCES.usuario_empresas, { usuario_id: uid, empresa_id: eid });
   const refreshInicial = await emitirRefreshToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes: [SCOPES.githubRead] });
 
   const par1 = await trocarRefreshToken(refreshInicial.token, CLIENTE);

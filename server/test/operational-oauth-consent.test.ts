@@ -24,7 +24,7 @@ const scopeB = 'brobond:audit:read';
 const verifier = 'verifier-de-regressao-com-mais-de-43-caracteres-12345';
 
 async function session(empresaId: number) {
-  const row = await store.insert(RESOURCES.usuarios, { nome: 'Consent test', email: `${randomUUID()}@brobond.test`, perfil: 'admin', ativo: true, empresa_id: empresaId });
+  const row = await store.insert(RESOURCES.usuarios, { nome: 'Consent test', email: `${randomUUID()}@brobond.test`, perfil: 'admin', ativo: true, empresa_id: empresaId, senha_hash: 'fixture-hash', senha_definida_em: new Date().toISOString() });
   await store.insert(RESOURCES.usuario_empresas, { usuario_id: row.id, empresa_id: empresaId });
   const sid = randomUUID();
   await store.criarSessao({ id: sid, usuario_id: Number(row.id), expira_em: new Date(Date.now() + 3600000).toISOString(), ip: null, user_agent: null });

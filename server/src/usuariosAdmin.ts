@@ -29,6 +29,7 @@ import { obterPolitica, validarSenhaUsuario, vencimentoSenha } from './politicaS
 import { enviarArquivo, type ColunaExport } from './export';
 import { diaISO } from './utils';
 import { exigirPreservarAdministradoresGlobais, administradorElegivelParaContinuidade } from './usuarioTenant';
+import { revogarTudoDoUsuario } from '../../modules/operational-control/oauth/tokens';
 
 const CONVITE_TTL_HORAS = Number(process.env.INVITE_TTL_HOURS) || 48;
 
@@ -167,14 +168,17 @@ export async function aceitarConvite(req: Request, res: Response) {
   const erro = await validarSenhaUsuario(senha, { email: String(row.email) }, true);
   if (erro) throw new HttpError(400, erro, { senha: erro });
   const versao = Number(row.token_versao || 0) + 1;
-  await store.update(RESOURCES.usuarios, Number(row.id), {
-    senha_hash: await hashPassword(senha),
-    convite_token_hash: null,
-    convite_expira_em: null,
-    trocar_senha: false,
-    senha_provisoria: false,
-    senha_definida_em: new Date().toISOString(),
-    token_versao: versao,
+  await store.transaction(async (tx) => {
+    await store.update(RESOURCES.usuarios, Number(row.id), {
+      senha_hash: await hashPassword(senha),
+      convite_token_hash: null,
+      convite_expira_em: null,
+      trocar_senha: false,
+      senha_provisoria: false,
+      senha_definida_em: new Date().toISOString(),
+      token_versao: versao,
+    }, tx);
+    await revogarTudoDoUsuario(Number(row.id), tx);
   });
   await revogarTodas(Number(row.id));
   await store
@@ -226,14 +230,17 @@ export async function senhaTemporaria(req: Request, res: Response) {
 
   const senha = gerarSenhaTemporaria();
   const versao = Number(row.token_versao || 0) + 1;
-  await store.update(RESOURCES.usuarios, Number(row.id), {
-    senha_hash: await hashPassword(senha),
-    trocar_senha: true,
-    senha_provisoria: true,
-    senha_definida_em: new Date().toISOString(),
-    convite_token_hash: null,
-    convite_expira_em: null,
-    token_versao: versao,
+  await store.transaction(async (tx) => {
+    await store.update(RESOURCES.usuarios, Number(row.id), {
+      senha_hash: await hashPassword(senha),
+      trocar_senha: true,
+      senha_provisoria: true,
+      senha_definida_em: new Date().toISOString(),
+      convite_token_hash: null,
+      convite_expira_em: null,
+      token_versao: versao,
+    }, tx);
+    await revogarTudoDoUsuario(Number(row.id), tx);
   });
   const sessoes = await revogarTodas(Number(row.id));
   await store.audit({
@@ -663,6 +670,7 @@ export async function desativarUsuario(req: Request, res: Response) {
       if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
     }
     await store.update(RESOURCES.usuarios, id, patchDesativacao, tx);
+    await revogarTudoDoUsuario(id, tx);
   });
   const sessoes = await revogarTodas(id);
   await store.audit({
@@ -788,7 +796,7 @@ export async function bloquearUsuario(req: Request, res: Response) {
     throw new HttpError(400, 'Duração inválida: informe de 1 minuto a 30 dias, ou vazio para bloqueio sem prazo.', { duracao_minutos: 'Valor inválido' });
   }
 
-  const patch: Record<string, unknown> = { motivo_bloqueio: motivo };
+  const patch: Record<string, unknown> = { motivo_bloqueio: motivo, token_versao: Number(row.token_versao || 0) + 1 };
   if (duracao === null) patch.bloqueio_manual = true;
   else patch.bloqueado_ate = new Date(Date.now() + duracao * 60_000).toISOString();
   const prazo = duracao === null ? 'sem prazo (até desbloqueio manual)' : `por ${duracao >= 1440 ? `${Math.round(duracao / 1440)} dia(s)` : duracao >= 60 ? `${Math.round(duracao / 60)} hora(s)` : `${duracao} minuto(s)`}`;
@@ -800,6 +808,7 @@ export async function bloquearUsuario(req: Request, res: Response) {
       if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
     }
     await store.update(RESOURCES.usuarios, id, patch, tx);
+    await revogarTudoDoUsuario(id, tx);
     await store.audit({
       usuario_id: actor.id,
       usuario: actor.name,
@@ -832,9 +841,13 @@ export async function encerrarSessoesUsuario(req: Request, res: Response) {
   await exigirAdminSobreUsuario(actor, row);
   if (Number(row.id) === Number(actor.id)) throw new HttpError(400, 'Para a sua própria conta, use Configurações → Sessões e dispositivos.');
 
-  const sessoes = await revogarTodas(id);
   const versao = Number(row.token_versao || 0) + 1;
-  await store.update(RESOURCES.usuarios, id, { token_versao: versao });
+  const sessoes = await store.transaction(async (tx) => {
+    const encerradas = await revogarTodas(id, undefined, tx);
+    await revogarTudoDoUsuario(id, tx);
+    await store.update(RESOURCES.usuarios, id, { token_versao: versao }, tx);
+    return encerradas;
+  });
   await store.audit({
     usuario_id: actor.id,
     usuario: actor.name,
@@ -865,7 +878,10 @@ export async function forcarTrocaSenha(req: Request, res: Response) {
   if (!row.senha_definida_em) throw new HttpError(409, 'Convite pendente: reenvie o convite em vez de forçar a troca.');
   if (row.trocar_senha === true) throw new HttpError(400, 'A troca de senha já está marcada para este usuário.');
 
-  await store.update(RESOURCES.usuarios, id, { trocar_senha: true });
+  await store.transaction(async (tx) => {
+    await store.update(RESOURCES.usuarios, id, { trocar_senha: true, token_versao: Number(row.token_versao || 0) + 1 }, tx);
+    await revogarTudoDoUsuario(id, tx);
+  });
   await store.audit({
     usuario_id: actor.id,
     usuario: actor.name,
@@ -923,8 +939,12 @@ export async function resetarMfaUsuario(req: Request, res: Response) {
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
   await exigirAdminSobreUsuario(actor, row);
   if (!row.mfa_ativado_em && !row.mfa_secret) throw new HttpError(400, 'Este usuário não possui MFA configurado.');
-  await store.update(RESOURCES.usuarios, Number(row.id), { mfa_secret: null, mfa_ativado_em: null, mfa_backup_hashes: null });
-  const sessoes = await revogarTodas(Number(row.id));
+  const sessoes = await store.transaction(async (tx) => {
+    await store.update(RESOURCES.usuarios, Number(row.id), { mfa_secret: null, mfa_ativado_em: null, mfa_backup_hashes: null }, tx);
+    const encerradas = await revogarTodas(Number(row.id), undefined, tx);
+    await revogarTudoDoUsuario(Number(row.id), tx);
+    return encerradas;
+  });
   await store.audit({
     usuario_id: actor.id,
     usuario: actor.name,
