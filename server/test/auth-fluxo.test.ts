@@ -402,6 +402,22 @@ describe('Sessões com invalidação por dispositivo', () => {
     assert.equal(depois.code(), 401, 'sid revogado deve cair mesmo com userCache ainda válido');
   });
 
+  test('login preserva espaços no início e no fim da senha', async () => {
+    const { login } = await import('../src/auth');
+    const { hashPassword } = await import('../src/password');
+    const row = await criarUsuario({ perfil: 'operador' });
+    const senhaExata = '  SenhaValida#123  ';
+    await getStore().update(RESOURCES.usuarios, Number(row.id), { senha_hash: await hashPassword(senhaExata) });
+
+    const exata = mockRes();
+    await login(mockReq(null, { email: row.email, password: senhaExata }), exata.res);
+    assert.equal(exata.code(), 200, 'a senha deve ser validada sem trim');
+
+    const aparada = mockRes();
+    await login(mockReq(null, { email: row.email, password: senhaExata.trim() }), aparada.res);
+    assert.equal(aparada.code(), 401, 'remover espaços altera a credencial e deve falhar');
+  });
+
   test('token antigo SEM sid (pré-sessões) é recusado', async () => {
     const { signToken, requireAuth } = await import('../src/auth');
     const tokenLegado = signToken({ id: 1, name: 'X', email: 'x@x.com', perfil: 'admin' });
