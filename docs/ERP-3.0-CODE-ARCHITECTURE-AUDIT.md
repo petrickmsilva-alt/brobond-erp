@@ -83,7 +83,7 @@ A busca de imports encontrou **53 arquivos** nos módulos de pagamentos, logíst
 - `modules/logistics`: 17 arquivos;
 - `modules/operational-control`: 22 arquivos.
 
-Os imports abrangem autenticação, autorização, store, recursos, configuração, criptografia, logging e utilitários. Parte disso é integração de infraestrutura esperada no monólito, mas a dependência concreta de `server/src` reduz a autonomia dos módulos. Um exemplo mais sensível à direção de camadas é `modules/logistics/domain/rules.ts` importando `round2` de `server/src/utils.ts`.
+Os imports abrangem autenticação, autorização, store, recursos, configuração, criptografia, logging e utilitários. Parte disso é integração de infraestrutura esperada no monólito, mas a dependência concreta de `server/src` reduz a autonomia dos módulos. Um exemplo sensível à direção de camadas era `modules/logistics/domain/rules.ts` importar `round2` de `server/src/utils.ts`. Esta frente move a regra pura simples para `packages/domain/src/numeros.ts`; `server/src/utils.ts` mantém reexport compatível e o domínio logístico passa a depender do pacote de domínio.
 
 **Decisão:** não tentar desacoplar os 53 arquivos em uma refatoração ampla. O caminho arquitetural é definir portas explícitas para Store/Transação, identidade/autorização, configuração/segredos e logging, mantendo adaptadores no servidor. Começar pelos imports de utilitários puros e pelo domínio; migrar aplicações e infraestrutura em etapas, com testes de contrato. Os imports atuais não são tratados como duplicação por si só.
 
