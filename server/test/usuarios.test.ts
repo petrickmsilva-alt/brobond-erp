@@ -535,7 +535,10 @@ describe('MFA: códigos de recuperação (uso único)', () => {
     await mfaAtivar(mockReq(atorA, { codigo: codigoTOTP(decifrarSegredoMfa(pend!.mfa_secret)!) }), mockRes().res);
     await reauthComo(a.row, 'LimpaA#4821x');
     const seg = decifrarSegredoMfa((await getStore().findOneWhere(RESOURCES.usuarios, { id: Number(a.row.id) }))!.mfa_secret)!;
-    await mfaDesativar(mockReq(atorA, { codigo: codigoTOTP(seg) }), mockRes().res);
+    // A desativação exige um novo passo TOTP; o código usado na ativação
+    // não pode ser reaproveitado dentro da mesma janela de 30 segundos.
+    const proximoPasso = (Math.floor(Date.now() / 30_000) + 1) * 30;
+    await mfaDesativar(mockReq(atorA, { codigo: codigoTOTP(seg, proximoPasso) }), mockRes().res);
     const limpo = await getStore().findOneWhere(RESOURCES.usuarios, { id: Number(a.row.id) });
     assert.equal(limpo!.mfa_backup_hashes, null, 'desativar limpa os códigos');
 
