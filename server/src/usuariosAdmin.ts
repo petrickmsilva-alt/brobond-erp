@@ -29,6 +29,7 @@ import { obterPolitica, validarSenhaUsuario, vencimentoSenha } from './politicaS
 import { enviarArquivo, type ColunaExport } from './export';
 import { diaISO } from './utils';
 import { exigirPreservarAdministradoresGlobais, administradorElegivelParaContinuidade } from './usuarioTenant';
+import { revogarTudoDoUsuario } from '../../modules/operational-control/oauth/tokens';
 
 const CONVITE_TTL_HORAS = Number(process.env.INVITE_TTL_HOURS) || 48;
 
@@ -663,6 +664,7 @@ export async function desativarUsuario(req: Request, res: Response) {
       if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
     }
     await store.update(RESOURCES.usuarios, id, patchDesativacao, tx);
+    await revogarTudoDoUsuario(id, tx);
   });
   const sessoes = await revogarTodas(id);
   await store.audit({
@@ -788,7 +790,7 @@ export async function bloquearUsuario(req: Request, res: Response) {
     throw new HttpError(400, 'Duração inválida: informe de 1 minuto a 30 dias, ou vazio para bloqueio sem prazo.', { duracao_minutos: 'Valor inválido' });
   }
 
-  const patch: Record<string, unknown> = { motivo_bloqueio: motivo };
+  const patch: Record<string, unknown> = { motivo_bloqueio: motivo, token_versao: Number(row.token_versao || 0) + 1 };
   if (duracao === null) patch.bloqueio_manual = true;
   else patch.bloqueado_ate = new Date(Date.now() + duracao * 60_000).toISOString();
   const prazo = duracao === null ? 'sem prazo (até desbloqueio manual)' : `por ${duracao >= 1440 ? `${Math.round(duracao / 1440)} dia(s)` : duracao >= 60 ? `${Math.round(duracao / 60)} hora(s)` : `${duracao} minuto(s)`}`;
@@ -800,6 +802,7 @@ export async function bloquearUsuario(req: Request, res: Response) {
       if (!outros.length) throw new HttpError(400, 'Este é o único administrador ativo e utilizável no escopo. Cadastre outro administrador antes.');
     }
     await store.update(RESOURCES.usuarios, id, patch, tx);
+    await revogarTudoDoUsuario(id, tx);
     await store.audit({
       usuario_id: actor.id,
       usuario: actor.name,
@@ -833,6 +836,7 @@ export async function encerrarSessoesUsuario(req: Request, res: Response) {
   if (Number(row.id) === Number(actor.id)) throw new HttpError(400, 'Para a sua própria conta, use Configurações → Sessões e dispositivos.');
 
   const sessoes = await revogarTodas(id);
+  await revogarTudoDoUsuario(id);
   const versao = Number(row.token_versao || 0) + 1;
   await store.update(RESOURCES.usuarios, id, { token_versao: versao });
   await store.audit({
@@ -865,7 +869,8 @@ export async function forcarTrocaSenha(req: Request, res: Response) {
   if (!row.senha_definida_em) throw new HttpError(409, 'Convite pendente: reenvie o convite em vez de forçar a troca.');
   if (row.trocar_senha === true) throw new HttpError(400, 'A troca de senha já está marcada para este usuário.');
 
-  await store.update(RESOURCES.usuarios, id, { trocar_senha: true });
+  await store.update(RESOURCES.usuarios, id, { trocar_senha: true, token_versao: Number(row.token_versao || 0) + 1 });
+  await revogarTudoDoUsuario(id);
   await store.audit({
     usuario_id: actor.id,
     usuario: actor.name,
