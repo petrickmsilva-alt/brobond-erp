@@ -617,9 +617,12 @@ async function registrarFalhaUsuario(row: Row, ip: string): Promise<void> {
     if (falhas >= USER_LOCK_MAX) {
       patch.bloqueado_ate = new Date(Date.now() + USER_LOCK_MIN * 60_000).toISOString();
       patch.motivo_bloqueio = `Bloqueio automático: ${falhas} tentativas incorretas seguidas`;
+      patch.token_versao = Number(row.token_versao || 0) + 1;
     }
     await store.update(RESOURCES.usuarios, Number(row.id), patch);
     if (falhas >= USER_LOCK_MAX) {
+      const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
+      await revogarTudoDoUsuario(Number(row.id));
       await store
         .audit({
           usuario_id: Number(row.id),
@@ -1037,8 +1040,10 @@ export async function changePassword(req: Request, res: Response) {
     senha_provisoria: false,
     senha_definida_em: new Date().toISOString(),
   });
-  // Invalida o acesso dos OUTROS dispositivos; a sessão atual continua válida.
+  // Senha alterada: sessões ERP de outros dispositivos e TODO o OAuth/MCP são invalidados.
   const outras = await revogarTodas(u.id, sidAtual(req));
+  const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
+  const tokensOAuthRevogados = await revogarTudoDoUsuario(u.id);
   invalidateUserCache(u.id);
   limparReautenticacao(u.id);
   await store.audit({
@@ -1143,6 +1148,8 @@ export async function resetPassword(req: Request, res: Response) {
     ultimo_falha_em: null,
   });
   await revogarTodas(Number(row.id));
+  const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
+  await revogarTudoDoUsuario(Number(row.id));
   await registrarSucesso('reset', ip);
   await store
     .audit({
