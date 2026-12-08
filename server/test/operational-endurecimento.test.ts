@@ -191,3 +191,17 @@ test('OAuth: refresh token não pode renovar credenciais de conta bloqueada ou i
   const rows = await store.list(R_OAUTH_TOKENS, { page: 1, pageSize: 20, filter: { usuario_id: u } });
   assert.ok(rows.rows.some((r) => r.tipo === 'refresh' && r.revoked_at), 'refresh recusado deve ser revogado');
 });
+
+
+test('OAuth: revogação global encerra access e refresh tokens da conta', async () => {
+  const { emitirRefreshToken, trocarRefreshToken, revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
+  const u = await usuario();
+  const e = await empresa();
+  await store.update(RESOURCES.usuarios, u, { empresa_id: e });
+  const access = await emitirAccessToken({ usuarioId: u, empresaId: e, clientId: 'c-global-revoke', scopes: [SCOPES.workflowRead] });
+  const refresh = await emitirRefreshToken({ usuarioId: u, empresaId: e, clientId: 'c-global-revoke', scopes: [SCOPES.workflowRead] });
+  const revogados = await revogarTudoDoUsuario(u);
+  assert.equal(revogados, 2, 'access e refresh precisam ser revogados em conjunto');
+  assert.equal((await validarAccessToken(access.token)).ok, false);
+  await assert.rejects(() => trocarRefreshToken(refresh.token, 'c-global-revoke'));
+});
