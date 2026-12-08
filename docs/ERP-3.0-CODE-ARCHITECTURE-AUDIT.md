@@ -83,9 +83,9 @@ O levantamento inicial contou **53 arquivos** nos módulos de pagamentos, logís
 - `modules/logistics`: 17 arquivos;
 - `modules/operational-control`: 22 arquivos.
 
-Nesta frente, o import do domínio logístico para `server/src/utils.ts` foi removido; portanto, no mesmo recorte, o baseline passa a **52 arquivos com dependência direta**, sujeito à recontagem automatizada completa. Os imports restantes abrangem autenticação, autorização, store, recursos, configuração, criptografia, logging e utilitários. Parte disso é integração de infraestrutura esperada no monólito, mas a dependência concreta de `server/src` reduz a autonomia dos módulos.
+Nesta frente, o import do domínio logístico para `server/src/utils.ts` foi removido; portanto, no mesmo recorte, o baseline passa a **44 arquivos com dependência direta**, sujeito à recontagem automatizada completa. Os imports restantes abrangem autenticação, autorização, store, recursos, configuração, criptografia, logging e utilitários. Parte disso é integração de infraestrutura esperada no monólito, mas a dependência concreta de `server/src` reduz a autonomia dos módulos.
 
-**Decisão:** não tentar desacoplar os 52 arquivos em uma refatoração ampla. O caminho arquitetural é definir portas explícitas para Store/Transação, identidade/autorização, configuração/segredos e logging, mantendo adaptadores no servidor. Começar pelos imports de utilitários puros e pelo domínio; migrar aplicações e infraestrutura em etapas, com testes de contrato. Os imports atuais não são tratados como duplicação por si só.
+**Decisão:** não tentar desacoplar os 44 arquivos em uma refatoração ampla. O caminho arquitetural é definir portas explícitas para Store/Transação, identidade/autorização, configuração/segredos e logging, mantendo adaptadores no servidor. Começar pelos imports de utilitários puros e pelo domínio; migrar aplicações e infraestrutura em etapas, com testes de contrato. Os imports atuais não são tratados como duplicação por si só.
 
 ## 6. Semelhanças que foram corretamente preservadas
 
