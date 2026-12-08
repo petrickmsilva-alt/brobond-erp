@@ -71,6 +71,8 @@ export async function emitirAccessToken(dados: {
   const store = getStore();
   const usuario = await store.findOneWhere(RESOURCES.usuarios, { id: dados.usuarioId }, tx);
   if (!usuarioOAuthElegivel(usuario)) throw new OperationalError('NAO_AUTENTICADO', 'Conta sem autorização para emitir credenciais OAuth.');
+  const empresas = await empresasDoUsuario(dados.usuarioId, Number(usuario.empresa_id) || 1);
+  if (!empresas.includes(Number(dados.empresaId))) throw new OperationalError('SEM_PERMISSAO', 'Usuário sem acesso à empresa do consentimento OAuth.');
   const chaves = await obterChaves();
   const scope = normalizarEscopos(dados.scopes).join(' ');
   const agora = Math.floor(Date.now() / 1000);
