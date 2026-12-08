@@ -275,6 +275,11 @@ describe('MFA/TOTP obrigatório para administradores', () => {
     const bruto = (await getStore().listUsuariosRaw()).find((u: any) => Number(u.id) === Number(adminRow.id));
     assert.ok(bruto.mfa_ativado_em, 'MFA ativado no primeiro login');
 
+    // Reutilizar o mesmo ticket e o mesmo passo TOTP não pode criar outra sessão.
+    const replay = mockRes();
+    await loginMFA(mockReq(null, { mfa_ticket: ticket, codigo }), replay.res);
+    assert.equal(replay.code(), 401, 'replay do TOTP deve ser recusado');
+
     // passo 4: próximo login pede mfa_required (desafio, não cadastro)
     let r4 = mockRes();
     await login(mockReq(null, { email: adminRow.email, password: 'AdminMfa#2027' }), r4.res);
