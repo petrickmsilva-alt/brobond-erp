@@ -224,7 +224,7 @@ describe('Senha temporária de exibição única', () => {
 // ---------- 5) MFA/TOTP ----------
 describe('MFA/TOTP obrigatório para administradores', () => {
   test('TOTP base32/código/verificação (RFC 6238)', async () => {
-    const { gerarSegredoTOTP, codigoTOTP, verificarTOTP, uriTOTP } = await import('../src/totp');
+    const { gerarSegredoTOTP, codigoTOTP, passoTOTPValido, verificarTOTP, uriTOTP } = await import('../src/totp');
     const segredo = gerarSegredoTOTP();
     assert.match(segredo, /^[A-Z2-7]{32}$/);
     const codigo = codigoTOTP(segredo);
