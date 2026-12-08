@@ -939,8 +939,12 @@ export async function resetarMfaUsuario(req: Request, res: Response) {
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
   await exigirAdminSobreUsuario(actor, row);
   if (!row.mfa_ativado_em && !row.mfa_secret) throw new HttpError(400, 'Este usuário não possui MFA configurado.');
-  await store.update(RESOURCES.usuarios, Number(row.id), { mfa_secret: null, mfa_ativado_em: null, mfa_backup_hashes: null });
-  const sessoes = await revogarTodas(Number(row.id));
+  const sessoes = await store.transaction(async (tx) => {
+    await store.update(RESOURCES.usuarios, Number(row.id), { mfa_secret: null, mfa_ativado_em: null, mfa_backup_hashes: null }, tx);
+    const encerradas = await revogarTodas(Number(row.id), undefined, tx);
+    await revogarTudoDoUsuario(Number(row.id), tx);
+    return encerradas;
+  });
   await store.audit({
     usuario_id: actor.id,
     usuario: actor.name,
