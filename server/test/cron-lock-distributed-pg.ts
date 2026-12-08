@@ -177,7 +177,27 @@ test('PostgreSQL real: aquisição entre processos e fencing transacional de uni
   assert.equal(uncertain.rows[0]?.state, 'UNKNOWN');
   assert.equal(uncertain.rows[0]?.error_code, 'LEASE_EXPIRED_UNKNOWN');
   assert.equal(await lock.claimCronUnit(externalNew, uncertainKey, '19'), 'completed', 'efeito incerto exige reconciliação; não reenvia');
+
+  // Mesmo antes do sweeper, PROCESSING de outro fencing token não pode ser retomado.
+  const noReplayKey = `outbox:no-replay:${Date.now()}`;
+  await pool!.query(
+    `INSERT INTO cron_work_items
+      (job_id, idempotency_key, entity_id, state, owner_id, execution_id, fencing_token, attempts, started_at)
+      VALUES ('pedidos', $1, '99', 'PROCESSING', gen_random_uuid(), gen_random_uuid(), 1, 1,
+        clock_timestamp() - interval '11 minutes')`,
+    [noReplayKey],
+  );
+  assert.equal(await lock.claimCronUnit(externalNew, noReplayKey, '99'), 'busy', 'PROCESSING incerto nunca é retomado automaticamente');
   assert.equal(await lock.releaseCronLease(externalNew), true);
+
+  const externalThird = (await lock.acquireCronLease('pedidos', 30_000))!;
+  const noReplay = await pool!.query(
+    'SELECT state, error_code FROM cron_work_items WHERE job_id = $1 AND idempotency_key = $2',
+    ['pedidos', noReplayKey],
+  );
+  assert.equal(noReplay.rows[0]?.state, 'UNKNOWN');
+  assert.equal(noReplay.rows[0]?.error_code, 'LEASE_EXPIRED_UNKNOWN');
+  assert.equal(await lock.releaseCronLease(externalThird), true);
 
   // Uma unidade antiga não é marcada UNKNOWN enquanto o lease original ainda está ativo.
   const activeExternal = (await lock.acquireCronLease('crm', 30_000))!;
