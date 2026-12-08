@@ -379,7 +379,7 @@ export async function login(req: Request, res: Response) {
         if (!row.mfa_secret) {
           // Prepara o segredo pendente (cifrado) para o cadastro guiado.
           await prepararDesafio(row, async (segredo) => {
-            await store.update((await import('./resources')).RESOURCES.usuarios, user.id, { mfa_secret: cifrarSegredoMfa(segredo) });
+            await store.update((await import('./resources')).RESOURCES.usuarios, user.id, { mfa_secret: cifrarSegredoMfa(segredo), mfa_ultimo_passo: null });
           });
         }
         return res.json({
@@ -448,13 +448,18 @@ export async function loginMFA(req: Request, res: Response) {
   if (acessoExpirado(row)) return res.status(403).json({ error: 'Acesso expirado. Fale com o administrador para renovar.' });
 
   const { decifrarSegredoMfa } = await import('./mfa');
-  const { verificarTOTP } = await import('./totp');
+  const { passoTOTPValido } = await import('./totp');
   const segredo = decifrarSegredoMfa(row.mfa_secret);
   if (!segredo) return res.status(400).json({ error: 'Não há MFA pendente para este usuário.' });
 
-  // Código do app… ou código de recuperação (uso único, para quando o celular some).
+  // Um passo TOTP só pode ser consumido uma vez, mesmo com tickets repetidos
+  // ou requisições concorrentes em processos diferentes.
+  const passo = passoTOTPValido(segredo, codigo);
+  const totpConsumido = passo !== null && await store.consumeMfaTotpStep(Number(row.id), passo);
+
+  // Código de recuperação continua sendo o caminho alternativo de uso único.
   let restantesBackup: number | null = null;
-  if (!verificarTOTP(segredo, codigo)) {
+  if (!totpConsumido) {
     const { hashCodigo } = await import('./mfaBackup');
     const restantes = await store.consumeMfaBackupCode(Number(row.id), hashCodigo(codigo));
     const consumido = restantes === null ? null : { restantes };
