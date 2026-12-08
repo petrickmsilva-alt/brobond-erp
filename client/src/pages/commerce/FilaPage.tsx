@@ -9,10 +9,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Activity, RefreshCw } from 'lucide-react';
 import { apiFetch, ApiError } from '../../lib/api';
-import { Alert, EmptyState, PageHeader, Spinner, Badge } from '../../components/ui';
+import { Alert, ConfirmacaoInline, EmptyState, PageHeader, Spinner, Badge } from '../../components/ui';
 import { DataTable, FilterBar, type DataTableColumn } from '../../components/ui-kit-negocios';
 import { EstadoBadge, ROTULO_OUTBOX, ROTULO_PUBLICACAO, TONE_OUTBOX, TONE_PUBLICACAO, dataHora, rotuloCanal } from './shared';
 import WooLojasPanel from './WooLojasPanel';
+import { useAuth } from '../../auth/AuthContext';
 
 type Eventos = {
   outbox: {
@@ -54,6 +55,9 @@ export default function CommerceFilaPage() {
   const [reconciliando, setReconciliando] = useState(false);
   const [erro, setErro] = useState('');
   const [tipo, setTipo] = useState('');
+  const [confirmando, setConfirmando] = useState<Eventos['outbox'][number] | null>(null);
+  const { user } = useAuth();
+  const podeGerir = user?.perfil === 'gerente' || user?.perfil === 'admin';
 
   const carregar = useCallback(async () => {
     setCarregando(true);
@@ -74,12 +78,14 @@ export default function CommerceFilaPage() {
   const outbox = (dados?.outbox ?? []).filter((o) => !tipo || o.tipo === tipo);
   const pendentes = (dados?.outbox ?? []).filter((o) => ['PENDENTE', 'PROCESSANDO'].includes(o.estado)).length;
   const erros = (dados?.outbox ?? []).filter((o) => o.estado === 'ERRO').length;
+  const indeterminados = (dados?.outbox ?? []).filter((o) => o.estado === 'INDETERMINADO').length;
   const bloqueados = (dados?.outbox ?? []).filter((o) => o.estado === 'BLOQUEADO').length;
 
   async function reprocessar(id: number) {
     setReenfileirando(id);
     try {
       await apiFetch(`/commerce/outbox/${id}/reprocessar`, { method: 'POST' });
+      setConfirmando(null);
       await carregar();
     } catch (e) {
       setErro(e instanceof ApiError ? e.message : 'Não foi possível reenfileirar o evento.');
@@ -144,10 +150,11 @@ export default function CommerceFilaPage() {
         // Só falha técnica ou indeterminado se reenfileira. BLOQUEADO pede
         // CONFIGURAÇÃO (não retry); OBSOLETO é terminal (não se reenvia).
         if (o.estado === 'ERRO' || o.estado === 'INDETERMINADO') {
+          if (!podeGerir) return <span className="text-xs text-muted">Ação restrita a gerente/admin</span>;
           return (
             <button type="button" className="btn-secondary" disabled={reenfileirando !== null}
-              onClick={() => void reprocessar(o.id)} aria-label={`Reenfileirar evento ${o.id}`}>
-              {reenfileirando === o.id ? 'Reenfileirando…' : 'Reenfileirar'}
+              onClick={() => setConfirmando(o)} aria-label={`Reenfileirar evento ${o.id}`}>
+              Reenfileirar
             </button>
           );
         }
@@ -174,14 +181,16 @@ export default function CommerceFilaPage() {
             <button type="button" className="btn-ghost" onClick={() => void carregar()}>
               <RefreshCw className="h-4 w-4" aria-hidden="true" /> Atualizar
             </button>
-            <button type="button" className="btn-secondary" onClick={() => void reconciliar()} disabled={reconciliando}>
-              <Activity className="h-4 w-4" aria-hidden="true" /> {reconciliando ? 'Reconciliando…' : 'Reconciliar fila'}
-            </button>
+            {podeGerir && (
+              <button type="button" className="btn-secondary" onClick={() => void reconciliar()} disabled={reconciliando}>
+                <Activity className="h-4 w-4" aria-hidden="true" /> {reconciliando ? 'Reconciliando…' : 'Reconciliar fila'}
+              </button>
+            )}
           </>
         }
       />
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div className="rounded-xl border border-line bg-surface p-4">
           <div className="text-xs uppercase tracking-wide text-muted">Pendentes/Processando</div>
           <div className={`mt-1 text-2xl font-semibold tabular-nums ${pendentes ? 'text-warning' : ''}`}>{pendentes}</div>
@@ -189,6 +198,11 @@ export default function CommerceFilaPage() {
         <div className="rounded-xl border border-line bg-surface p-4">
           <div className="text-xs uppercase tracking-wide text-muted">Com erro esgotado</div>
           <div className={`mt-1 text-2xl font-semibold tabular-nums ${erros ? 'text-danger' : ''}`}>{erros}</div>
+        </div>
+        <div className="rounded-xl border border-line bg-surface p-4">
+          <div className="text-xs uppercase tracking-wide text-muted">Indeterminados</div>
+          <div className={`mt-1 text-2xl font-semibold tabular-nums ${indeterminados ? 'text-warning' : ''}`}>{indeterminados}</div>
+          {indeterminados > 0 && <div className="mt-1 text-xs text-muted">Exigem conferência antes de reenviar</div>}
         </div>
         <div className="rounded-xl border border-line bg-surface p-4">
           <div className="text-xs uppercase tracking-wide text-muted">Bloqueados (configuração)</div>
@@ -232,6 +246,20 @@ export default function CommerceFilaPage() {
             />
           </div>
         </section>
+      )}
+
+      {confirmando && (
+        <ConfirmacaoInline
+          open
+          title={confirmando.estado === 'INDETERMINADO' ? 'Resultado externo incerto' : 'Reenfileirar evento com erro'}
+          message={confirmando.estado === 'INDETERMINADO'
+            ? 'O provedor pode já ter executado esta operação, mas o ERP não conseguiu confirmar. Reenfileirar pode duplicar pedido, pagamento ou publicação. Consulte o canal externo antes de confirmar.'
+            : 'O evento esgotou as tentativas. Confirme que a causa foi corrigida e que não houve efeito externo antes de reenfileirar.'}
+          confirmLabel="Reenfileirar agora"
+          busy={reenfileirando === confirmando.id}
+          onCancel={() => setConfirmando(null)}
+          onConfirm={() => void reprocessar(confirmando.id)}
+        />
       )}
 
       <WooLojasPanel />
