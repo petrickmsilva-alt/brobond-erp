@@ -13,7 +13,7 @@ import QRCode from 'qrcode';
 import { HttpError } from './errors';
 import { empresaDoAtorAudit } from './empresa';
 import { currentUser, signToken, verifyToken, type AuthUser } from './auth';
-import { gerarSegredoTOTP, uriTOTP, verificarTOTP } from './totp';
+import { gerarSegredoTOTP, passoTOTPValido, uriTOTP } from './totp';
 import { getStore } from './services';
 import { RESOURCES } from './resources';
 import { revogarTodas } from './sessoes';
@@ -91,7 +91,7 @@ export async function mfaSetup(req: Request, res: Response) {
   const row = await rowUsuario(u.id);
   if (row.mfa_ativado_em) throw new HttpError(400, 'MFA já está ativado. Desative-o antes de reconfigurar.');
   const { segredo, uri, qr } = await prepararDesafio(row, async (segredo) => {
-    await getStore().update(RESOURCES.usuarios, u.id, { mfa_secret: cifrarSegredoMfa(segredo), mfa_ativado_em: null });
+    await getStore().update(RESOURCES.usuarios, u.id, { mfa_secret: cifrarSegredoMfa(segredo), mfa_ativado_em: null, mfa_ultimo_passo: null });
   });
   res.setHeader('Cache-Control', 'no-store');
   res.json({ segredo, uri, qr });
@@ -105,8 +105,9 @@ export async function mfaAtivar(req: Request, res: Response) {
   if (row.mfa_ativado_em) throw new HttpError(400, 'MFA já está ativado.');
   const segredo = decifrarSegredoMfa(row.mfa_secret);
   if (!segredo) throw new HttpError(400, 'Chame /api/auth/mfa/setup antes de ativar.');
-  if (!verificarTOTP(segredo, req.body?.codigo)) {
-    throw new HttpError(400, 'Código inválido. Confira o app autenticador e tente novamente.', { codigo: 'Código inválido' });
+  const passo = passoTOTPValido(segredo, req.body?.codigo);
+  if (passo === null || !(await getStore().consumeMfaTotpStep(u.id, passo))) {
+    throw new HttpError(400, 'Código inválido ou já utilizado. Aguarde o próximo código e tente novamente.', { codigo: 'Código inválido ou já utilizado' });
   }
   // Na ativação, o usuário recebe os códigos de recuperação (exibição única):
   // sem eles, perder o celular significa perder o acesso.
@@ -164,8 +165,9 @@ export async function mfaDesativar(req: Request, res: Response) {
   const row = await rowUsuario(u.id);
   if (!row.mfa_ativado_em) throw new HttpError(400, 'MFA não está ativado.');
   const segredo = decifrarSegredoMfa(row.mfa_secret);
-  if (!segredo || !verificarTOTP(segredo, req.body?.codigo)) {
-    throw new HttpError(400, 'Código inválido. Informe o código atual do app autenticador.', { codigo: 'Código inválido' });
+  const passo = segredo ? passoTOTPValido(segredo, req.body?.codigo) : null;
+  if (passo === null || !(await getStore().consumeMfaTotpStep(u.id, passo))) {
+    throw new HttpError(400, 'Código inválido ou já utilizado. Informe o próximo código do app autenticador.', { codigo: 'Código inválido ou já utilizado' });
   }
   await getStore().update(RESOURCES.usuarios, u.id, { mfa_secret: null, mfa_ativado_em: null, mfa_backup_hashes: null });
   await revogarTodas(u.id, sidAtual(req));
