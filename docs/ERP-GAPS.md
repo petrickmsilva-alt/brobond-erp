@@ -293,13 +293,13 @@ Classificação do tipo de gap (seção 3 da especificação):
 | **E5 — Financeiro avançado** | 2 | 2 | 0 |
 | **E6 — Fiscal** | 2 | 2 | 0 |
 | **E7 — Logística** | 1 | 1 | 0 |
-| **E8 — Commerce** | 6 | 6 | 2 |
+| **E8 — Commerce** | 6 | 2 | 1 |
 | **E9 — Relatórios** | 1 | 1 | 0 |
 | **E10 — Administração** | 4 | 4 | 1 |
 | **E11 — UX final** | 2 | 2 | 0 |
 | **E12 — Homologação** | 3 | 3 | 3 |
 | Transversais | 7 | 4 | 0 |
-| **Total** | **50** | **29** | **6** |
+| **Total** | **50** | **25** | **5** |
 
 ---
 
@@ -588,31 +588,26 @@ chave ou status "autorizado" foi fabricado.
 
 ## E8 — COMMERCE
 
-### `GAP-COM-PEDIDOS` — inbox omnichannel inexistente · **CRÍTICO**
+### `GAP-COM-PEDIDOS` — inbox omnichannel · ✅ **IMPLEMENTADO; ajuste de paginação em PR #252**
 - **Tipo:** backend + frontend
-- **Evidência:** as tabelas `sales` e `sale_items` existem e a ingestão está implementada (`modules/connectors/ingestion/sale-ingestion.service.ts`), mas `grep -rn "sales" server/src/index.ts` → **zero rotas**. Nenhuma API lista os pedidos ingeridos. A tela `/commerce/pedidos` é `PlannedModule`.
-- **Aceite:** `GET /api/commerce/pedidos` com escopo por empresa e canal, inbox com reserva → separação → expedição → rastreio, e a tela ligada. **Sem dado, mostrar vazio — nunca mock.**
+- **Evidência atual:** `server/src/commerce/pedidos.ts` expõe listagem e detalhe; `server/src/index.ts` registra `GET /api/commerce/pedidos`, `GET /:saleId`, conversão e cancelamento. A listagem recorta `sales` por `empresa_id` e canal, enriquece com `commerce_pedidos`, `vendas`, expedição e rastreio. `client/src/pages/commerce/PedidosPage.tsx` é a inbox real, conectada à API, com detalhe por rota.
+- **Correção residual identificada nesta auditoria:** a tela solicitava apenas os primeiros 200 registros e filtrava estado no navegador. PR #252 move os filtros para o servidor e adiciona paginação de 50 registros. O handler ainda materializa no máximo 1.000 registros por consulta; paginação por cursor para volumes maiores permanece como evolução separada.
+- **Regra preservada:** sem pedidos, a tela apresenta estado vazio real; nenhum pedido ou métrica fictícia é criado.
 
-### `GAP-COM-PRODUTOS` — catálogo unificado e publicação por canal
+### `GAP-COM-PRODUTOS` — catálogo unificado e publicação por canal · ✅ **IMPLEMENTADO**
 - **Tipo:** backend + frontend
-- **Evidência:** `/commerce/produtos` é `PlannedModule`; `grep api\\.\\|useApiQuery\\|fetch( client/src/pages/CommerceModulePage.tsx` → **zero ocorrências**. Não há fila de publicação nem status por canal.
-- **Aceite:** catálogo unificado com SKU/variação/estoque disponível, mapeamento por canal, fila de publicação com histórico.
+- **Evidência atual:** `client/src/pages/commerce/ProdutosPage.tsx` consulta `GET /api/commerce/produtos`, exibe SKU, disponibilidade canônica, preços por canal e status de publicação. Detalhe e fila são rotas próprias; `PublicacoesPage.tsx` consulta o histórico de publicações e expõe reprocessamento controlado. O dispatcher `CommerceModulePage.tsx` registra lista, criação/projeção, detalhe e publicações.
+- **Regra de arquitetura:** o catálogo operacional continua sendo `produtos`; `commerce_produtos` é projeção de vitrine. Não duplicar cadastro nem estoque.
 
-### `GAP-COM-WOO-MENU` — WooCommerce funcional mas invisível · **CRÍTICO**
-- **Tipo:** menu
-- **Evidência:** a integração é **real e oficial**: `server/src/loja.ts` chama a REST API v3 do WooCommerce com Basic Auth (`WOOCOMMERCE_URL/CK/CS`), é idempotente por `vendas.pedido_cliente = 'WOO-<id>'` e recusa item sem SKU conhecido. Tem rotas `/api/marketplace/loja/{status,produtos,pedidos,estoque}` e teste `server/test/loja.test.ts`. **`MODULES` não tem nenhuma entrada** — o operador não tem como chegar lá.
-- **Aceite:** entrada no menu **Integrações** com status da conexão, diagnóstico SKU × loja, importação de pedidos e envio de estoque — e a credencial só em configuração segura.
-- **Nota:** este gap passou despercebido porque a auditoria automática cobre recursos (`RESOURCES`), não endpoints soltos. Ver `GAP-E1-AUDIT-BLINDSPOT`.
-
-### `GAP-COM-TRENDS` — trends com dados reais do ERP
+### `GAP-COM-TRENDS` — trends com dados reais do ERP · ✅ **IMPLEMENTADO**
 - **Tipo:** frontend
-- **Evidência:** `/commerce/trends` é `PlannedModule`. Os dados reais já existem em `/api/negocios/{resumo,abc,canais,margens}` — falta ligar.
-- **Aceite:** curvas por SKU/canal vindas do motor analítico. **Proibido interpolar ou estimar ponto.**
+- **Evidência atual:** `client/src/pages/commerce/TrendsPage.tsx` é página operacional conectada aos agregados reais do motor de negócios; as rotas `/api/negocios/resumo`, `/abc`, `/canais` e `/margens` estão registradas em `server/src/index.ts`.
+- **Regra de honestidade:** tendências e curvas devem refletir somente registros e agregações reais; não interpolar nem estimar pontos ausentes.
 
-### `GAP-COM-DELIVERY` — delivery ligado ao domínio real
+### `GAP-COM-DELIVERY` — delivery ligado ao domínio real · ✅ **IMPLEMENTADO**
 - **Tipo:** frontend
-- **Evidência:** `/commerce/delivery` é `PlannedModule`, mas `envios` + `expedicao` já são o domínio real e completo.
-- **Aceite:** fila de kits prontos consumindo `/api/envios` e `/api/vendas/:id/expedicao`. Não criar um segundo domínio de entrega.
+- **Evidência atual:** `client/src/pages/commerce/DeliveryPage.tsx` e `FulfillmentPage.tsx` conectam a visão Commerce ao domínio canônico de `envios` e `expedicao`; a API usa as rotas reais de logística e expedição do ERP.
+- **Regra de arquitetura:** não criar um segundo domínio de entrega, status ou rastreio; OMS/Commerce consome as entidades canônicas do ERP.
 
 ### `GAP-COM-WEBHOOK-CONECTOR` — sincronização automática dos conectores
 - **Tipo:** integração
