@@ -2316,6 +2316,7 @@ async function aplicarEfeitosUsuario(before: Row, row: Row, data: Payload, actor
   const s = getStore();
   const r = getResource('usuarios')!;
   const { revogarTodas } = await import('./sessoes');
+  const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
   const { invalidateUserCache } = await import('./auth');
   const id = Number(row.id);
 
@@ -2329,6 +2330,7 @@ async function aplicarEfeitosUsuario(before: Row, row: Row, data: Payload, actor
     if (!row.desativado_por) patch.desativado_por = actor.name;
     await s.update(r, id, patch, tx);
     const sessoes = await revogarTodas(id, undefined, tx);
+    await revogarTudoDoUsuario(id, tx);
     await s.audit(
       {
         usuario_id: actor.id || null,
@@ -2375,6 +2377,7 @@ async function aplicarEfeitosUsuario(before: Row, row: Row, data: Payload, actor
     const atual = (await s.findOneWhere(r, { id }, tx)) ?? row;
     await s.update(r, id, { token_versao: Number(atual.token_versao || 0) + 1 }, tx);
     const sessoes = await revogarTodas(id, undefined, tx);
+    await revogarTudoDoUsuario(id, tx);
     await s.audit(
       {
         usuario_id: actor.id || null,
