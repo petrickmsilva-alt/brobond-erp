@@ -1225,7 +1225,7 @@ export default function UsuariosPage() {
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Filtros</span>
-              {filtrosAtivos > 0 && <span className="badge ml-0.5 !bg-brand-500 !text-white">{filtrosAtivos}</span>}
+              {filtrosAtivos > 0 && <span className="badge ml-0.5 !bg-brand-500 !text-navy-950">{filtrosAtivos}</span>}
             </button>
             {(filtrosAtivos > 0 || q) && (
               <button type="button" className="btn-ghost !py-1.5 text-xs" onClick={limparFiltros} title="Limpar a busca e todos os filtros">
@@ -1360,7 +1360,7 @@ export default function UsuariosPage() {
               />
             )}
             {fAtivo && <ChipFiltro rotulo="Situação" valor={fAtivo === 'true' ? 'Somente ativos' : 'Somente desativados'} onRemover={() => setFAtivo('')} />}
-            <button type="button" className="btn-ghost ml-auto !py-0.5 text-xs font-semibold text-brand-600 hover:text-brand-800 dark:text-brand-400" onClick={limparFiltros}>
+            <button type="button" className="btn-ghost ml-auto !py-0.5 text-xs font-semibold text-brand-700 hover:text-brand-800 dark:text-brand-400" onClick={limparFiltros}>
               Limpar tudo
             </button>
           </div>
@@ -2278,7 +2278,7 @@ function Th({ label, field, sort, onSort }: { label: string; field: string; sort
     <th>
       <button className="inline-flex items-center gap-1 hover:text-navy-800 dark:hover:text-white transition-colors font-semibold" onClick={() => onSort(field)}>
         {label}
-        {sort?.field === field ? sort.dir === 'asc' ? <ArrowUp className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400" /> : <ArrowDown className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400" /> : <ArrowUpDown className="h-3 w-3 opacity-30" />}
+        {sort?.field === field ? sort.dir === 'asc' ? <ArrowUp className="h-3.5 w-3.5 text-brand-700 dark:text-brand-400" /> : <ArrowDown className="h-3.5 w-3.5 text-brand-700 dark:text-brand-400" /> : <ArrowUpDown className="h-3 w-3 opacity-30" />}
       </button>
     </th>
   );
