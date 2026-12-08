@@ -158,6 +158,51 @@ test('PostgreSQL real: aquisição entre processos e fencing transacional de uni
   assert.equal((await pool!.query('SELECT 1 FROM cron_lock_test_effects WHERE id=99')).rowCount, 1);
   assert.equal(await lock.releaseCronLease(sqlOk), true);
 
+  // Efeito externo interrompido: PROCESSING antigo vira UNKNOWN, nunca é reenviado automaticamente.
+  const externalOld = (await lock.acquireCronLease('pedidos', 30_000))!;
+  const uncertainKey = `outbox:uncertain:${Date.now()}`;
+  assert.equal(await lock.claimCronUnit(externalOld, uncertainKey, '19'), 'claimed');
+  await pool!.query(
+    `UPDATE cron_work_items SET started_at = clock_timestamp() - interval '11 minutes'
+      WHERE job_id = 'pedidos' AND idempotency_key = $1`,
+    [uncertainKey],
+  );
+  assert.equal(await lock.releaseCronLease(externalOld), true);
+
+  const externalNew = (await lock.acquireCronLease('pedidos', 30_000))!;
+  const uncertain = await pool!.query(
+    'SELECT state, error_code FROM cron_work_items WHERE job_id = $1 AND idempotency_key = $2',
+    ['pedidos', uncertainKey],
+  );
+  assert.equal(uncertain.rows[0]?.state, 'UNKNOWN');
+  assert.equal(uncertain.rows[0]?.error_code, 'LEASE_EXPIRED_UNKNOWN');
+  assert.equal(await lock.claimCronUnit(externalNew, uncertainKey, '19'), 'completed', 'efeito incerto exige reconciliação; não reenvia');
+  assert.equal(await lock.releaseCronLease(externalNew), true);
+
+  // Uma unidade antiga não é marcada UNKNOWN enquanto o lease original ainda está ativo.
+  const activeExternal = (await lock.acquireCronLease('crm', 30_000))!;
+  const activeKey = `provider:active:${Date.now()}`;
+  assert.equal(await lock.claimCronUnit(activeExternal, activeKey, '20'), 'claimed');
+  await pool!.query(
+    `UPDATE cron_work_items SET started_at = clock_timestamp() - interval '11 minutes'
+      WHERE job_id = 'crm' AND idempotency_key = $1`,
+    [activeKey],
+  );
+  assert.equal(await lock.acquireCronLease('crm', 30_000), null, 'lease vigente impede o segundo proprietário');
+  const aindaAtiva = await pool!.query(
+    'SELECT state FROM cron_work_items WHERE job_id = $1 AND idempotency_key = $2',
+    ['crm', activeKey],
+  );
+  assert.equal(aindaAtiva.rows[0]?.state, 'PROCESSING');
+  assert.equal(await lock.releaseCronLease(activeExternal), true);
+  const activeRecovered = (await lock.acquireCronLease('crm', 30_000))!;
+  const depoisDaPerda = await pool!.query(
+    'SELECT state FROM cron_work_items WHERE job_id = $1 AND idempotency_key = $2',
+    ['crm', activeKey],
+  );
+  assert.equal(depoisDaPerda.rows[0]?.state, 'UNKNOWN');
+  assert.equal(await lock.releaseCronLease(activeRecovered), true);
+
   await pool?.end();
   await assert.rejects(lock.acquireCronLease('crm', 300), 'falha de conexão impede adquirir');
 });
