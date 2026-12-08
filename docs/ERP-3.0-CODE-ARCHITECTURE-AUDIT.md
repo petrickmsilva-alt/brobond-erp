@@ -77,15 +77,15 @@ Há taxonomias que não devem ser apagadas por padronização mecânica:
 
 ## 5. Direção das dependências entre módulos e servidor
 
-A busca de imports encontrou **53 arquivos** nos módulos de pagamentos, logística e controle operacional que importam diretamente de `server/src/*`:
+O levantamento inicial contou **53 arquivos** nos módulos de pagamentos, logística e controle operacional que importavam diretamente de `server/src/*`:
 
 - `modules/payments`: 14 arquivos;
 - `modules/logistics`: 17 arquivos;
 - `modules/operational-control`: 22 arquivos.
 
-Os imports abrangem autenticação, autorização, store, recursos, configuração, criptografia, logging e utilitários. Parte disso é integração de infraestrutura esperada no monólito, mas a dependência concreta de `server/src` reduz a autonomia dos módulos. Um exemplo sensível à direção de camadas era `modules/logistics/domain/rules.ts` importar `round2` de `server/src/utils.ts`. Esta frente move a regra pura simples para `packages/domain/src/numeros.ts`; `server/src/utils.ts` mantém reexport compatível e o domínio logístico passa a depender do pacote de domínio.
+Nesta frente, o import do domínio logístico para `server/src/utils.ts` foi removido; portanto, no mesmo recorte, o baseline passa a **52 arquivos com dependência direta**, sujeito à recontagem automatizada completa. Os imports restantes abrangem autenticação, autorização, store, recursos, configuração, criptografia, logging e utilitários. Parte disso é integração de infraestrutura esperada no monólito, mas a dependência concreta de `server/src` reduz a autonomia dos módulos.
 
-**Decisão:** não tentar desacoplar os 53 arquivos em uma refatoração ampla. O caminho arquitetural é definir portas explícitas para Store/Transação, identidade/autorização, configuração/segredos e logging, mantendo adaptadores no servidor. Começar pelos imports de utilitários puros e pelo domínio; migrar aplicações e infraestrutura em etapas, com testes de contrato. Os imports atuais não são tratados como duplicação por si só.
+**Decisão:** não tentar desacoplar os 52 arquivos em uma refatoração ampla. O caminho arquitetural é definir portas explícitas para Store/Transação, identidade/autorização, configuração/segredos e logging, mantendo adaptadores no servidor. Começar pelos imports de utilitários puros e pelo domínio; migrar aplicações e infraestrutura em etapas, com testes de contrato. Os imports atuais não são tratados como duplicação por si só.
 
 ## 6. Semelhanças que foram corretamente preservadas
 
