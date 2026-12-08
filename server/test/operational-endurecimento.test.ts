@@ -173,7 +173,9 @@ test('OAuth: access token é invalidado por bloqueio, expiração da conta e mud
   assert.equal((await validarAccessToken(token.token)).ok, true);
   await store.update(RESOURCES.usuarios, u, { bloqueio_manual: true, token_versao: 1 });
   assert.equal((await validarAccessToken(token.token)).ok, false, 'bloqueio deve negar access token imediatamente');
-  await store.update(RESOURCES.usuarios, u, { bloqueio_manual: false, acesso_expira_em: new Date(Date.now() - 1000).toISOString() });
+  await store.update(RESOURCES.usuarios, u, { bloqueio_manual: false });
+  assert.equal((await validarAccessToken(token.token)).ok, false, 'reativação não pode ressuscitar token de versão anterior');
+  await store.update(RESOURCES.usuarios, u, { acesso_expira_em: new Date(Date.now() - 1000).toISOString() });
   const tokenExpiracao = await emitirAccessToken({ usuarioId: u, empresaId: e, clientId: 'c-state', scopes: [SCOPES.workflowRead] }).catch(() => null);
   assert.equal(tokenExpiracao, null, 'conta com acesso expirado não pode emitir token');
 });
