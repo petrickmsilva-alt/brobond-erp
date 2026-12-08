@@ -4,9 +4,17 @@
 // ============================================================================
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ToastProvider } from '../../components/ui';
 import CommerceFilaPage from './FilaPage';
+
+vi.mock('../../auth/AuthContext', () => ({ useAuth: vi.fn() }));
+import { useAuth } from '../../auth/AuthContext';
+const authMock = vi.mocked(useAuth);
+beforeEach(() => {
+  authMock.mockReturnValue({ user: { id: 1, perfil: 'gerente' } } as any);
+});
 
 vi.mock('../../lib/api', () => ({
   apiFetch: vi.fn(),
@@ -166,6 +174,48 @@ describe('Commerce — Fila de sincronização (/commerce/fila)', () => {
     expect(screen.getAllByRole('button', { name: /Reenfileirar evento/ })).toHaveLength(1);
     // O motivo do encerramento aparece no lugar de um "erro" inexistente.
     expect(screen.getByText(/ultrapassado pelo estado terminal/)).toBeInTheDocument();
+  });
+
+  it('contabiliza INDETERMINADO e exige confirmação inline antes de reenfileirar', async () => {
+    const eventos = {
+      outbox: [
+        { id: 19, tipo: 'sincronizacao', chave: 'pedido:19:ORDER_CREATED', estado: 'INDETERMINADO', tentativas: 10, ultimo_erro: 'Resultado externo incerto.', motivo_encerramento: null, encerrado_em: null, encerrado_por: null, proxima_tentativa_em: '2026-11-05T12:00:00Z', atualizado_em: '2026-11-05T12:00:00Z' },
+      ],
+      publicacoes: [],
+      webhooks: [],
+    };
+    fetchMock.mockImplementation(rota({ eventos }));
+    renderPagina();
+
+    expect(await screen.findByText('Indeterminados')).toBeInTheDocument();
+    const card = screen.getByText('Indeterminados').parentElement;
+    expect(card?.textContent).toContain('1');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Reenfileirar evento 19' }));
+    expect(await screen.findByText(/Reenfileirar pode duplicar pedido, pagamento ou publicação/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Reenfileirar agora' }));
+    await vi.waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('/commerce/outbox/19/reprocessar', expect.objectContaining({ method: 'POST' }))
+    );
+  });
+
+  it('oculta ações operacionais da fila para operador sem alçada de gerente', async () => {
+    authMock.mockReturnValue({ user: { id: 2, perfil: 'operador' } } as any);
+    const eventos = {
+      outbox: [
+        { id: 21, tipo: 'sincronizacao', chave: 'pedido:21:ORDER_CREATED', estado: 'ERRO', tentativas: 10, ultimo_erro: 'Falha técnica.', motivo_encerramento: null, encerrado_em: null, encerrado_por: null, proxima_tentativa_em: null, atualizado_em: '2026-11-05T12:00:00Z' },
+      ],
+      publicacoes: [],
+      webhooks: [],
+    };
+    fetchMock.mockImplementation(rota({ eventos }));
+    renderPagina();
+    expect(await screen.findByText('Falha técnica.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Reenfileirar evento/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Reconciliar fila/ })).toBeNull();
+    expect(screen.getByText('Ação restrita a gerente/admin')).toBeInTheDocument();
   });
 
   it('ação "Reconciliar fila" chama o endpoint oficial', async () => {
