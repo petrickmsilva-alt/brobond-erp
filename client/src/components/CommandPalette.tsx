@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { CornerDownLeft, KeyRound, LogOut, Search, UserRound } from 'lucide-react';
 import { rotuloGrupo, visibleModules, type Module } from '../modules';
 import { useAuth } from '../auth/AuthContext';
+import { normalizarTextoBusca } from '../lib/texto';
 
 type Item = {
   id: string;
@@ -19,13 +20,7 @@ type Item = {
   action: () => void;
 };
 
-function normalizarBusca(texto: string): string {
-  return texto
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
-}
+
 
 /**
  * Busca global (Ctrl/Cmd+K): navega para qualquer um dos módulos visíveis para
@@ -95,17 +90,17 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
   }, [user, navigate, logout]);
 
   const results = useMemo(() => {
-    const term = normalizarBusca(q);
+    const term = normalizarTextoBusca(q);
     if (!term) return items;
     const scored = items
       .map((it) => {
-        const labelNorm = normalizarBusca(it.label);
-        const areaNorm = normalizarBusca(it.area ?? '');
-        const groupNorm = normalizarBusca(it.group ?? '');
-        const subgroupNorm = normalizarBusca(it.subgroup ?? '');
-        const pathNorm = normalizarBusca(it.path ?? '');
-        const keywordsNorm = normalizarBusca(it.keywords ?? '');
-        const haystack = normalizarBusca(
+        const labelNorm = normalizarTextoBusca(it.label);
+        const areaNorm = normalizarTextoBusca(it.area ?? '');
+        const groupNorm = normalizarTextoBusca(it.group ?? '');
+        const subgroupNorm = normalizarTextoBusca(it.subgroup ?? '');
+        const pathNorm = normalizarTextoBusca(it.path ?? '');
+        const keywordsNorm = normalizarTextoBusca(it.keywords ?? '');
+        const haystack = normalizarTextoBusca(
           `${it.label} ${it.area ?? ''} ${it.group ?? ''} ${it.subgroup ?? ''} ${it.path ?? ''} ${it.keywords ?? ''} ${it.description ?? ''}`
         );
 
