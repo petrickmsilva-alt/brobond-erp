@@ -511,7 +511,7 @@ export default function EstoqueGradePage() {
                       <strong className="tabular-nums text-navy-800">{formatNumber(g.total)}</strong> peça(s)
                     </span>
                     {g.gradeId === 0 && (
-                      <Link to="/produtos" className="ml-auto text-xs font-semibold text-brand-600 hover:underline">
+                      <Link to="/produtos" className="ml-auto text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
                         Organizar por grade →
                       </Link>
                     )}
