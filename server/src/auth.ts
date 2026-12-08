@@ -352,8 +352,14 @@ export async function login(req: Request, res: Response) {
         } catch { /* indiferente */ }
       }
 
-      // Migração gradual: hash bcrypt válido → regrava em Argon2id (transparente).
-      if (verificacao.rehash || !hashAtualizado(row.senha_hash)) {
+      // Bcrypt só considera os primeiros 72 bytes UTF-8. Se a entrada atingir
+      // esse limite, a verificação não prova que os bytes excedentes pertencem à
+      // senha original; não migrar automaticamente uma credencial ambígua.
+      // Hashes Argon2id antigos continuam elegíveis para atualização de parâmetros.
+      const migracaoSegura = verificacao.rehash
+        ? Buffer.byteLength(password, 'utf8') < 72
+        : !hashAtualizado(row.senha_hash);
+      if (migracaoSegura) {
         try {
           await store.update((await import('./resources')).RESOURCES.usuarios, user.id, { senha_hash: await hashPassword(password) });
           await store
@@ -402,7 +408,9 @@ export async function login(req: Request, res: Response) {
   // Acesso de emergência: banco indisponível e credenciais do administrador
   // configuradas nas variáveis de ambiente (sessão de 1 h, sem MFA — o banco
   // está fora; token carrega id 0 e não permite ações de escrita sensíveis).
-  if (lookupFailed && emergencyLoginPermitido(req) && ADMIN_PASSWORD && email === ADMIN_EMAIL && senhasIguais(password, ADMIN_PASSWORD)) {
+  // ADMIN_PASSWORD é normalizada na configuração; manter trim restrito ao
+  // caminho de emergência preserva a recuperação histórica sem alterar senhas de usuários.
+  if (lookupFailed && emergencyLoginPermitido(req) && ADMIN_PASSWORD && email === ADMIN_EMAIL && senhasIguais(password.trim(), ADMIN_PASSWORD)) {
     const user: AuthUser = { id: 0, name: 'Administrador', email, perfil: 'admin' };
     console.warn('⚠️  Login de emergência do administrador (banco indisponível).');
     return res.json({ token: signToken(user, { expiresIn: '1h' }), user });
