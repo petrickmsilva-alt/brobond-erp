@@ -204,7 +204,7 @@ export default function FiscalCalendarioPage() {
                       <Fragment key={chave}>
                         <tr className={aberta === chave ? 'bg-slate-50' : undefined}>
                           <td className="px-4 py-2">
-                            <a href={`/fiscal/obrigacoes/${l.obrigacao_id}`} className="block font-medium text-brand-700 hover:underline">{l.nome}</a>
+                            <a href={`/fiscal/obrigacoes/${l.obrigacao_id}`} className="block font-medium text-brand-700 hover:underline dark:text-brand-300">{l.nome}</a>
                             <span className="text-xs text-slate-400">{l.codigo} · {l.periodicidade}</span>
                           </td>
                           <td className="px-4 py-2 text-slate-600">{l.competencia}</td>
