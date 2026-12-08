@@ -2,10 +2,8 @@
 // Antes de usar Math.round direto em itens.ts, producao.ts, services.ts e memdb.ts,
 // importe daqui para manter consistência.
 
-/** Arredonda para 2 casas decimais (valores monetários). */
-export function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
+// Regra pura canônica compartilhada com os módulos de domínio.
+export { round2 } from '../../packages/domain/src/numeros.js';
 
 /**
  * Soma valores monetários em centavos inteiros e devolve reais já arredondados.
