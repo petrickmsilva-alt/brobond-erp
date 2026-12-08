@@ -73,7 +73,7 @@ Há taxonomias que não devem ser apagadas por padronização mecânica:
 - Webhooks e callbacks externos têm respostas próprias, exigidas pelos respectivos protocolos.
 - Rotas de autenticação têm mensagens específicas que o cliente já interpreta.
 
-**Ponto de atenção:** o erro de JSON malformado (`entity.parse.failed`) é serializado diretamente em `server/src/index.ts` como `{ error }`, fora do middleware comum. O cliente consegue ler a mensagem, mas o caminho não entrega a mesma taxonomia opcional de `code`/campos. Será tratado em uma revisão específica de compatibilidade e testes HTTP; não foi alterado sem teste de contrato.
+**Correção nesta frente:** `toHttpError` agora reconhece `entity.parse.failed` e o middleware global usa o mesmo serializador para esse caso. A mensagem pública e o status 400 são preservados; o contrato é coberto por teste unitário do tradutor. Os formatos próprios de autenticação, conectores e webhooks permanecem fora dessa padronização mecânica.
 
 ## 5. Direção das dependências entre módulos e servidor
 
