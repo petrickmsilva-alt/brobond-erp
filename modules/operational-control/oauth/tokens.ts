@@ -17,6 +17,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { getStore } from '../../../server/src/services';
 import { withTransaction } from '../../../server/src/db';
 import { R_OAUTH_TOKENS } from '../infrastructure/resources';
+import { RESOURCES } from '../../../server/src/resources';
 import { obterChaves } from './keys';
 import { OperationalError } from '../domain/errors';
 import { normalizarEscopos } from '../domain/scopes';
@@ -46,6 +47,8 @@ export type ClaimsToken = {
   jti: string;
   /** Empresa do consentimento — recorta o acesso do token. */
   emp: number;
+  /** Versão de credenciais da conta no momento da emissão. */
+  ver: number;
 };
 
 function novoJti(): string {
@@ -64,6 +67,9 @@ export async function emitirAccessToken(dados: {
   scopes: readonly string[];
   parentJti?: string;
 }, tx?: Tx): Promise<{ token: string; expires_in: number; jti: string; scope: string }> {
+  const store = getStore();
+  const usuario = await store.findOneWhere(RESOURCES.usuarios, { id: dados.usuarioId }, tx);
+  if (!usuarioOAuthElegivel(usuario)) throw new OperationalError('NAO_AUTENTICADO', 'Conta sem autorização para emitir credenciais OAuth.');
   const chaves = await obterChaves();
   const scope = normalizarEscopos(dados.scopes).join(' ');
   const agora = Math.floor(Date.now() / 1000);
@@ -78,6 +84,7 @@ export async function emitirAccessToken(dados: {
     exp: agora + TTL_ACCESS_S,
     jti,
     emp: dados.empresaId,
+    ver: Number(usuario.token_versao || 0),
   };
   const token = jwt.sign(claims as unknown as Record<string, unknown>, chaves.privateKey, {
     algorithm: 'RS256',
@@ -119,6 +126,15 @@ export async function emitirRefreshToken(dados: {
   return { token: valor, expires_in: TTL_REFRESH_S };
 }
 
+/** Estado da conta é autoridade para todos os consumidores OAuth (Control Plane e MCP). */
+function usuarioOAuthElegivel(usuario: Row | null): usuario is Row {
+  if (!usuario || usuario.ativo === false || usuario.trocar_senha === true) return false;
+  if (usuario.bloqueio_manual === true) return false;
+  if (usuario.bloqueado_ate && new Date(String(usuario.bloqueado_ate)).getTime() > Date.now()) return false;
+  if (usuario.acesso_expira_em && new Date(String(usuario.acesso_expira_em)).getTime() <= Date.now()) return false;
+  return true;
+}
+
 export type ValidacaoToken = {
   ok: boolean;
   claims?: ClaimsToken;
@@ -138,9 +154,14 @@ export async function validarAccessToken(token: string): Promise<ValidacaoToken>
     if (msg.includes('audience')) return { ok: false, motivo: 'audience' };
     return { ok: false, motivo: 'assinatura' };
   }
-  const row = await getStore().findOneWhere(R_OAUTH_TOKENS, { jti: claims.jti });
+  const store = getStore();
+  const row = await store.findOneWhere(R_OAUTH_TOKENS, { jti: claims.jti });
   if (!row || row.revoked_at) return { ok: false, motivo: 'revogado' };
   if (new Date(String(row.expires_at)).getTime() <= Date.now()) return { ok: false, motivo: 'expirado' };
+  const usuario = await store.findOneWhere(RESOURCES.usuarios, { id: Number(String(claims.sub).replace(/^user:/, '')) });
+  if (!usuarioOAuthElegivel(usuario) || !Number.isInteger(Number(claims.ver)) || Number(claims.ver) !== Number(usuario.token_versao || 0)) {
+    return { ok: false, motivo: 'revogado' };
+  }
   return { ok: true, claims };
 }
 
@@ -164,6 +185,16 @@ export async function trocarRefreshToken(refresh: string, clientId: string): Pro
       return { ok: false, motivo: 'reutilizado' };
     }
     if (new Date(String(row.expires_at)).getTime() <= Date.now()) return { ok: false, motivo: 'invalido' };
+    const usuario = await store.findOneWhere(RESOURCES.usuarios, { id: Number(row.usuario_id) }, tx);
+    if (!usuarioOAuthElegivel(usuario)) {
+      await revogarTudoDoUsuario(Number(row.usuario_id), tx);
+      return { ok: false, motivo: 'invalido' };
+    }
+    const empresas = await empresasDoUsuario(Number(row.usuario_id), Number(usuario.empresa_id) || 1);
+    if (!empresas.includes(Number(row.empresa_id))) {
+      await revogarTudoDoUsuario(Number(row.usuario_id), tx);
+      return { ok: false, motivo: 'invalido' };
+    }
 
     const consumidoEm = new Date().toISOString();
     const consumido = await store.tryUpdateIf(
@@ -350,7 +381,7 @@ function extrairJti(valor: string): string {
 }
 
 /** Revoga TODOS os tokens de um usuário (logout global / revogação de acesso). */
-export async function revogarTudoDoUsuario(usuarioId: number): Promise<number> {
+export async function revogarTudoDoUsuario(usuarioId: number, tx?: Tx): Promise<number> {
   const store = getStore();
   let n = 0;
   // Paginação por OFFSET: a varredura NÃO pode ter janela fixa — um usuário com
@@ -358,10 +389,10 @@ export async function revogarTudoDoUsuario(usuarioId: number): Promise<number> {
   // linhas (nunca removemos), então a ordem por `id` é estável e o paging é seguro.
   const pageSize = 500;
   for (let page = 1; ; page++) {
-    const res = await store.list(R_OAUTH_TOKENS, { page, pageSize, sort: 'id', dir: 'asc', filter: { usuario_id: usuarioId } });
+    const res = await store.list(R_OAUTH_TOKENS, { page, pageSize, sort: 'id', dir: 'asc', filter: { usuario_id: usuarioId } }, tx);
     for (const row of res.rows as Row[]) {
       if (row.revoked_at) continue;
-      const ok = await store.tryUpdateIf(R_OAUTH_TOKENS, Number(row.id), { revoked_at: null }, { revoked_at: new Date().toISOString() });
+      const ok = await store.tryUpdateIf(R_OAUTH_TOKENS, Number(row.id), { revoked_at: null }, { revoked_at: new Date().toISOString() }, tx);
       if (ok) n++;
     }
     if (res.rows.length < pageSize) break;
