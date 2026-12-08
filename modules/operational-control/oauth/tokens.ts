@@ -18,6 +18,7 @@ import { getStore } from '../../../server/src/services';
 import { withTransaction } from '../../../server/src/db';
 import { R_OAUTH_TOKENS } from '../infrastructure/resources';
 import { RESOURCES } from '../../../server/src/resources';
+import { empresasDoUsuario } from '../../../server/src/empresasAcesso';
 import { obterChaves } from './keys';
 import { OperationalError } from '../domain/errors';
 import { normalizarEscopos } from '../domain/scopes';
