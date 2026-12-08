@@ -11,7 +11,7 @@
 import { getStore } from '../../../server/src/services';
 import { getResource } from '../../../server/src/resources';
 import { HttpError } from '../../../server/src/errors';
-import { round2 } from '../../../server/src/utils';
+import { round2 } from '../../../packages/domain/src/numeros';
 import { cepNormalizado, cepValido, type ContextoCotacao, type Modalidade, type VolumeFrete } from '../domain/contract';
 import { obterConfigLogistica } from '../../../server/src/logistica';
 import { provedorPadrao } from './quotes';
