@@ -34,7 +34,7 @@ const VERIFIER = 'verifier-de-teste-com-43-caracteres-ou-mais-abcdefghij';
 let seq = 0;
 async function usuario(): Promise<number> {
   seq++;
-  const row = await getStore().insert(RESOURCES.usuarios, { nome: `OAuth ${seq}`, email: `oauth-${seq}-${Date.now()}@brobond.test`, perfil: 'admin', ativo: true });
+  const row = await getStore().insert(RESOURCES.usuarios, { nome: `OAuth ${seq}`, email: `oauth-${seq}-${Date.now()}@brobond.test`, perfil: 'admin', ativo: true, senha_hash: 'fixture-hash', senha_definida_em: new Date().toISOString() });
   return Number(row.id);
 }
 async function empresa(): Promise<number> {
