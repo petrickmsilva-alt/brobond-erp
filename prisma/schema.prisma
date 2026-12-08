@@ -151,6 +151,7 @@ model Usuario {
   mfaSecret       String?   @map("mfa_secret")
   mfaAtivadoEm    DateTime? @map("mfa_ativado_em") @db.Timestamptz
   mfaBackupHashes String?   @map("mfa_backup_hashes")
+  mfaUltimoPasso   BigInt?   @map("mfa_ultimo_passo")
 
   // Convite de acesso (token só em hash; expiração)
   conviteTokenHash String?   @map("convite_token_hash")
