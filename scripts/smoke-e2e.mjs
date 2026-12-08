@@ -273,7 +273,16 @@ const entradas = (entradaOp.json?.rows || []).filter((m) => m.tipo === 'entrada'
 check('E2: entrada de produto acabado ligada à OP pela FK', entradas.length === 1 && Number(entradas[0].quantidade) === 4, `entradas=${entradas.length} qtd=${entradas[0]?.quantidade}`);
 
 const eventos = await req('GET', `/ordens/${opId}/eventos`);
-const nomesEvento = (eventos.json || []).map((e) => e.evento);
+check('E2: GET eventos da OP responde 200', eventos.status === 200, `status=${eventos.status}`);
+// listEventosOrdem usa o contrato paginado de listarTodos: { rows, total, page, pageSize }.
+// Mantém suporte ao array legado para ambientes que ainda retornem o formato antigo.
+const eventosRows = Array.isArray(eventos.json)
+  ? eventos.json
+  : Array.isArray(eventos.json?.rows)
+    ? eventos.json.rows
+    : [];
+check('E2: eventos da OP retornam coleção', Array.isArray(eventosRows), `payload=${JSON.stringify(eventos.json).slice(0, 180)}`);
+const nomesEvento = eventosRows.map((e) => e.evento);
 check('E2: trilha registra liberada → apontamento → perda → concluida', ['liberada', 'apontamento', 'perda', 'concluida'].every((n) => nomesEvento.includes(n)), nomesEvento.join(','));
 
 const reaberta = await req('POST', `/ordens/${opId}/reabrir`, {});
