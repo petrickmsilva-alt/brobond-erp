@@ -33,7 +33,7 @@ async function empresa(): Promise<number> {
 }
 async function usuario(perfil: 'admin' | 'gerente' | 'operador' = 'admin', empresaId = 1): Promise<number> {
   seq++;
-  const r = await store.insert(RESOURCES.usuarios, { nome: `MCP ${seq}`, email: `mcp-${seq}-${Date.now()}@b.test`, perfil, ativo: true });
+  const r = await store.insert(RESOURCES.usuarios, { nome: `MCP ${seq}`, email: `mcp-${seq}-${Date.now()}@b.test`, perfil, ativo: true, senha_hash: 'fixture-hash', senha_definida_em: new Date().toISOString() });
   const id = Number(r.id);
   // Concede acesso explícito à empresa: `empresasDoUsuario` inclui a concessão
   // em `usuario_empresas`, então o token fica válido para o tenant do teste.
