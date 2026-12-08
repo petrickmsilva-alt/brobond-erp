@@ -138,6 +138,7 @@ test('F6: cliente público continua trocando sem segredo (nenhuma credencial exi
 test('F7: MemStore NÃO garante unicidade de idempotência (a autoridade é o índice UNIQUE do PostgreSQL)', async () => {
   const e = await empresa();
   const u = await usuario();
+  await store.update(RESOURCES.usuarios, u, { empresa_id: e });
   const chave = `k-${Date.now()}`;
   // Duas inserções cruas com a MESMA (empresa_id, idempotency_key): o MemStore
   // aceita as duas. No PostgreSQL o índice `uq_operational_operations_idempotencia`
