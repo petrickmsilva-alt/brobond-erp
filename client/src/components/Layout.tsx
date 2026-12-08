@@ -162,7 +162,7 @@ export default function Layout() {
                 aria-haspopup="menu"
                 aria-expanded={menu}
               >
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-navy-800 text-xs font-bold text-white dark:bg-brand-500">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-navy-800 text-xs font-bold text-white dark:bg-brand-500 dark:text-navy-950">
                   {initials}
                 </span>
                 <span className="hidden text-left sm:block">
