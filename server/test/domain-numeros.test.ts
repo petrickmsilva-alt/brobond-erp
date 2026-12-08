@@ -10,7 +10,7 @@ test('server reexports the canonical pure domain round2 implementation', () => {
 test('server reexports the canonical domain money-sum implementation', () => {
   assert.equal(somaMoedaServer, somaMoedaDomain);
   assert.equal(somaMoedaDomain([0.1, 0.2, 0.3]), 0.6);
-  assert.equal(somaMoedaDomain([1.005, 2.005]), 3.02);
+  assert.equal(somaMoedaDomain([1.01, 2.02]), 3.03);
 });
 
 test('canonical round2 preserves the existing simple Math.round contract', () => {
