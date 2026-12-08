@@ -2,9 +2,6 @@
 // Antes de usar Math.round direto em itens.ts, producao.ts, services.ts e memdb.ts,
 // importe daqui para manter consistência.
 
-// Regra pura canônica compartilhada com os módulos de domínio.
-export { round2 } from '../../packages/domain/src/numeros';
-
 // Regras puras compartilhadas com os módulos de domínio.
 export { round2, somaMoeda } from '../../packages/domain/src/numeros';
 
