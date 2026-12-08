@@ -1436,6 +1436,19 @@ export class PgStore implements Store {
     }, { isolation: 'read committed' });
   }
 
+  async consumeMfaTotpStep(usuarioId: number, step: number): Promise<boolean> {
+    if (!Number.isSafeInteger(step) || step < 0) return false;
+    const res = await q(
+      `UPDATE usuarios
+       SET mfa_ultimo_passo = $2, atualizado_em = now()
+       WHERE id = $1
+         AND (mfa_ultimo_passo IS NULL OR mfa_ultimo_passo < $2)
+       RETURNING id`,
+      [usuarioId, step]
+    );
+    return (res.rowCount ?? 0) === 1;
+  }
+
   async revogarSessoes(usuarioId: number, exceto?: string, tx?: Tx): Promise<number> {
     const res = await q(
       `UPDATE sessoes SET revogada_em = CASE WHEN $2::text IS NULL OR id <> $2 THEN now() ELSE revogada_em END, reauth_valid_until = NULL WHERE usuario_id = $1 AND revogada_em IS NULL`,
