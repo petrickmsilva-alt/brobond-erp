@@ -8,7 +8,7 @@
 // ============================================================================
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Inbox, RefreshCw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Inbox, RefreshCw } from 'lucide-react';
 import { apiFetch, ApiError } from '../../lib/api';
 import { Alert, EmptyState, PageHeader, Spinner } from '../../components/ui';
 import { DataTable, FilterBar, SearchInput, type DataTableColumn } from '../../components/ui-kit-negocios';
@@ -44,6 +44,8 @@ type Linha = {
   expira_em: string | null;
 };
 
+const PAGE_SIZE = 50;
+
 const ESTADOS_FILTRO = [
   '',
   'AGUARDANDO_PAGAMENTO',
@@ -65,24 +67,25 @@ export default function CommercePedidosPage() {
   const [estado, setEstado] = useState('');
   const [busca, setBusca] = useState('');
   const [buscaAplicada, setBuscaAplicada] = useState('');
+  const [pagina, setPagina] = useState(1);
 
   const carregar = useCallback(async () => {
     setCarregando(true);
     setErro('');
     try {
-      const params = new URLSearchParams({ page: '1', pageSize: '200' });
+      const params = new URLSearchParams({ page: String(pagina), pageSize: String(PAGE_SIZE) });
       if (canal) params.set('canal', canal);
+      if (estado) params.set('estado', estado);
       if (buscaAplicada) params.set('q', buscaAplicada);
       const r = await apiFetch<{ total: number; pedidos: Linha[] }>(`/commerce/pedidos?${params.toString()}`);
-      const filtradas = estado ? r.pedidos.filter((p) => p.estado === estado) : r.pedidos;
-      setLinhas(filtradas);
+      setLinhas(r.pedidos);
       setTotal(r.total);
     } catch (e) {
       setErro(e instanceof ApiError ? e.message : 'Não foi possível carregar os pedidos.');
     } finally {
       setCarregando(false);
     }
-  }, [canal, estado, buscaAplicada]);
+  }, [canal, estado, buscaAplicada, pagina]);
 
   useEffect(() => {
     const t = window.setTimeout(() => setBuscaAplicada(busca.trim()), 250);
@@ -175,10 +178,10 @@ export default function CommercePedidosPage() {
         }
       />
       <FilterBar>
-        <SearchInput value={busca} onChange={setBusca} placeholder="Buscar por pedido ou comprador…" label="Buscar pedidos" />
+        <SearchInput value={busca} onChange={(value) => { setBusca(value); setPagina(1); }} placeholder="Buscar por pedido ou comprador…" label="Buscar pedidos" />
         <label className="text-sm">
           <span className="mr-2 text-ink-soft">Canal</span>
-          <select className="input w-44" value={canal} onChange={(e) => setCanal(e.target.value)}>
+          <select className="input w-44" value={canal} onChange={(e) => { setCanal(e.target.value); setPagina(1); }}>
             <option value="">Todos</option>
             {CANAIS_PEDIDO.map((c) => (
               <option key={c.valor} value={c.valor}>
@@ -189,7 +192,7 @@ export default function CommercePedidosPage() {
         </label>
         <label className="text-sm">
           <span className="mr-2 text-ink-soft">Estado</span>
-          <select className="input w-48" value={estado} onChange={(e) => setEstado(e.target.value)}>
+          <select className="input w-48" value={estado} onChange={(e) => { setEstado(e.target.value); setPagina(1); }}>
             <option value="">Todos</option>
             {ESTADOS_FILTRO.filter(Boolean).map((v) => (
               <option key={v} value={v}>
@@ -221,9 +224,30 @@ export default function CommercePedidosPage() {
             getRowKey={(p) => p.sale_id}
             empty="Nenhum pedido nesta página."
           />
-          <div className="text-sm text-muted">
-            {total} pedido(s) no período consultado · {linhas.length} exibido(s)
-            {estado ? ' · filtro de estado aplicado na página atual' : ''}
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted" aria-live="polite">
+            <span>
+              {total} pedido(s) encontrados · {linhas.length} nesta página · página {pagina} de {Math.max(1, Math.ceil(total / PAGE_SIZE))}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="btn-secondary"
+                aria-label="Página anterior"
+                disabled={pagina <= 1 || carregando}
+                onClick={() => setPagina((atual) => Math.max(1, atual - 1))}
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Anterior
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                aria-label="Próxima página"
+                disabled={pagina >= Math.ceil(total / PAGE_SIZE) || carregando}
+                onClick={() => setPagina((atual) => atual + 1)}
+              >
+                Próxima <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </>
       )}
