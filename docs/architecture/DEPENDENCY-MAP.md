@@ -135,3 +135,30 @@ PROIBIDO:
 ---
 
 *Próximo documento: [`SOURCE-OF-TRUTH.md`](SOURCE-OF-TRUTH.md).*
+
+## Cadeia ExcelJS / Archiver / glob / unzipper — 2026-12-08
+
+A auditoria de segurança identificou a seguinte cadeia transitiva, mantida pelo ExcelJS 4.4.0:
+
+```text
+exceljs@4.4.0
+├── archiver@5.3.2
+│   └── archiver-utils
+│       └── glob
+└── unzipper
+```
+
+As versões transitivas antigas de `glob` e `unzipper` continham avisos de segurança relevantes, incluindo validação inadequada de padrões de exclusão e Zip Slip na extração de arquivos.
+
+### Política aplicada
+
+- Manter `exceljs@4.4.0` enquanto os módulos de importação/exportação dependem da API atual.
+- Forçar apenas as dependências transitivas vulneráveis por `overrides`: `glob@14.0.6` e `unzipper@0.12.5`.
+- Não usar `npm audit fix --force`, pois isso pode alterar a versão principal do ExcelJS e quebrar contratos de importação/exportação.
+- Versionar o `package-lock.json` gerado com os overrides; não considerar a correção concluída apenas pela alteração do `package.json`.
+
+### Validação registrada
+
+Em 2026-12-08, o CI executou build, testes de aplicação e PostgreSQL e confirmou `npm audit` com **zero vulnerabilidades após os overrides**. O lockfile atualizado foi publicado na branch do PR.
+
+Revalidar a árvore transitiva e executar os testes reais de XLSX sempre que ExcelJS, Archiver, unzipper ou glob forem atualizados.
