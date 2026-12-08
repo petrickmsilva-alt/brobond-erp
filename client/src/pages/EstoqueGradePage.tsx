@@ -221,7 +221,7 @@ export default function EstoqueGradePage() {
                 onClick={() => abrirCelula(linha, c)}
                 className={`min-w-[46px] rounded-md border px-1.5 py-1 text-xs font-semibold tabular-nums transition-colors ${
                   qtd === 0
-                    ? 'border-slate-200 text-slate-300 hover:border-brand-400 hover:text-brand-600'
+                    ? 'border-slate-200 text-slate-300 hover:border-brand-400 hover:text-brand-700 dark:hover:text-brand-300'
                     : alerta
                       ? 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100'
                       : 'border-slate-200 text-navy-800 hover:border-brand-400 hover:bg-brand-50'
