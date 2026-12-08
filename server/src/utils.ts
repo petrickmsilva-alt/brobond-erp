@@ -3,7 +3,7 @@
 // importe daqui para manter consistência.
 
 // Regra pura canônica compartilhada com os módulos de domínio.
-export { round2 } from '../../packages/domain/src/numeros.js';
+export { round2 } from '../../packages/domain/src/numeros';
 
 /**
  * Soma valores monetários em centavos inteiros e devolve reais já arredondados.
