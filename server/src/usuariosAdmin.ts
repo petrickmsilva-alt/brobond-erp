@@ -835,10 +835,13 @@ export async function encerrarSessoesUsuario(req: Request, res: Response) {
   await exigirAdminSobreUsuario(actor, row);
   if (Number(row.id) === Number(actor.id)) throw new HttpError(400, 'Para a sua própria conta, use Configurações → Sessões e dispositivos.');
 
-  const sessoes = await revogarTodas(id);
-  await revogarTudoDoUsuario(id);
   const versao = Number(row.token_versao || 0) + 1;
-  await store.update(RESOURCES.usuarios, id, { token_versao: versao });
+  const sessoes = await store.transaction(async (tx) => {
+    const encerradas = await revogarTodas(id, undefined, tx);
+    await revogarTudoDoUsuario(id, tx);
+    await store.update(RESOURCES.usuarios, id, { token_versao: versao }, tx);
+    return encerradas;
+  });
   await store.audit({
     usuario_id: actor.id,
     usuario: actor.name,
@@ -869,8 +872,10 @@ export async function forcarTrocaSenha(req: Request, res: Response) {
   if (!row.senha_definida_em) throw new HttpError(409, 'Convite pendente: reenvie o convite em vez de forçar a troca.');
   if (row.trocar_senha === true) throw new HttpError(400, 'A troca de senha já está marcada para este usuário.');
 
-  await store.update(RESOURCES.usuarios, id, { trocar_senha: true, token_versao: Number(row.token_versao || 0) + 1 });
-  await revogarTudoDoUsuario(id);
+  await store.transaction(async (tx) => {
+    await store.update(RESOURCES.usuarios, id, { trocar_senha: true, token_versao: Number(row.token_versao || 0) + 1 }, tx);
+    await revogarTudoDoUsuario(id, tx);
+  });
   await store.audit({
     usuario_id: actor.id,
     usuario: actor.name,
