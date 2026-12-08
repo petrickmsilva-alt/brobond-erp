@@ -279,7 +279,10 @@ export async function ensureAdmin(): Promise<void> {
 
 export async function login(req: Request, res: Response) {
   const email = normalizeEmail(req.body?.email);
-  const password = String(req.body?.password ?? '').trim();
+  // Senha é credencial opaca: não normalizar espaços nem qualquer caractere.
+  // A política de definição aceita espaços, portanto o login deve verificar
+  // exatamente a sequência recebida no cadastro/troca.
+  const password = String(req.body?.password ?? '');
 
   if (!email || !password) {
     return res.status(400).json({ error: 'E-mail e senha são obrigatórios' });
