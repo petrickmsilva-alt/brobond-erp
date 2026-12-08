@@ -874,12 +874,6 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
           userCache.delete(payload.id);
           return res.status(401).json({ error: 'Sessão encerrada em outro dispositivo. Entre novamente.' });
         }
-        // Sessão específica: revogada (logout/troca de senha) ou expirada → 401.
-        const sessao = await store.getSessao(String(payload.sid));
-        if (!sessao || sessao.revogada_em || new Date(sessao.expira_em).getTime() < Date.now()) {
-          userCache.delete(payload.id);
-          return res.status(401).json({ error: 'Sessão encerrada. Entre novamente.' });
-        }
         const user = toAuthUser(row);
         userCache.set(payload.id, { user, sid: String(payload.sid), at: Date.now() });
         payload = { ...user, sid: payload.sid } as typeof payload;
@@ -892,9 +886,28 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     }
   }
 
-  // O step-up é consultado no PostgreSQL em TODA requisição autenticada,
-  // inclusive quando o cache do usuário é utilizado. Assim, qualquer instância
-  // do servidor enxerga a mesma janela, e revogação/expiração são imediatas.
+  // A sessão é SEMPRE consultada no PostgreSQL, inclusive em cache hit.
+  // O cache de usuário é local ao processo; confiar nele para validar sid faria
+  // logout/revogação de outra instância levar até 30 s para produzir efeito.
+  if (Number(payload.id) > 0 && payload.sid) {
+    try {
+      const sessao = await getStore().getSessao(String(payload.sid));
+      if (
+        !sessao ||
+        Number(sessao.usuario_id) !== Number(payload.id) ||
+        sessao.revogada_em ||
+        new Date(sessao.expira_em).getTime() < Date.now()
+      ) {
+        userCache.delete(Number(payload.id));
+        return res.status(401).json({ error: 'Sessão encerrada. Entre novamente.' });
+      }
+    } catch {
+      return res.status(503).json({ error: 'Não foi possível validar a sessão. Tente novamente.' });
+    }
+  }
+
+  // O step-up também é consultado no PostgreSQL em TODA requisição autenticada.
+  // Assim, qualquer instância enxerga a mesma janela de reautenticação.
   if (Number(payload.id) > 0 && payload.sid) {
     try {
       (req as any).reauthValid = await getStore().hasSessionReauth(Number(payload.id), String(payload.sid));
