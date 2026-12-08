@@ -20,7 +20,7 @@ import { getStore } from '../../../server/src/services';
 import { getResource } from '../../../server/src/resources';
 import { escopoDoAtor, empresaDoRegistroAudit, assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita } from '../../../server/src/empresa';
 import { HttpError } from '../../../server/src/errors';
-import { round2 } from '../../../server/src/utils';
+import { round2 } from '../../../packages/domain/src/numeros';
 import { parseId } from '../../../server/src/validate';
 import { ehStoreKey, type StoreKey, type Modalidade } from '../domain/contract';
 import { TIPOS_REGRA } from '../domain/rules';
