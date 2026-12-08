@@ -1046,7 +1046,7 @@ export async function changePassword(req: Request, res: Response) {
   const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
   // Senha e revogação OAuth são confirmadas na mesma transação: não há janela
   // entre persistir a nova credencial e invalidar access/refresh tokens antigos.
-  await store.transaction(async (tx) => {
+  const outras = await store.transaction(async (tx) => {
     await store.update(RESOURCES.usuarios, u.id, {
       senha_hash: novaHash,
       senha_historico: empurrarHistorico(row.senha_historico, String(row.senha_hash || ''), await obterPolitica()),
@@ -1055,8 +1055,8 @@ export async function changePassword(req: Request, res: Response) {
       senha_definida_em: new Date().toISOString(),
     }, tx);
     await revogarTudoDoUsuario(u.id, tx);
+    return revogarTodas(u.id, sidAtual(req), tx);
   });
-  const outras = await revogarTodas(u.id, sidAtual(req));
   invalidateUserCache(u.id);
   limparReautenticacao(u.id);
   await store.audit({
@@ -1162,8 +1162,8 @@ export async function resetPassword(req: Request, res: Response) {
       ultimo_falha_em: null,
     }, tx);
     await revogarTudoDoUsuario(Number(row.id), tx);
+    await revogarTodas(Number(row.id), undefined, tx);
   });
-  await revogarTodas(Number(row.id));
   await registrarSucesso('reset', ip);
   await store
     .audit({
