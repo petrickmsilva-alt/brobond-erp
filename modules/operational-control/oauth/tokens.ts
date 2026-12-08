@@ -111,6 +111,10 @@ export async function emitirRefreshToken(dados: {
   scopes: readonly string[];
   parentJti?: string;
 }, tx?: Tx): Promise<{ token: string; expires_in: number }> {
+  const usuario = await getStore().findOneWhere(RESOURCES.usuarios, { id: dados.usuarioId }, tx);
+  if (!usuarioOAuthElegivel(usuario)) throw new OperationalError('NAO_AUTENTICADO', 'Conta sem autorização para emitir credenciais OAuth.');
+  const empresas = await empresasDoUsuario(dados.usuarioId, Number(usuario.empresa_id) || 1);
+  if (!empresas.includes(Number(dados.empresaId))) throw new OperationalError('SEM_PERMISSAO', 'Usuário sem acesso à empresa do consentimento OAuth.');
   const valor = randomBytes(32).toString('base64url');
   await getStore().insert(R_OAUTH_TOKENS, {
     jti: novoJti(),
