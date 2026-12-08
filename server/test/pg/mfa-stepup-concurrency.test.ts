@@ -50,6 +50,39 @@ test('código de recuperação MFA só pode ser consumido uma vez sob concorrên
   }
 });
 
+test('TOTP: apenas uma requisição concorrente consome o mesmo passo em PostgreSQL', async () => {
+  const { migrate, query } = await import('../../src/db');
+  await migrate();
+  const { getStore } = await import('../../src/services');
+  const store = getStore();
+  const email = `totp-race-${randomUUID()}@brobond.test`;
+  let userId = 0;
+  const passo = Math.floor(Date.now() / 30_000);
+  try {
+    const criado = await query<{ id: number }>(
+      `INSERT INTO usuarios (nome, email, perfil, ativo)
+       VALUES ('TOTP replay test', $1, 'admin', TRUE)
+       RETURNING id`,
+      [email]
+    );
+    userId = Number(criado.rows[0].id);
+    const resultados = await Promise.all(
+      Array.from({ length: 12 }, () => store.consumeMfaTotpStep(userId, passo))
+    );
+    assert.equal(resultados.filter(Boolean).length, 1, 'exatamente uma requisição consome o passo');
+    assert.equal(await store.consumeMfaTotpStep(userId, passo), false, 'o mesmo passo não pode ser reutilizado');
+    assert.equal(await store.consumeMfaTotpStep(userId, passo + 1), true, 'um passo posterior pode ser consumido');
+    assert.equal(await store.consumeMfaTotpStep(userId, passo), false, 'um passo anterior nunca volta a ser válido');
+    const salvo = await query<{ mfa_ultimo_passo: string }>(
+      'SELECT mfa_ultimo_passo FROM usuarios WHERE id = $1',
+      [userId]
+    );
+    assert.equal(Number(salvo.rows[0]?.mfa_ultimo_passo), passo + 1);
+  } finally {
+    if (userId) await query('DELETE FROM usuarios WHERE id = $1', [userId]);
+  }
+});
+
 test('step-up persiste por sessão, é visível fora do processo e respeita revogação/expiração', async () => {
   const { migrate, query } = await import('../../src/db');
   await migrate();

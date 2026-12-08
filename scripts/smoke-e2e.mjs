@@ -68,8 +68,10 @@ function base32Decode(s) {
   return Buffer.from(bytes);
 }
 
-function totp(segredo) {
-  const contador = Math.floor(Date.now() / 1000 / 30);
+function totp(segredo, deslocamentoPassos = 0) {
+  // O smoke executa dois logins consecutivos. Com proteção anti-replay, cada
+  // autenticação precisa consumir um passo RFC 6238 diferente.
+  const contador = Math.floor(Date.now() / 1000 / 30) + deslocamentoPassos;
   const buf = Buffer.alloc(8);
   buf.writeBigUInt64BE(BigInt(contador));
   const h = createHmac('sha1', base32Decode(segredo)).update(buf).digest();
@@ -103,7 +105,7 @@ const troca = await req('POST', '/auth/change-password', { senha_atual: SENHA_IN
 check('POST /auth/change-password', troca.status === 200, `status ${troca.status} ${msg(troca.json)}`);
 
 const login2 = await req('POST', '/auth/login', { email: EMAIL, password: SENHA_NOVA }, null);
-const mfa2 = await req('POST', '/auth/login/mfa', { mfa_ticket: login2.json?.mfa_ticket, codigo: totp(segredo) }, null);
+const mfa2 = await req('POST', '/auth/login/mfa', { mfa_ticket: login2.json?.mfa_ticket, codigo: totp(segredo, 1) }, null);
 token = mfa2.json?.token;
 check('relogin com senha definitiva + MFA', !!token, `status ${mfa2.status}`);
 
@@ -273,13 +275,27 @@ const entradas = (entradaOp.json?.rows || []).filter((m) => m.tipo === 'entrada'
 check('E2: entrada de produto acabado ligada à OP pela FK', entradas.length === 1 && Number(entradas[0].quantidade) === 4, `entradas=${entradas.length} qtd=${entradas[0]?.quantidade}`);
 
 const eventos = await req('GET', `/ordens/${opId}/eventos`);
-const nomesEvento = (eventos.json || []).map((e) => e.evento);
+check('E2: GET eventos da OP responde 200', eventos.status === 200, `status=${eventos.status}`);
+// listEventosOrdem usa o contrato paginado de listarTodos: { rows, total, page, pageSize }.
+// Mantém suporte ao array legado para ambientes que ainda retornem o formato antigo.
+const eventosRows = Array.isArray(eventos.json)
+  ? eventos.json
+  : Array.isArray(eventos.json?.rows)
+    ? eventos.json.rows
+    : null;
+check('E2: eventos da OP retornam coleção', Array.isArray(eventosRows), `payload=${JSON.stringify(eventos.json).slice(0, 180)}`);
+const nomesEvento = (eventosRows || []).map((e) => e.evento);
 check('E2: trilha registra liberada → apontamento → perda → concluida', ['liberada', 'apontamento', 'perda', 'concluida'].every((n) => nomesEvento.includes(n)), nomesEvento.join(','));
 
 const reaberta = await req('POST', `/ordens/${opId}/reabrir`, {});
 check('E2: POST /reabrir estorna (gerente)', reaberta.status === 200 && reaberta.json?.status === 'planejada', `status ${reaberta.status} ${msg(reaberta.json)}`);
 const apsApos = await req('GET', `/ordens/${opId}/apontamentos`);
-check('E2: reabrir descarta os apontamentos', Array.isArray(apsApos.json) && apsApos.json.length === 0, `apontamentos=${apsApos.json?.length}`);
+const apsAposRows = Array.isArray(apsApos.json)
+  ? apsApos.json
+  : Array.isArray(apsApos.json?.rows)
+    ? apsApos.json.rows
+    : null;
+check('E2: reabrir descarta os apontamentos', apsApos.status === 200 && Array.isArray(apsAposRows) && apsAposRows.length === 0, `status=${apsApos.status} apontamentos=${apsAposRows?.length ?? 'payload inválido'}`);
 
 const cancelada = await req('POST', `/ordens/${opId}/cancelar`, { motivo: 'Smoke: teste de cancelamento' });
 check('E2: POST /cancelar guarda o motivo', cancelada.status === 200 && cancelada.json?.status === 'cancelada' && cancelada.json?.motivo_cancelamento === 'Smoke: teste de cancelamento', `status ${cancelada.status} motivo=${cancelada.json?.motivo_cancelamento}`);

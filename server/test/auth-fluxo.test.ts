@@ -224,12 +224,13 @@ describe('Senha temporária de exibição única', () => {
 // ---------- 5) MFA/TOTP ----------
 describe('MFA/TOTP obrigatório para administradores', () => {
   test('TOTP base32/código/verificação (RFC 6238)', async () => {
-    const { gerarSegredoTOTP, codigoTOTP, verificarTOTP, uriTOTP } = await import('../src/totp');
+    const { gerarSegredoTOTP, codigoTOTP, passoTOTPValido, verificarTOTP, uriTOTP } = await import('../src/totp');
     const segredo = gerarSegredoTOTP();
     assert.match(segredo, /^[A-Z2-7]{32}$/);
     const codigo = codigoTOTP(segredo);
     assert.match(codigo, /^\d{6}$/);
     assert.equal(verificarTOTP(segredo, codigo), true);
+    assert.ok(Number.isSafeInteger(passoTOTPValido(segredo, codigo)), 'deve identificar o passo RFC 6238 aceito');
     assert.equal(verificarTOTP(segredo, '000000') === codigo === '000000' ? true : verificarTOTP(segredo, '000000'), false, 'código errado falha (na média)');
     assert.ok(uriTOTP('a@b.com', segredo).startsWith('otpauth://totp/'));
   });
@@ -265,14 +266,20 @@ describe('MFA/TOTP obrigatório para administradores', () => {
     assert.ok(r2.payload().segredo && r2.payload().qr.startsWith('data:image/'), 'QR + segredo do desafio');
 
     // passo 3: código correto ativa o MFA e entra
+    const codigo = codigoTOTP(r2.payload().segredo);
     let r3 = mockRes();
-    await loginMFA(mockReq(null, { mfa_ticket: ticket, codigo: codigoTOTP(r2.payload().segredo) }), r3.res);
+    await loginMFA(mockReq(null, { mfa_ticket: ticket, codigo }), r3.res);
     assert.equal(r3.code(), 200);
     const { verifyToken } = await import('../src/auth');
     const payload = verifyToken(r3.payload().token);
     assert.ok(payload.sid, 'token carrega sid da sessão');
     const bruto = (await getStore().listUsuariosRaw()).find((u: any) => Number(u.id) === Number(adminRow.id));
     assert.ok(bruto.mfa_ativado_em, 'MFA ativado no primeiro login');
+
+    // Reutilizar o mesmo ticket e o mesmo passo TOTP não pode criar outra sessão.
+    const replay = mockRes();
+    await loginMFA(mockReq(null, { mfa_ticket: ticket, codigo }), replay.res);
+    assert.equal(replay.code(), 401, 'replay do TOTP deve ser recusado');
 
     // passo 4: próximo login pede mfa_required (desafio, não cadastro)
     let r4 = mockRes();
