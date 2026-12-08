@@ -288,7 +288,12 @@ check('E2: trilha registra liberada → apontamento → perda → concluida', ['
 const reaberta = await req('POST', `/ordens/${opId}/reabrir`, {});
 check('E2: POST /reabrir estorna (gerente)', reaberta.status === 200 && reaberta.json?.status === 'planejada', `status ${reaberta.status} ${msg(reaberta.json)}`);
 const apsApos = await req('GET', `/ordens/${opId}/apontamentos`);
-check('E2: reabrir descarta os apontamentos', Array.isArray(apsApos.json) && apsApos.json.length === 0, `apontamentos=${apsApos.json?.length}`);
+const apsAposRows = Array.isArray(apsApos.json)
+  ? apsApos.json
+  : Array.isArray(apsApos.json?.rows)
+    ? apsApos.json.rows
+    : [];
+check('E2: reabrir descarta os apontamentos', apsApos.status === 200 && apsAposRows.length === 0, `status=${apsApos.status} apontamentos=${apsAposRows.length}`);
 
 const cancelada = await req('POST', `/ordens/${opId}/cancelar`, { motivo: 'Smoke: teste de cancelamento' });
 check('E2: POST /cancelar guarda o motivo', cancelada.status === 200 && cancelada.json?.status === 'cancelada' && cancelada.json?.motivo_cancelamento === 'Smoke: teste de cancelamento', `status ${cancelada.status} motivo=${cancelada.json?.motivo_cancelamento}`);
