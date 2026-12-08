@@ -221,7 +221,7 @@ export default function EstoqueGradePage() {
                 onClick={() => abrirCelula(linha, c)}
                 className={`min-w-[46px] rounded-md border px-1.5 py-1 text-xs font-semibold tabular-nums transition-colors ${
                   qtd === 0
-                    ? 'border-slate-200 text-slate-300 hover:border-brand-400 hover:text-brand-600'
+                    ? 'border-slate-200 text-slate-300 hover:border-brand-400 hover:text-brand-700 dark:hover:text-brand-300'
                     : alerta
                       ? 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100'
                       : 'border-slate-200 text-navy-800 hover:border-brand-400 hover:bg-brand-50'
@@ -511,7 +511,7 @@ export default function EstoqueGradePage() {
                       <strong className="tabular-nums text-navy-800">{formatNumber(g.total)}</strong> peça(s)
                     </span>
                     {g.gradeId === 0 && (
-                      <Link to="/produtos" className="ml-auto text-xs font-semibold text-brand-600 hover:underline">
+                      <Link to="/produtos" className="ml-auto text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">
                         Organizar por grade →
                       </Link>
                     )}

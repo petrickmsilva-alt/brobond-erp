@@ -120,7 +120,7 @@ export default function CanaisComerciaisPanel() {
                   <div className="flex items-center gap-1">
                     <Plug className="h-3.5 w-3.5" aria-hidden="true" /> {c.plataforma}
                   </div>
-                  <a href={c.endereco} target="_blank" rel="noreferrer" className="block text-brand-700 hover:underline">
+                  <a href={c.endereco} target="_blank" rel="noreferrer" className="block text-brand-700 hover:underline dark:text-brand-300">
                     {c.endereco}
                   </a>
                   {c.loja && <div>Loja: <span className="font-mono">{c.loja}</span></div>}

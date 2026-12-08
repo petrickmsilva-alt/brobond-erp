@@ -93,7 +93,7 @@ export default function CustoPage() {
             </div>
             <div className="card col-span-2 p-4 sm:col-span-1">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Preço sugerido total</div>
-              <div className="mt-1 text-lg font-bold tabular-nums text-brand-600">{formatMoney(totais.preco)}</div>
+              <div className="mt-1 text-lg font-bold tabular-nums text-brand-700 dark:text-brand-400">{formatMoney(totais.preco)}</div>
             </div>
           </div>
 
@@ -129,7 +129,7 @@ export default function CustoPage() {
                       <div className="font-bold tabular-nums text-navy-900">{f.custo_calculado != null ? formatMoney(f.custo_calculado) : '—'}</div>
                     </div>
                     <div className="rounded-lg bg-brand-50/60 p-2.5">
-                      <div className="text-[10px] font-semibold uppercase text-brand-600">Preço sugerido</div>
+                      <div className="text-[10px] font-semibold uppercase text-brand-700 dark:text-brand-400">Preço sugerido</div>
                       <div className="font-bold tabular-nums text-brand-700">{f.preco_sugerido != null ? formatMoney(f.preco_sugerido) : '—'}</div>
                     </div>
                   </div>

@@ -281,7 +281,7 @@ function CatalogoPublicoConteudo() {
         {data.como_comprar && <p className="mx-auto mt-3 max-w-2xl whitespace-pre-line text-sm text-navy-200">{data.como_comprar}</p>}
         {pedidoHabilitado && (
           <button
-            className="mx-auto mt-4 inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-brand-600"
+            className="mx-auto mt-4 inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2 text-sm font-semibold text-navy-950 shadow hover:bg-brand-400 active:bg-brand-700 active:text-white"
             onClick={() => { setPedidoEnviado(false); navigate(`${base}/pedido`); }}
             disabled={!cart.length}
           >
@@ -316,7 +316,7 @@ function CatalogoPublicoConteudo() {
                 {data.mostrar_preco && <option value="maior_preco">Maior preço</option>}
               </select>
               <label className="flex cursor-pointer items-center gap-2 whitespace-nowrap px-1 text-sm text-slate-600">
-                <input type="checkbox" checked={somenteDisponiveis} onChange={(e) => setSomenteDisponiveis(e.target.checked)} className="h-4 w-4 rounded border-slate-300 text-brand-600" />
+                <input type="checkbox" checked={somenteDisponiveis} onChange={(e) => setSomenteDisponiveis(e.target.checked)} className="h-4 w-4 rounded border-slate-300 text-brand-700" />
                 Com estoque
               </label>
             </div>
@@ -387,7 +387,7 @@ function CatalogoPublicoConteudo() {
                   {/* Preço varejo/atacado */}
                   {data.mostrar_preco && p.preco !== null && (
                     <div className="mt-2">
-                      <p className="text-base font-bold tabular-nums text-brand-600">{formatMoney(p.preco)}</p>
+                      <p className="text-base font-bold tabular-nums text-brand-700">{formatMoney(p.preco)}</p>
                       {p.preco_atacado !== null && p.preco_atacado !== p.preco_venda && (
                         <p className="text-[11px] tabular-nums text-slate-400">Atacado {formatMoney(p.preco_atacado)}</p>
                       )}
@@ -674,7 +674,7 @@ function ProdutoDetalhe({
                 </div>
                 {data.mostrar_preco && p.preco !== null && (
                   <div className="mt-3 flex items-end gap-2">
-                    <span className="text-2xl font-bold tabular-nums text-brand-600">{formatMoney(p.preco)}</span>
+                    <span className="text-2xl font-bold tabular-nums text-brand-700">{formatMoney(p.preco)}</span>
                     <span className="pb-0.5 text-[10px] uppercase tracking-wide text-slate-400">
                       {p.preco_tipo === 'atacado' ? 'preço atacado' : 'preço varejo'}
                     </span>
@@ -757,7 +757,7 @@ function ProdutoDetalhe({
                                 >
                                   {l.codigo}
                                   {l.tamanho_id === selTamanho && (
-                                    <span className="ml-1.5 text-[10px] font-normal text-brand-500">selecionado</span>
+                                    <span className="ml-1.5 text-[10px] font-normal text-brand-700">selecionado</span>
                                   )}
                                 </td>
                                 {p.medidas!.medidas.map((m) => {
