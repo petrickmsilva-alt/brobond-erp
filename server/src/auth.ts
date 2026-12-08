@@ -1043,7 +1043,7 @@ export async function changePassword(req: Request, res: Response) {
   // Senha alterada: sessões ERP de outros dispositivos e TODO o OAuth/MCP são invalidados.
   const outras = await revogarTodas(u.id, sidAtual(req));
   const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
-  const tokensOAuthRevogados = await revogarTudoDoUsuario(u.id);
+  await revogarTudoDoUsuario(u.id);
   invalidateUserCache(u.id);
   limparReautenticacao(u.id);
   await store.audit({
@@ -1189,6 +1189,8 @@ export async function migrarSenhasLegadas(): Promise<number> {
           trocar_senha: true,
           token_versao: Number(u.token_versao || 0) + 1,
         });
+        const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
+        await revogarTudoDoUsuario(Number(u.id));
         await store
           .audit({
             usuario_id: Number(u.id),
