@@ -64,6 +64,8 @@ export async function criarAtor(empresaId: number, perfil: Ator['perfil'] = 'ger
     perfil,
     empresa_id: empresaId,
     ativo: true,
+    senha_hash: 'fixture-hash',
+    senha_definida_em: new Date().toISOString(),
   });
   return {
     id: Number(row.id),
