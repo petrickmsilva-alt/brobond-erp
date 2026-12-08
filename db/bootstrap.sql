@@ -1151,6 +1151,8 @@ ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS mfa_secret TEXT;
 
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS mfa_ativado_em TIMESTAMPTZ;
 
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS mfa_ultimo_passo BIGINT;
+
 -- Convite de acesso (token só em hash; expiração)
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS convite_token_hash TEXT;
 
