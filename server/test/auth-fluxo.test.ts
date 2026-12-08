@@ -385,6 +385,7 @@ describe('Sessões com invalidação por dispositivo', () => {
     // chamar invalidateUserCache neste processo.
     assert.equal(await getStore().revogarSessao(String(payload!.sid)), true);
 
+    passou = false;
     const depois = mockRes();
     await requireAuth(
       mockReq(null, {}, {}, '203.0.113.20', { authorization: `Bearer ${token}` }),
