@@ -33,8 +33,6 @@ function cx(...partes: Array<string | false | null | undefined>): string {
   return partes.filter(Boolean).join(' ');
 }
 
-
-
 // ----------------------------------------------------------------------------
 // Checkbox — marcado, desmarcado, indeterminado (seleção parcial), desabilitado.
 // ----------------------------------------------------------------------------
