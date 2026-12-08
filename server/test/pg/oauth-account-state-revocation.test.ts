@@ -19,6 +19,7 @@ test('OAuth PG: bloqueio e revogação transacional invalidam access e refresh t
   const { RESOURCES } = await import('../../src/resources');
   const { emitirAccessToken, emitirRefreshToken, validarAccessToken, trocarRefreshToken, revogarTudoDoUsuario } =
     await import('../../../modules/operational-control/oauth/tokens');
+  const { SCOPES } = await import('../../../modules/operational-control/domain/scopes');
 
   const store = getStore();
   const sufixo = randomUUID();
@@ -38,7 +39,7 @@ test('OAuth PG: bloqueio e revogação transacional invalidam access e refresh t
     usuarioId,
     empresaId: 1,
     clientId: cliente,
-    scopes: ['workflow:read'],
+    scopes: [SCOPES.workflowRead],
   });
   const refresh = await emitirRefreshToken({
     usuarioId,
@@ -60,10 +61,7 @@ test('OAuth PG: bloqueio e revogação transacional invalidam access e refresh t
 
     assert.equal(revogados, 2, 'a transação deve revogar o access e o refresh token');
     assert.equal((await validarAccessToken(access.token)).ok, false, 'access token deve falhar após o commit');
-    await assert.rejects(
-      () => trocarRefreshToken(refresh.token, cliente),
-      'refresh token bloqueado não pode emitir novo par'
-    );
+    await assert.rejects(() => trocarRefreshToken(refresh.token, cliente), 'refresh token bloqueado não pode emitir novo par');
 
     // Reativar não pode ressuscitar tokens assinados com a versão anterior.
     await store.update(RESOURCES.usuarios, usuarioId, { bloqueio_manual: false });
