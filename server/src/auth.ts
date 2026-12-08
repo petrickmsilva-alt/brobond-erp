@@ -280,8 +280,7 @@ export async function ensureAdmin(): Promise<void> {
 export async function login(req: Request, res: Response) {
   const email = normalizeEmail(req.body?.email);
   // Senha é credencial opaca: não normalizar espaços nem qualquer caractere.
-  // A política de definição aceita espaços, portanto o login deve verificar
-  // exatamente a sequência recebida no cadastro/troca.
+  // E-mail continua normalizado separadamente.
   const password = String(req.body?.password ?? '');
 
   if (!email || !password) {
@@ -352,10 +351,9 @@ export async function login(req: Request, res: Response) {
         } catch { /* indiferente */ }
       }
 
-      // Bcrypt só considera os primeiros 72 bytes UTF-8. Se a entrada atingir
-      // esse limite, a verificação não prova que os bytes excedentes pertencem à
-      // senha original; não migrar automaticamente uma credencial ambígua.
-      // Hashes Argon2id antigos continuam elegíveis para atualização de parâmetros.
+      // Bcrypt considera no máximo 72 bytes UTF-8. Não migrar automaticamente
+      // entradas nesse limite: os bytes excedentes podem não ter sido verificados.
+      // Hashes Argon2id antigos continuam elegíveis à atualização de parâmetros.
       const migracaoSegura = verificacao.rehash
         ? Buffer.byteLength(password, 'utf8') < 72
         : !hashAtualizado(row.senha_hash);
@@ -388,7 +386,7 @@ export async function login(req: Request, res: Response) {
         if (!row.mfa_secret) {
           // Prepara o segredo pendente (cifrado) para o cadastro guiado.
           await prepararDesafio(row, async (segredo) => {
-            await store.update((await import('./resources')).RESOURCES.usuarios, user.id, { mfa_secret: cifrarSegredoMfa(segredo) });
+            await store.update((await import('./resources')).RESOURCES.usuarios, user.id, { mfa_secret: cifrarSegredoMfa(segredo), mfa_ultimo_passo: null });
           });
         }
         return res.json({
@@ -408,8 +406,7 @@ export async function login(req: Request, res: Response) {
   // Acesso de emergência: banco indisponível e credenciais do administrador
   // configuradas nas variáveis de ambiente (sessão de 1 h, sem MFA — o banco
   // está fora; token carrega id 0 e não permite ações de escrita sensíveis).
-  // ADMIN_PASSWORD é normalizada na configuração; manter trim restrito ao
-  // caminho de emergência preserva a recuperação histórica sem alterar senhas de usuários.
+  // ADMIN_PASSWORD é normalizada na configuração; trim restrito ao fallback emergencial.
   if (lookupFailed && emergencyLoginPermitido(req) && ADMIN_PASSWORD && email === ADMIN_EMAIL && senhasIguais(password.trim(), ADMIN_PASSWORD)) {
     const user: AuthUser = { id: 0, name: 'Administrador', email, perfil: 'admin' };
     console.warn('⚠️  Login de emergência do administrador (banco indisponível).');
@@ -459,13 +456,18 @@ export async function loginMFA(req: Request, res: Response) {
   if (acessoExpirado(row)) return res.status(403).json({ error: 'Acesso expirado. Fale com o administrador para renovar.' });
 
   const { decifrarSegredoMfa } = await import('./mfa');
-  const { verificarTOTP } = await import('./totp');
+  const { passoTOTPValido } = await import('./totp');
   const segredo = decifrarSegredoMfa(row.mfa_secret);
   if (!segredo) return res.status(400).json({ error: 'Não há MFA pendente para este usuário.' });
 
-  // Código do app… ou código de recuperação (uso único, para quando o celular some).
+  // Um passo TOTP só pode ser consumido uma vez, mesmo com tickets repetidos
+  // ou requisições concorrentes em processos diferentes.
+  const passo = passoTOTPValido(segredo, codigo);
+  const totpConsumido = passo !== null && await store.consumeMfaTotpStep(Number(row.id), passo);
+
+  // Código de recuperação continua sendo o caminho alternativo de uso único.
   let restantesBackup: number | null = null;
-  if (!verificarTOTP(segredo, codigo)) {
+  if (!totpConsumido) {
     const { hashCodigo } = await import('./mfaBackup');
     const restantes = await store.consumeMfaBackupCode(Number(row.id), hashCodigo(codigo));
     const consumido = restantes === null ? null : { restantes };
@@ -553,7 +555,7 @@ export async function mfaDesafio(req: Request, res: Response) {
   if (acessoExpirado(row)) throw new HttpError(403, 'Acesso expirado. Fale com o administrador para renovar.');
   if (row.mfa_ativado_em) throw new HttpError(400, 'MFA já está ativado para este usuário. Apenas o código é necessário.');
   const dados = await prepararDesafio(row, async (segredo) => {
-    await store.update(RESOURCES.usuarios, Number(row.id), { mfa_secret: cifrarSegredoMfa(segredo) });
+    await store.update(RESOURCES.usuarios, Number(row.id), { mfa_secret: cifrarSegredoMfa(segredo), mfa_ultimo_passo: null });
   });
   res.setHeader('Cache-Control', 'no-store');
   res.json(dados);
@@ -885,12 +887,6 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
           userCache.delete(payload.id);
           return res.status(401).json({ error: 'Sessão encerrada em outro dispositivo. Entre novamente.' });
         }
-        // Sessão específica: revogada (logout/troca de senha) ou expirada → 401.
-        const sessao = await store.getSessao(String(payload.sid));
-        if (!sessao || sessao.revogada_em || new Date(sessao.expira_em).getTime() < Date.now()) {
-          userCache.delete(payload.id);
-          return res.status(401).json({ error: 'Sessão encerrada. Entre novamente.' });
-        }
         const user = toAuthUser(row);
         userCache.set(payload.id, { user, sid: String(payload.sid), at: Date.now() });
         payload = { ...user, sid: payload.sid } as typeof payload;
@@ -903,9 +899,28 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     }
   }
 
-  // O step-up é consultado no PostgreSQL em TODA requisição autenticada,
-  // inclusive quando o cache do usuário é utilizado. Assim, qualquer instância
-  // do servidor enxerga a mesma janela, e revogação/expiração são imediatas.
+  // A sessão é SEMPRE consultada no PostgreSQL, inclusive em cache hit.
+  // O cache de usuário é local ao processo; confiar nele para validar sid faria
+  // logout/revogação de outra instância levar até 30 s para produzir efeito.
+  if (Number(payload.id) > 0 && payload.sid) {
+    try {
+      const sessao = await getStore().getSessao(String(payload.sid));
+      if (
+        !sessao ||
+        Number(sessao.usuario_id) !== Number(payload.id) ||
+        sessao.revogada_em ||
+        new Date(sessao.expira_em).getTime() < Date.now()
+      ) {
+        userCache.delete(Number(payload.id));
+        return res.status(401).json({ error: 'Sessão encerrada. Entre novamente.' });
+      }
+    } catch {
+      return res.status(503).json({ error: 'Não foi possível validar a sessão. Tente novamente.' });
+    }
+  }
+
+  // O step-up também é consultado no PostgreSQL em TODA requisição autenticada.
+  // Assim, qualquer instância enxerga a mesma janela de reautenticação.
   if (Number(payload.id) > 0 && payload.sid) {
     try {
       (req as any).reauthValid = await getStore().hasSessionReauth(Number(payload.id), String(payload.sid));
