@@ -547,7 +547,7 @@ export async function mfaDesafio(req: Request, res: Response) {
   if (acessoExpirado(row)) throw new HttpError(403, 'Acesso expirado. Fale com o administrador para renovar.');
   if (row.mfa_ativado_em) throw new HttpError(400, 'MFA já está ativado para este usuário. Apenas o código é necessário.');
   const dados = await prepararDesafio(row, async (segredo) => {
-    await store.update(RESOURCES.usuarios, Number(row.id), { mfa_secret: cifrarSegredoMfa(segredo) });
+    await store.update(RESOURCES.usuarios, Number(row.id), { mfa_secret: cifrarSegredoMfa(segredo), mfa_ultimo_passo: null });
   });
   res.setHeader('Cache-Control', 'no-store');
   res.json(dados);
