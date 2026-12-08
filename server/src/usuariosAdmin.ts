@@ -168,14 +168,17 @@ export async function aceitarConvite(req: Request, res: Response) {
   const erro = await validarSenhaUsuario(senha, { email: String(row.email) }, true);
   if (erro) throw new HttpError(400, erro, { senha: erro });
   const versao = Number(row.token_versao || 0) + 1;
-  await store.update(RESOURCES.usuarios, Number(row.id), {
-    senha_hash: await hashPassword(senha),
-    convite_token_hash: null,
-    convite_expira_em: null,
-    trocar_senha: false,
-    senha_provisoria: false,
-    senha_definida_em: new Date().toISOString(),
-    token_versao: versao,
+  await store.transaction(async (tx) => {
+    await store.update(RESOURCES.usuarios, Number(row.id), {
+      senha_hash: await hashPassword(senha),
+      convite_token_hash: null,
+      convite_expira_em: null,
+      trocar_senha: false,
+      senha_provisoria: false,
+      senha_definida_em: new Date().toISOString(),
+      token_versao: versao,
+    }, tx);
+    await revogarTudoDoUsuario(Number(row.id), tx);
   });
   await revogarTodas(Number(row.id));
   await store
@@ -227,14 +230,17 @@ export async function senhaTemporaria(req: Request, res: Response) {
 
   const senha = gerarSenhaTemporaria();
   const versao = Number(row.token_versao || 0) + 1;
-  await store.update(RESOURCES.usuarios, Number(row.id), {
-    senha_hash: await hashPassword(senha),
-    trocar_senha: true,
-    senha_provisoria: true,
-    senha_definida_em: new Date().toISOString(),
-    convite_token_hash: null,
-    convite_expira_em: null,
-    token_versao: versao,
+  await store.transaction(async (tx) => {
+    await store.update(RESOURCES.usuarios, Number(row.id), {
+      senha_hash: await hashPassword(senha),
+      trocar_senha: true,
+      senha_provisoria: true,
+      senha_definida_em: new Date().toISOString(),
+      convite_token_hash: null,
+      convite_expira_em: null,
+      token_versao: versao,
+    }, tx);
+    await revogarTudoDoUsuario(Number(row.id), tx);
   });
   const sessoes = await revogarTodas(Number(row.id));
   await store.audit({
