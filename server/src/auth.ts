@@ -763,8 +763,12 @@ export async function logoutAll(req: Request, res: Response) {
   const row = await store.findOneWhere(RESOURCES.usuarios, { id: u.id });
   if (!row) throw new HttpError(404, 'Usuário não encontrado.');
   const novo = Number(row.token_versao || 0) + 1;
-  await revogarTodas(u.id);
-  await store.update(RESOURCES.usuarios, u.id, { token_versao: novo });
+  const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
+  await store.transaction(async (tx) => {
+    await revogarTodas(u.id, undefined, tx);
+    await revogarTudoDoUsuario(u.id, tx);
+    await store.update(RESOURCES.usuarios, u.id, { token_versao: novo }, tx);
+  });
   await store.audit({
     usuario_id: u.id,
     usuario: u.name,
@@ -1033,17 +1037,20 @@ export async function changePassword(req: Request, res: Response) {
     throw new HttpError(400, 'Senha atual incorreta.', { senha_atual: 'Senha incorreta' });
   }
   const novaHash = await hashPassword(nova);
-  await store.update(RESOURCES.usuarios, u.id, {
-    senha_hash: novaHash,
-    senha_historico: empurrarHistorico(row.senha_historico, String(row.senha_hash || ''), await obterPolitica()),
-    trocar_senha: false,
-    senha_provisoria: false,
-    senha_definida_em: new Date().toISOString(),
-  });
-  // Senha alterada: sessões ERP de outros dispositivos e TODO o OAuth/MCP são invalidados.
-  const outras = await revogarTodas(u.id, sidAtual(req));
   const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
-  await revogarTudoDoUsuario(u.id);
+  // Senha e revogação OAuth são confirmadas na mesma transação: não há janela
+  // entre persistir a nova credencial e invalidar access/refresh tokens antigos.
+  await store.transaction(async (tx) => {
+    await store.update(RESOURCES.usuarios, u.id, {
+      senha_hash: novaHash,
+      senha_historico: empurrarHistorico(row.senha_historico, String(row.senha_hash || ''), await obterPolitica()),
+      trocar_senha: false,
+      senha_provisoria: false,
+      senha_definida_em: new Date().toISOString(),
+    }, tx);
+    await revogarTudoDoUsuario(u.id, tx);
+  });
+  const outras = await revogarTodas(u.id, sidAtual(req));
   invalidateUserCache(u.id);
   limparReautenticacao(u.id);
   await store.audit({
@@ -1130,26 +1137,27 @@ export async function resetPassword(req: Request, res: Response) {
   if (erro) throw new HttpError(400, erro, { senha: erro });
   const novaHash = await hashPassword(senha);
   const versao = Number(row.token_versao || 0) + 1;
-  await store.update(RESOURCES.usuarios, Number(row.id), {
-    senha_hash: novaHash,
-    senha_historico: empurrarHistorico(row.senha_historico, String(row.senha_hash || ''), await obterPolitica()),
-    reset_token_hash: null,
-    reset_expira_em: null,
-    convite_token_hash: null,
-    convite_expira_em: null,
-    trocar_senha: false,
-    senha_provisoria: false,
-    senha_definida_em: new Date().toISOString(),
-    token_versao: versao,
-    // Quem prova a identidade pelo e-mail desbloqueia a conta e zera as falhas.
-    bloqueado_ate: null,
-    motivo_bloqueio: null,
-    tentativas_falhas: 0,
-    ultimo_falha_em: null,
+  const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
+  await store.transaction(async (tx) => {
+    await store.update(RESOURCES.usuarios, Number(row.id), {
+      senha_hash: novaHash,
+      senha_historico: empurrarHistorico(row.senha_historico, String(row.senha_hash || ''), await obterPolitica()),
+      reset_token_hash: null,
+      reset_expira_em: null,
+      convite_token_hash: null,
+      convite_expira_em: null,
+      trocar_senha: false,
+      senha_provisoria: false,
+      senha_definida_em: new Date().toISOString(),
+      token_versao: versao,
+      bloqueado_ate: null,
+      motivo_bloqueio: null,
+      tentativas_falhas: 0,
+      ultimo_falha_em: null,
+    }, tx);
+    await revogarTudoDoUsuario(Number(row.id), tx);
   });
   await revogarTodas(Number(row.id));
-  const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
-  await revogarTudoDoUsuario(Number(row.id));
   await registrarSucesso('reset', ip);
   await store
     .audit({
