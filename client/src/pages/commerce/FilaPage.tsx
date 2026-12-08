@@ -256,6 +256,7 @@ export default function CommerceFilaPage() {
             ? 'O provedor pode já ter executado esta operação, mas o ERP não conseguiu confirmar. Reenfileirar pode duplicar pedido, pagamento ou publicação. Consulte o canal externo antes de confirmar.'
             : 'O evento esgotou as tentativas. Confirme que a causa foi corrigida e que não houve efeito externo antes de reenfileirar.'}
           confirmLabel="Reenfileirar agora"
+          danger={confirmando.estado === 'INDETERMINADO'}
           busy={reenfileirando === confirmando.id}
           onCancel={() => setConfirmando(null)}
           onConfirm={() => void reprocessar(confirmando.id)}
