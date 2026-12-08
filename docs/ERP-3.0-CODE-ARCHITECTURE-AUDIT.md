@@ -18,7 +18,9 @@ Esta é uma rodada incremental. Os achados abaixo foram confirmados por leitura 
 | A-006 | Normalização de cabeçalhos repetida no fluxo de importação CSV/XLSX/semântica | `csv.ts`, `importacaoUniversalLeitura.ts` e `importacaoUniversalSemantica.ts` repetiam a mesma decomposição Unicode, remoção de acentos, normalização de separadores e trim | PR #243 integrado: reutiliza `normalizarCabecalho` de `csv.ts`; serialização de células e fallback `coluna_N` permanecem no leitor XLSX; mapeamento semântico preserva aliases e níveis de confiança |
 | A-007 | Arredondamento de quantidades repetido no adaptador MemStore | `server/src/memdb.ts` mantinha uma cópia literal de `round3` já existente em `server/src/utils.ts`; a regra é idêntica (`Math.round(n * 1000) / 1000`) | PR #244 integrado: MemStore importa a implementação canônica; `aiPlatform.round3` permanece separado porque usa `toFixed(3)` e tem semântica de arredondamento distinta |
 
-| A-008 | Normalização textual para busca duplicada no cliente | `ui-kit.tsx` e `CommandPalette.tsx` aplicavam a mesma sequência: decomposição Unicode NFD, remoção de marcas diacríticas, conversão para minúsculas e `trim()` | Branch atual extrai `normalizarTextoBusca` para `client/src/lib/texto.ts`; `ui-kit-negocios.tsx` não é incluído porque sua regra não remove acentos e tem contrato diferente |\n\n**Estado da rodada:** A-001 a A-007 estão integradas na `main`. A-008 está em branch/PR; sua integração depende da aprovação integral dos checks aplicáveis.
+| A-008 | Normalização textual para busca duplicada no cliente | `ui-kit.tsx` e `CommandPalette.tsx` aplicavam a mesma sequência: decomposição Unicode NFD, remoção de marcas diacríticas, conversão para minúsculas e `trim()` | Branch atual extrai `normalizarTextoBusca` para `client/src/lib/texto.ts`; `ui-kit-negocios.tsx` não é incluído porque sua regra não remove acentos e tem contrato diferente |
+
+**Estado da rodada:** A-001 a A-007 estão integradas na `main`. A-008 está em branch/PR; sua integração depende da aprovação integral dos checks aplicáveis.
 
 ## 2. Dependências: risco transitivo separado
 
