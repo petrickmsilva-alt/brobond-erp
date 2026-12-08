@@ -156,6 +156,7 @@ test('F7: MemStore NÃO garante unicidade de idempotência (a autoridade é o í
 test('revogação: após revogarTudoDoUsuario, o access token deixa de validar (401)', async () => {
   const e = await empresa();
   const u = await usuario();
+  await store.update(RESOURCES.usuarios, u, { empresa_id: e });
   const { token } = await emitirAccessToken({ usuarioId: u, empresaId: e, clientId: 'c', scopes: [SCOPES.workflowRead] });
   assert.equal((await validarAccessToken(token)).ok, true);
   await revogarTudoDoUsuario(u);
