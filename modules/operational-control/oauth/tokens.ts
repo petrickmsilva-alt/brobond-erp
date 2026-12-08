@@ -167,9 +167,14 @@ export async function validarAccessToken(token: string): Promise<ValidacaoToken>
   }
   const store = getStore();
   const row = await store.findOneWhere(R_OAUTH_TOKENS, { jti: claims.jti });
-  if (!row || row.revoked_at) return { ok: false, motivo: 'revogado' };
-  if (new Date(String(row.expires_at)).getTime() <= Date.now()) return { ok: false, motivo: 'expirado' };
-  const usuario = await store.findOneWhere(RESOURCES.usuarios, { id: Number(String(claims.sub).replace(/^user:/, '')) });
+  if (!row || row.revoked_at || row.tipo !== 'access') return { ok: false, motivo: 'revogado' };
+  const expiraNoBanco = new Date(String(row.expires_at)).getTime();
+  if (!Number.isFinite(expiraNoBanco) || expiraNoBanco <= Date.now()) return { ok: false, motivo: 'expirado' };
+  const usuarioId = Number(String(claims.sub).replace(/^user:/, ''));
+  if (!Number.isInteger(usuarioId) || usuarioId <= 0 || Number(row.usuario_id) !== usuarioId || Number(row.empresa_id) !== Number(claims.emp) || String(row.client_id) !== String(claims.client_id)) {
+    return { ok: false, motivo: 'revogado' };
+  }
+  const usuario = await store.findOneWhere(RESOURCES.usuarios, { id: usuarioId });
   if (!usuarioOAuthElegivel(usuario) || !Number.isInteger(Number(claims.ver)) || Number(claims.ver) !== Number(usuario.token_versao || 0)) {
     return { ok: false, motivo: 'revogado' };
   }
