@@ -106,6 +106,46 @@ export async function assertCurrentLeaseAlive(lease = currentCronLease()): Promi
   }
 }
 
+/**
+ * Efeito externo pode ter sido confirmado no provedor antes de o processo cair.
+ * Uma unidade PROCESSING sem lease vigente não pode ser reenviada automaticamente:
+ * ela passa a UNKNOWN e exige reconciliação explícita.
+ */
+async function marcarUnidadesPresasComoDesconhecidas(lease: CronLease): Promise<number> {
+  const db = exigirPool();
+  const r = await db.query<{ idempotency_key: string }>(
+    `UPDATE cron_work_items w
+      SET state = 'UNKNOWN', error_code = 'LEASE_EXPIRED_UNKNOWN'
+      WHERE w.job_id = $1
+        AND w.state = 'PROCESSING'
+        AND w.started_at < clock_timestamp() - interval '10 minutes'
+        AND EXISTS (
+          SELECT 1 FROM cron_job_locks atual
+          WHERE atual.job_id = $1
+            AND atual.owner_id = $2::uuid
+            AND atual.execution_id = $3::uuid
+            AND atual.fencing_token = $4
+            AND atual.state = 'HELD'
+            AND atual.expires_at > clock_timestamp()
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM cron_job_locks anterior
+          WHERE anterior.job_id = w.job_id
+            AND anterior.owner_id = w.owner_id
+            AND anterior.execution_id = w.execution_id
+            AND anterior.fencing_token = w.fencing_token
+            AND anterior.state = 'HELD'
+            AND anterior.expires_at > clock_timestamp()
+        )
+      RETURNING idempotency_key`,
+    [lease.job, lease.owner, lease.execution, lease.token],
+  );
+  if (r.rowCount) {
+    evento('cron_unidades_preso_lease_expirado', lease, { quantidade: r.rowCount });
+  }
+  return r.rowCount ?? 0;
+}
+
 /** INSERT/UPDATE único: o banco arbitra as aquisições simultâneas. */
 export async function acquireCronLease(job: string, leaseMs = 30_000): Promise<CronLease | null> {
   const db = exigirPool();
@@ -129,8 +169,15 @@ export async function acquireCronLease(job: string, leaseMs = 30_000): Promise<C
     evento('cron_lock_recusado', candidate);
     return null;
   }
-  evento('cron_lock_adquirido', candidate, { fencing_token: String(r.rows[0].fencing_token) });
-  return { ...candidate, token: String(r.rows[0].fencing_token) };
+  const lease = { ...candidate, token: String(r.rows[0].fencing_token) };
+  try {
+    await marcarUnidadesPresasComoDesconhecidas(lease);
+  } catch {
+    // Falha na reconciliação não derruba o lease; o próximo ciclo tenta novamente.
+    evento('cron_reconciliacao_unidades_preso_falhou', lease);
+  }
+  evento('cron_lock_adquirido', candidate, { fencing_token: lease.token });
+  return lease;
 }
 
 export async function renewCronLease(lease: CronLease): Promise<boolean> {
@@ -269,8 +316,7 @@ export async function claimCronUnit(lease: CronLease, key: string, entity: strin
         execution_id = EXCLUDED.execution_id, fencing_token = EXCLUDED.fencing_token,
         attempts = cron_work_items.attempts + 1, started_at = clock_timestamp(), error_code = NULL
       WHERE cron_work_items.entity_id = EXCLUDED.entity_id
-        AND (cron_work_items.state IN ('PENDING', 'RETRYABLE', 'ABANDONED')
-          OR (cron_work_items.state = 'PROCESSING' AND cron_work_items.fencing_token < EXCLUDED.fencing_token))
+        AND cron_work_items.state IN ('PENDING', 'RETRYABLE', 'ABANDONED')
       RETURNING state`,
     [lease.job, key, entity, lease.owner, lease.execution, lease.token],
   );
@@ -330,8 +376,9 @@ async function persistUnitOutcome(lease: CronLease, key: string, entity: string,
 /**
  * Idempotência por unidade estável. Sem lease (modo demonstração / testes em
  * memória) executa o trabalho direto. Com lease, a chave concluída ou UNKNOWN
- * não reenvia. Efeito externo permanece no máximo at-least-once se o processo
- * cair depois do envio e antes de COMPLETED.
+ * não reenvia. Se o processo cair após iniciar um efeito externo, a unidade fica
+ * PROCESSING; após 10 minutos sem lease, o próximo proprietário a marca UNKNOWN.
+ * Ela exige reconciliação explícita e nunca é retomada automaticamente.
  */
 export async function withCronIdempotency<T>(key: string, entity: string, fn: () => Promise<T>): Promise<T | undefined> {
   const lease = currentCronLease();
