@@ -114,7 +114,7 @@ Ações sensíveis exigem **senha recente**, não apenas a sessão válida:
 
 Cada login cria um registro em `sessoes` com um **JTI** (24 bytes aleatórios); o JWT carrega `sid`.
 
-- `requireAuth` (e o WebSocket) validam: assinatura, `typ: 'access'`, **presença de `sid`** (tokens do modelo anterior são recusados), usuário ativo, `token_versao` e **sessão não revogada/não expirada**. Há cache de 30 s por usuário+sid; ações de revogação invalidam o cache na hora.
+- `requireAuth` (e o WebSocket) validam: assinatura, `typ: 'access'`, **presença de `sid`** (tokens do modelo anterior são recusados), usuário ativo, `token_versao` e **sessão não revogada/não expirada**. O cache de 30 s é apenas para atributos do usuário; a linha de sessão é consultada no PostgreSQL em toda requisição, de modo que logout/revogação individual e logout-all tenham efeito entre instâncias sem depender do cache local. Alterações de perfil/ativação que não revoguem a sessão podem levar até 30 s para refletir em outro processo.
 - TTL: 8 h, ou 30 dias com "Lembrar-me" (mesmo prazo do JWT). Limpeza diária de sessões encerradas há mais de 7 dias.
 - **Invalidação automática:**
 
