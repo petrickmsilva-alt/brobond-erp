@@ -1909,9 +1909,6 @@ if (process.env.NODE_ENV === 'production') {
 // Erros
 // ----------------------------------------------------------------------------
 app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
-  if (err?.type === 'entity.parse.failed') {
-    return res.status(400).json({ error: 'JSON inválido no corpo da requisição' });
-  }
   const httpErr = toHttpError(err, (req as any).resource);
   if (httpErr.status >= 500) reportarErro(new Error('Erro interno de requisição HTTP'), { method: req.method, rota: typeof req.route?.path === 'string' ? req.route.path : '(middleware)', request_id: res.locals.requestId, status: httpErr.status });
   res.status(httpErr.status).json({
