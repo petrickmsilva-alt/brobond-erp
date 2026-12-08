@@ -2323,6 +2323,8 @@ async function aplicarEfeitosUsuario(before: Row, row: Row, data: Payload, actor
   const desativou = before.ativo !== false && row.ativo === false;
   const reativou = before.ativo === false && row.ativo !== false;
   const perfilMudou = data.perfil !== undefined && data.perfil !== null && String(data.perfil) !== String(before.perfil);
+  const camposSeguranca = ['acesso_expira_em', 'bloqueio_manual', 'bloqueado_ate', 'trocar_senha', 'portal_representante'];
+  const estadoSegurancaMudou = camposSeguranca.some((campo) => Object.prototype.hasOwnProperty.call(data, campo) && String(data[campo] ?? '') !== String(before[campo] ?? ''));
 
   if (desativou) {
     const patch: Record<string, unknown> = { token_versao: Number(row.token_versao || 0) + 1 };
@@ -2373,7 +2375,7 @@ async function aplicarEfeitosUsuario(before: Row, row: Row, data: Payload, actor
       tx
     );
   }
-  if (perfilMudou && !desativou) {
+  if ((perfilMudou || estadoSegurancaMudou) && !desativou) {
     const atual = (await s.findOneWhere(r, { id }, tx)) ?? row;
     await s.update(r, id, { token_versao: Number(atual.token_versao || 0) + 1 }, tx);
     const sessoes = await revogarTodas(id, undefined, tx);
@@ -2385,8 +2387,8 @@ async function aplicarEfeitosUsuario(before: Row, row: Row, data: Payload, actor
         acao: 'seguranca',
         recurso: 'usuarios',
         registro_id: id,
-        descricao: `Perfil de ${String(before.nome || before.email)} alterado de "${String(before.perfil)}" para "${String(data.perfil)}" por ${actor.name} — sessões encerradas (${sessoes}), novo perfil vale no próximo login`,
-        dados: { de: before.perfil, para: data.perfil, sessoes_encerradas: sessoes },
+        descricao: `${perfilMudou ? `Perfil de ${String(before.nome || before.email)} alterado de "${String(before.perfil)}" para "${String(data.perfil)}"` : `Estado de acesso de ${String(before.nome || before.email)} alterado`} por ${actor.name} — sessões e credenciais OAuth encerradas (${sessoes} sessão(ões))`,
+        dados: { perfil_anterior: before.perfil, perfil_novo: data.perfil ?? before.perfil, campos_seguranca_alterados: camposSeguranca.filter((campo) => Object.prototype.hasOwnProperty.call(data, campo)), sessoes_encerradas: sessoes },
         empresa_id: empresaDoAtorAudit(actor),
       },
       tx
