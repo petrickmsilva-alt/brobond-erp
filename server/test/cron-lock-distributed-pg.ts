@@ -47,6 +47,10 @@ test('PostgreSQL real: aquisição entre processos e fencing transacional de uni
     const { rows } = await setup.query("SELECT count(*)::int AS n FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind IN ('r','p','v','m','f')");
     assert.equal(rows[0].n, 0, 'banco de teste deve estar vazio');
     await setup.query(readFileSync(`${root}/db/migrations/0098_cron_job_locks.sql`, 'utf8'));
+    // A 0099 também altera commerce_outbox; este teste cria apenas a dependência mínima
+    // para aplicar a migração real e validar o contrato UNKNOWN sem duplicar seu DDL.
+    await setup.query('CREATE TABLE commerce_outbox (estado text NOT NULL)');
+    await setup.query(readFileSync(`${root}/db/migrations/0099_cron_unknown_outbox.sql`, 'utf8'));
     await setup.query('CREATE TABLE cron_lock_test_effects (id integer PRIMARY KEY)');
   } finally { await setup.end(); }
 
