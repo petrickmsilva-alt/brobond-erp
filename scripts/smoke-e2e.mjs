@@ -280,9 +280,9 @@ const eventosRows = Array.isArray(eventos.json)
   ? eventos.json
   : Array.isArray(eventos.json?.rows)
     ? eventos.json.rows
-    : [];
+    : null;
 check('E2: eventos da OP retornam coleção', Array.isArray(eventosRows), `payload=${JSON.stringify(eventos.json).slice(0, 180)}`);
-const nomesEvento = eventosRows.map((e) => e.evento);
+const nomesEvento = (eventosRows || []).map((e) => e.evento);
 check('E2: trilha registra liberada → apontamento → perda → concluida', ['liberada', 'apontamento', 'perda', 'concluida'].every((n) => nomesEvento.includes(n)), nomesEvento.join(','));
 
 const reaberta = await req('POST', `/ordens/${opId}/reabrir`, {});
@@ -292,8 +292,8 @@ const apsAposRows = Array.isArray(apsApos.json)
   ? apsApos.json
   : Array.isArray(apsApos.json?.rows)
     ? apsApos.json.rows
-    : [];
-check('E2: reabrir descarta os apontamentos', apsApos.status === 200 && apsAposRows.length === 0, `status=${apsApos.status} apontamentos=${apsAposRows.length}`);
+    : null;
+check('E2: reabrir descarta os apontamentos', apsApos.status === 200 && Array.isArray(apsAposRows) && apsAposRows.length === 0, `status=${apsApos.status} apontamentos=${apsAposRows?.length ?? 'payload inválido'}`);
 
 const cancelada = await req('POST', `/ordens/${opId}/cancelar`, { motivo: 'Smoke: teste de cancelamento' });
 check('E2: POST /cancelar guarda o motivo', cancelada.status === 200 && cancelada.json?.status === 'cancelada' && cancelada.json?.motivo_cancelamento === 'Smoke: teste de cancelamento', `status ${cancelada.status} motivo=${cancelada.json?.motivo_cancelamento}`);
