@@ -462,8 +462,16 @@ oauthRouter.post('/oauth/token', wrap(async (req, res) => {
       String(req.body?.code_verifier ?? '')
     );
     const scopes = normalizarEscopos(consumido.scope);
-    const access = await emitirAccessToken({ usuarioId: consumido.usuarioId, empresaId: consumido.empresaId, clientId, scopes });
+    // Vincula o access token original à raiz do refresh grant. Sem esse elo,
+    // revogar o refresh deixaria o access inicial utilizável até expirar.
     const refresh = await emitirRefreshToken({ usuarioId: consumido.usuarioId, empresaId: consumido.empresaId, clientId, scopes });
+    const access = await emitirAccessToken({
+      usuarioId: consumido.usuarioId,
+      empresaId: consumido.empresaId,
+      clientId,
+      scopes,
+      parentJti: refresh.jti,
+    });
     await auditarOperacao({ empresaId: consumido.empresaId, actorId: consumido.usuarioId, eventType: 'oauth.token_issued', payload: { client_id: clientId, scopes } });
     res.json({ access_token: access.token, token_type: 'Bearer', expires_in: access.expires_in, refresh_token: refresh.token, scope: access.scope });
     return;

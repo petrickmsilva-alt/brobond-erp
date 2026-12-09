@@ -126,3 +126,83 @@ test('OAuth consent: upsert concorrente respeita índice parcial, isolamento e r
   assert.ok((await a.get(RESOURCES.oauth_consents, Number(updated.id)))?.revoked_at);
   assert.equal(await a.countWhere(RESOURCES.oauth_consents, { usuario_id: user.id, client_id: client, empresa_id: emp.id, revoked_at: null }), 1);
 });
+
+test('OAuth refresh: revogação e rotação concorrentes compartilham lock de concessão no PostgreSQL', { skip }, async () => {
+  const { migrate } = await import('../src/db');
+  await migrate();
+  const { getStore } = await import('../src/services');
+  const { RESOURCES } = await import('../src/resources');
+  const { emitirAccessToken, emitirRefreshToken, trocarRefreshToken, validarAccessToken, revogarToken } =
+    await import('../../modules/operational-control/oauth/tokens');
+  const store = getStore();
+  const empresa = await store.insert(RESOURCES.empresas, { nome: `OAuth grant lock ${sufixo}` });
+  const usuario = await store.insert(RESOURCES.usuarios, {
+    nome: 'OAuth grant lock PG',
+    email: `oauth-grant-lock-${sufixo}-${Math.random()}@brobond.test`,
+    perfil: 'admin',
+    ativo: true,
+    senha_hash: 'fixture-hash',
+    senha_definida_em: new Date().toISOString(),
+    empresa_id: Number(empresa.id),
+  });
+  await store.insert(RESOURCES.usuario_empresas, {
+    usuario_id: Number(usuario.id),
+    empresa_id: Number(empresa.id),
+  });
+
+  const clientId = `oauth-grant-lock-${sufixo}`;
+  const scopes = ['brobond:system:read'];
+  const raiz = await emitirRefreshToken({
+    usuarioId: Number(usuario.id),
+    empresaId: Number(empresa.id),
+    clientId,
+    scopes,
+  });
+  const accessRaiz = await emitirAccessToken({
+    usuarioId: Number(usuario.id),
+    empresaId: Number(empresa.id),
+    clientId,
+    scopes,
+    parentJti: raiz.jti,
+  });
+  const geracao1 = await trocarRefreshToken(raiz.token, clientId);
+
+  // Concessão independente no mesmo contexto não pode ser atingida pelo cascade.
+  const independente = await emitirRefreshToken({
+    usuarioId: Number(usuario.id),
+    empresaId: Number(empresa.id),
+    clientId,
+    scopes,
+  });
+  const accessIndependente = await emitirAccessToken({
+    usuarioId: Number(usuario.id),
+    empresaId: Number(empresa.id),
+    clientId,
+    scopes,
+    parentJti: independente.jti,
+  });
+  // Simula um access legado sem parent_jti, ainda dentro do TTL.
+  const accessLegado = await emitirAccessToken({
+    usuarioId: Number(usuario.id),
+    empresaId: Number(empresa.id),
+    clientId,
+    scopes,
+  });
+
+  // As duas operações usam conexões PostgreSQL independentes do pool.
+  const concorrentes = await Promise.allSettled([
+    revogarToken(raiz.token, clientId),
+    trocarRefreshToken(geracao1.refresh_token, clientId),
+  ]);
+  assert.ok(concorrentes.some((resultado) => resultado.status === 'fulfilled'));
+  assert.equal((await validarAccessToken(accessRaiz.token)).ok, false);
+  assert.equal((await validarAccessToken(geracao1.access_token)).ok, false);
+  assert.equal((await validarAccessToken(accessLegado.token)).ok, false);
+  assert.equal((await validarAccessToken(accessIndependente.token)).ok, true);
+
+  if (concorrentes[1].status === 'fulfilled') {
+    assert.equal((await validarAccessToken(concorrentes[1].value.access_token)).ok, false);
+    await assert.rejects(() => trocarRefreshToken(concorrentes[1].value.refresh_token, clientId), /inválido|reutilizado|revogada/i);
+  }
+});
+

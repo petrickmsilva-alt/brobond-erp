@@ -268,6 +268,65 @@ test('refresh: reutilização do token anterior revoga toda a família derivada'
   );
 });
 
+
+test('refresh: revogação explícita encerra a concessão inteira, inclusive access tokens irmãos e descendentes', async () => {
+  const uid = await usuario();
+  const eid = await empresa();
+  await getStore().insert(RESOURCES.usuario_empresas, { usuario_id: uid, empresa_id: eid });
+  const inicial = await emitirRefreshToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes: [SCOPES.githubRead] });
+  const accessInicial = await emitirAccessToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes: [SCOPES.githubRead], parentJti: inicial.jti });
+  const par1 = await trocarRefreshToken(inicial.token, CLIENTE);
+  const par2 = await trocarRefreshToken(par1.refresh_token, CLIENTE);
+
+  assert.equal((await validarAccessToken(accessInicial.token)).ok, true);
+  assert.equal((await validarAccessToken(par1.access_token)).ok, true);
+  assert.equal((await validarAccessToken(par2.access_token)).ok, true);
+  assert.equal(await revogarToken(par2.refresh_token, CLIENTE), true);
+
+  assert.equal((await validarAccessToken(accessInicial.token)).ok, false, 'access original do authorization-code grant também deve ser revogado');
+  assert.equal((await validarAccessToken(par1.access_token)).ok, false, 'access irmão da geração anterior também deve ser revogado');
+  assert.equal((await validarAccessToken(par2.access_token)).ok, false, 'access descendente deve ser revogado');
+  await assert.rejects(
+    () => trocarRefreshToken(par2.refresh_token, CLIENTE),
+    /inválido|reutilizado|família de tokens revogada/i,
+    'refresh revogado não pode ser reutilizado',
+  );
+  await assert.rejects(
+    () => trocarRefreshToken(inicial.token, CLIENTE),
+    /inválido|reutilizado|família de tokens revogada/i,
+    'nenhuma geração anterior da concessão pode continuar renovando',
+  );
+  assert.equal(await revogarToken(par2.refresh_token, CLIENTE), false, 'revogação repetida não deve registrar nova alteração');
+});
+
+test('refresh: revogação e rotação concorrentes são serializadas por concessão sem afetar outra concessão', async () => {
+  const uid = await usuario();
+  const eid = await empresa();
+  await getStore().insert(RESOURCES.usuario_empresas, { usuario_id: uid, empresa_id: eid });
+  const scopes = [SCOPES.githubRead];
+  const raiz = await emitirRefreshToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes });
+  const accessRaiz = await emitirAccessToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes, parentJti: raiz.jti });
+  const geracao1 = await trocarRefreshToken(raiz.token, CLIENTE);
+  const independente = await emitirRefreshToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes });
+  const accessIndependente = await emitirAccessToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes, parentJti: independente.jti });
+  const accessLegadoSemVinculo = await emitirAccessToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes });
+
+  const resultados = await Promise.allSettled([
+    revogarToken(raiz.token, CLIENTE),
+    trocarRefreshToken(geracao1.refresh_token, CLIENTE),
+  ]);
+  assert.ok(resultados.some((resultado) => resultado.status === 'fulfilled'), 'ao menos uma operação concorrente deve concluir');
+  assert.equal((await validarAccessToken(accessRaiz.token)).ok, false, 'access inicial da família revogada não pode sobreviver');
+  assert.equal((await validarAccessToken(geracao1.access_token)).ok, false, 'access descendente não pode sobreviver');
+  if (resultados[1].status === 'fulfilled') {
+    assert.equal((await validarAccessToken(resultados[1].value.access_token)).ok, false, 'access emitido durante a corrida deve ser revogado');
+    await assert.rejects(() => trocarRefreshToken(resultados[1].value.refresh_token, CLIENTE), /inválido|reutilizado|revogada/i);
+  }
+  assert.equal((await validarAccessToken(accessIndependente.token)).ok, true, 'outra concessão nova do mesmo usuário/empresa/cliente deve permanecer ativa');
+  assert.equal((await validarAccessToken(accessLegadoSemVinculo.token)).ok, false, 'access legado sem vínculo deve ser invalidado em modo conservador');
+  await assert.rejects(() => trocarRefreshToken(raiz.token, CLIENTE), /inválido|reutilizado|revogada/i);
+});
+
 // ---------------------------------------------------------------------------
 // 6) ROTEAMENTO DE IDENTIDADE — RS256 (OAuth) × HS256 (sessão do ERP)
 // ---------------------------------------------------------------------------
