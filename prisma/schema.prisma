@@ -30,18 +30,23 @@
 // é idempotente e cria APENAS os objetos do commerce — ela assume que
 // as tabelas do ERP (usuarios, produtos, tamanhos, ...) já existem.
 //
-//   • Banco novo             : o boot do ERP cria tudo (db/schema.sql
-//                              agora espelha a fusão).
-//   • Banco de produção      : `prisma migrate deploy` OU o próprio
-//                              boot do ERP (db/migrations/0012_…)
-//                              aplicam a fusão — os dois caminhos são
-//                              seguros e convergem para o mesmo
-//                              estado (SQL idempotente).
+//   • Banco novo             : o boot do ERP aplica db/schema.sql e a
+//                              cadeia db/migrations/*.sql.
+//   • Banco de produção      : o runner do ERP (server/src/db.ts) usa
+//                              schema_migrations como registro canônico.
+//                              A auditoria read-only de 2026-12-09 confirmou
+//                              140 registros e NÃO encontrou
+//                              public._prisma_migrations na branch production.
+//   • NÃO execute `prisma migrate deploy` em produção até existir uma
+//     reconciliação formal e testada do histórico Prisma com o runner SQL.
+//     A ausência de _prisma_migrations significa que o Prisma pode tentar
+//     executar toda a cadeia Prisma; não presumir que a idempotência dos
+//     espelhos torna essa operação segura.
 //   • NUNCA rode `prisma migrate dev` contra este banco: o shadow
 //     database do Prisma não conhece as tabelas do ERP e a ferramenta
-//     tentaria reescrevê-las. Mudanças no schema passam por
-//     db/schema.sql + db/migrations (lado ERP) ou por migrations
-//     Prisma criadas com --create-only e revisadas (lado commerce).
+//     tentaria reescrevê-las. Mudanças do ERP passam por
+//     db/schema.sql + db/migrations; mudanças do bounded context commerce
+//     exigem migration espelhada, --create-only, revisão e teste dual-track.
 //
 // TENANCY: Empresa (multiempresa) + Usuario (identidade/proveniência)
 // -------------------------------------------------------------------
@@ -90,16 +95,18 @@
 //     dono de nenhuma tabela do ERP.
 //   • PROIBIDO: criar tabela do ERP exclusivamente no Prisma, rodar
 //     `prisma migrate dev` contra este banco, ou tratar o schema.prisma
-//     como inventário do ERP (ele cobre 11 de 116 tabelas — o inventário
-//     real é docs/ERP-3.0-ARCHITECTURE-INVENTORY.json, gerado por
-//     `npm run architecture:audit`).
-//   • As migrations Prisma (prisma/migrations/) são dual-track: o MESMO
-//     SQL é aplicado pelo boot do ERP (db/migrations/0012 e seguintes).
-//     Elas estão registradas em _prisma_migrations para o `migrate
-//     deploy` não tentar recriar o que o boot já criou.
-//   • Por isso TODA migration Prisma tem espelho `db/migrations/NNNN_<mesmo
-//     nome>.sql`, e nenhum modelo declara coluna que o ERP não cria. Os dois
-//     casos são reprovados por `server/test/prisma-dual-track.test.ts`.
+//     como inventário do ERP. O inventário completo é
+//     docs/ERP-3.0-ARCHITECTURE-INVENTORY.json, gerado por
+//     `npm run architecture:audit`; as contagens devem vir desse artefato.
+//   • As migrations Prisma (prisma/migrations/) possuem espelhos SQL em
+//     db/migrations, mas isso NÃO significa que exista histórico Prisma
+//     registrado em produção. Na coleta de 2026-12-09, os 140 registros
+//     estavam em schema_migrations e _prisma_migrations não existia.
+//   • Toda migration Prisma deve ter espelho `db/migrations/NNNN_<mesmo
+//     nome>.sql`, e nenhum modelo pode declarar coluna que o ERP não cria.
+//     A paridade é verificada por `server/test/prisma-dual-track.test.ts`.
+//   • Antes de alterar esse contrato, revisar ADR-0011, ADR-0014 e o
+//     relatório `docs/auditoria/frente-c-banco-2026-12-09.md`.
 
 generator client {
   provider        = "prisma-client-js"
