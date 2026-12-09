@@ -401,9 +401,10 @@ test('08b. garantirPedidoDaSale recusa sale pertencente a outra empresa', { skip
   await migrate();
   const { garantirPedidoDaSale } = await import('../../src/commerce/pedidos');
   const a = await novoTenant();
-  const b = await novoTenant();
   try {
-    const saleId = `sale-cross-tenant-${b.sufixo}`;
+    const b = await novoTenant();
+    try {
+      const saleId = `sale-cross-tenant-${b.sufixo}`;
     const externo = `ML-CROSS-${b.sufixo}`;
     await query(
       `INSERT INTO sales (id, reference, quantity, amount_cents, currency, status, channel, external_order_id, usuario_id, empresa_id)
@@ -420,9 +421,11 @@ test('08b. garantirPedidoDaSale recusa sale pertencente a outra empresa', { skip
       [a.empresaId, saleId]
     );
     assert.equal(Number(projeccoes.rows[0].n), 0, 'nenhuma projeção pode ligar tenant A à sale de B');
+    } finally {
+      await limpar(b);
+    }
   } finally {
     await limpar(a);
-    await limpar(b);
   }
 });
 
