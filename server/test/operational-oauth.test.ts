@@ -268,6 +268,33 @@ test('refresh: reutilização do token anterior revoga toda a família derivada'
   );
 });
 
+
+test('refresh: revogação explícita encerra a concessão inteira, inclusive access tokens irmãos e descendentes', async () => {
+  const uid = await usuario();
+  const eid = await empresa();
+  await getStore().insert(RESOURCES.usuario_empresas, { usuario_id: uid, empresa_id: eid });
+  const inicial = await emitirRefreshToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes: [SCOPES.githubRead] });
+  const par1 = await trocarRefreshToken(inicial.token, CLIENTE);
+  const par2 = await trocarRefreshToken(par1.refresh_token, CLIENTE);
+
+  assert.equal((await validarAccessToken(par1.access_token)).ok, true);
+  assert.equal((await validarAccessToken(par2.access_token)).ok, true);
+  assert.equal(await revogarToken(par2.refresh_token, CLIENTE), true);
+
+  assert.equal((await validarAccessToken(par1.access_token)).ok, false, 'access irmão da geração anterior também deve ser revogado');
+  assert.equal((await validarAccessToken(par2.access_token)).ok, false, 'access descendente deve ser revogado');
+  await assert.rejects(
+    () => trocarRefreshToken(par2.refresh_token, CLIENTE),
+    /inválido|reutilizado|família de tokens revogada/i,
+    'refresh revogado não pode ser reutilizado',
+  );
+  await assert.rejects(
+    () => trocarRefreshToken(inicial.token, CLIENTE),
+    /inválido|reutilizado|família de tokens revogada/i,
+    'nenhuma geração anterior da concessão pode continuar renovando',
+  );
+});
+
 // ---------------------------------------------------------------------------
 // 6) ROTEAMENTO DE IDENTIDADE — RS256 (OAuth) × HS256 (sessão do ERP)
 // ---------------------------------------------------------------------------
