@@ -104,10 +104,19 @@ test('vendas/itens PostgreSQL: A não lê, altera ou remove item de B nem inclui
     empresa_id: b.empresaId, cliente_id: Number(clienteB.id),
     data: new Date().toISOString().slice(0, 10), status: 'aberta', total: 200,
   });
+  const vendaA2 = await s.insert(RESOURCES.vendas, {
+    empresa_id: a.empresaId, cliente_id: Number(clienteA.id),
+    data: new Date().toISOString().slice(0, 10), status: 'aberta', total: 150,
+  });
   const itemB = await s.insert(RESOURCES.itens_venda, {
     empresa_id: b.empresaId, venda_id: Number(vendaB.id), produto_id: Number(produtoB.id),
     tamanho_id: Number(tamanho.id), quantidade: 1, preco_unitario: 200,
     desconto_pct: 0, subtotal: 200,
+  });
+  const itemA = await s.insert(RESOURCES.itens_venda, {
+    empresa_id: a.empresaId, venda_id: Number(vendaA.id), produto_id: Number(produtoA.id),
+    tamanho_id: Number(tamanho.id), quantidade: 1, preco_unitario: 100,
+    desconto_pct: 0, subtotal: 100,
   });
 
   const listReq = reqDe({}, { params: { id: String(vendaB.id) }, user: a.ator });
@@ -133,6 +142,33 @@ test('vendas/itens PostgreSQL: A não lê, altera ou remove item de B nem inclui
   createReq.path = '/api/vendas/' + vendaA.id + '/itens';
   await esperarErro(() => itens.createItem(createReq, resFake().res), 404);
 
+  const moveItemReq = reqDe({ venda_id: Number(vendaA2.id), quantidade: 2 }, {
+    params: { id: String(vendaA.id), itemId: String(itemA.id) }, user: a.ator,
+  });
+  moveItemReq.path = '/api/vendas/' + vendaA.id + '/itens/' + itemA.id;
+  await esperarErro(() => itens.updateItem(moveItemReq, resFake().res), 400);
+
+  const moveCrossTenantReq = reqDe({ venda_id: Number(vendaB.id), quantidade: 2 }, {
+    params: { id: String(vendaA.id), itemId: String(itemA.id) }, user: a.ator,
+  });
+  moveCrossTenantReq.path = '/api/vendas/' + vendaA.id + '/itens/' + itemA.id;
+  await esperarErro(() => itens.updateItem(moveCrossTenantReq, resFake().res), 400);
+
+  const produtoEstrangeiroReq = reqDe({ produto_id: Number(produtoB.id), quantidade: 2 }, {
+    params: { id: String(vendaA.id), itemId: String(itemA.id) }, user: a.ator,
+  });
+  produtoEstrangeiroReq.path = '/api/vendas/' + vendaA.id + '/itens/' + itemA.id;
+  await esperarErro(() => itens.updateItem(produtoEstrangeiroReq, resFake().res), 404);
+
+  const itemAPreservado = await query(
+    'SELECT empresa_id, venda_id, produto_id, quantidade FROM itens_venda WHERE id = $1',
+    [Number(itemA.id)]
+  );
+  assert.equal(Number(itemAPreservado.rows[0].empresa_id), a.empresaId);
+  assert.equal(Number(itemAPreservado.rows[0].venda_id), Number(vendaA.id), 'o corpo não pode mover o item para venda B');
+  assert.equal(Number(itemAPreservado.rows[0].produto_id), Number(produtoA.id), 'produto de B não pode substituir produto de A');
+  assert.equal(Number(itemAPreservado.rows[0].quantidade), 1);
+
   const itemPreservado = await query(
     'SELECT empresa_id, venda_id, produto_id, quantidade, preco_unitario, subtotal FROM itens_venda WHERE id = $1',
     [Number(itemB.id)]
@@ -155,3 +191,49 @@ test('vendas/itens PostgreSQL: A não lê, altera ou remove item de B nem inclui
   assert.equal(Number(totais.rows.find((x: any) => Number(x.id) === Number(vendaB.id)).total), 200);
   assert.notEqual(Number(produtoA.id), Number(produtoB.id));
 });
+
+test('compras/itens PostgreSQL: UPDATE não move item nem aceita insumo de outra empresa', async () => {
+  const a = await novoTenant();
+  const b = await novoTenant();
+  const s = getStore();
+  const fornecedorA = await s.insert(RESOURCES.fornecedores, { empresa_id: a.empresaId, nome: unico('Fornecedor A'), ativo: true });
+  const fornecedorB = await s.insert(RESOURCES.fornecedores, { empresa_id: b.empresaId, nome: unico('Fornecedor B'), ativo: true });
+  const insumoA = await s.insert(RESOURCES.insumos, { empresa_id: a.empresaId, nome: unico('Insumo A'), unidade: 'kg', custo_medio: 10, ativo: true });
+  const insumoB = await s.insert(RESOURCES.insumos, { empresa_id: b.empresaId, nome: unico('Insumo B'), unidade: 'kg', custo_medio: 20, ativo: true });
+  const data = new Date().toISOString().slice(0, 10);
+  const compraA = await s.insert(RESOURCES.compras, { empresa_id: a.empresaId, fornecedor_id: Number(fornecedorA.id), data, status: 'pendente', total: 10 });
+  const compraB = await s.insert(RESOURCES.compras, { empresa_id: b.empresaId, fornecedor_id: Number(fornecedorB.id), data, status: 'pendente', total: 20 });
+  const compraA2 = await s.insert(RESOURCES.compras, { empresa_id: a.empresaId, fornecedor_id: Number(fornecedorA.id), data, status: 'pendente', total: 15 });
+  const itemA = await s.insert(RESOURCES.itens_compra, {
+    empresa_id: a.empresaId, compra_id: Number(compraA.id), insumo_id: Number(insumoA.id),
+    quantidade: 1, quantidade_recebida: 0, preco_unitario: 10,
+  });
+
+  const moveItemReq = reqDe({ compra_id: Number(compraA2.id), quantidade: 2 }, {
+    params: { id: String(compraA.id), itemId: String(itemA.id) }, user: a.ator,
+  });
+  moveItemReq.path = '/api/compras/' + compraA.id + '/itens/' + itemA.id;
+  await esperarErro(() => itens.updateItem(moveItemReq, resFake().res), 400);
+
+  const moveCrossTenantReq = reqDe({ compra_id: Number(compraB.id), quantidade: 2 }, {
+    params: { id: String(compraA.id), itemId: String(itemA.id) }, user: a.ator,
+  });
+  moveCrossTenantReq.path = '/api/compras/' + compraA.id + '/itens/' + itemA.id;
+  await esperarErro(() => itens.updateItem(moveCrossTenantReq, resFake().res), 400);
+
+  const insumoEstrangeiroReq = reqDe({ insumo_id: Number(insumoB.id), quantidade: 2 }, {
+    params: { id: String(compraA.id), itemId: String(itemA.id) }, user: a.ator,
+  });
+  insumoEstrangeiroReq.path = '/api/compras/' + compraA.id + '/itens/' + itemA.id;
+  await esperarErro(() => itens.updateItem(insumoEstrangeiroReq, resFake().res), 404);
+
+  const preservado = await query(
+    'SELECT empresa_id, compra_id, insumo_id, quantidade FROM itens_compra WHERE id = $1',
+    [Number(itemA.id)]
+  );
+  assert.equal(Number(preservado.rows[0].empresa_id), a.empresaId);
+  assert.equal(Number(preservado.rows[0].compra_id), Number(compraA.id), 'o corpo não pode mover o item para compra B');
+  assert.equal(Number(preservado.rows[0].insumo_id), Number(insumoA.id), 'insumo de B não pode substituir insumo de A');
+  assert.equal(Number(preservado.rows[0].quantidade), 1);
+});
+
