@@ -11,7 +11,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { getStore } from '../../../server/src/services';
 import { RESOURCES } from '../../../server/src/resources';
-import { empresasDoUsuario } from '../../../server/src/empresasAcesso';
+import { usuarioPertenceEmpresa } from '../../../server/src/empresasAcesso';
 import { exigirReautenticacao, requireAuth } from '../../../server/src/auth';
 import { normalizarEscopos } from '../domain/scopes';
 import { validarAccessToken } from '../oauth/tokens';
