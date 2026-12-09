@@ -181,13 +181,29 @@ export async function updateItem(req: Request, res: Response) {
       const before = await s.findOneWhere(cfg.itens, { id: itemId, [cfg.parentCol]: id, empresa_id: escopo.empresaId }, tx);
       if (!before) throw new HttpError(404, 'Item não encontrado neste pedido.');
       const data = validatePayload(cfg.itens, req.body, 'update');
+      const parentInformado = data[cfg.parentCol];
+      if (parentInformado !== undefined && Number(parentInformado) !== id) {
+        throw new HttpError(400, 'Não é permitido mover um item para outro pedido pela atualização do sub-recurso.');
+      }
+      // O pedido e a empresa vêm exclusivamente da rota/registro já validado.
+      // Nunca aceitar que o corpo mova o item para outro pedido ou tenant.
+      delete data[cfg.parentCol];
       delete data.empresa_id;
       // O preço de TABELA é uma referência imutável da precificação: só quem tem
       // autorização pode alterá-lo (validado no servidor). A `lista_preco_id`
       // continua sempre derivada do servidor.
       delete data.lista_preco_id;
+      const merged: Row = { ...before, ...data, empresa_id: escopo.empresaId };
+      // CREATE já validava referências; UPDATE precisa da mesma proteção após
+      // mesclar o payload com o registro atual (especialmente insumo/produto).
+      await validarReferenciasDaEmpresa(
+        cfg.itens,
+        merged,
+        escopo,
+        (r, rid, empresaId, t) => s.findOneWhere(r, { id: rid, empresa_id: empresaId }, t),
+        tx
+      );
       if (tipo === 'venda') {
-        const merged: Row = { ...before, ...data };
         alteracaoTabela = await precificarItemVenda(merged, escopo, tx, informadoNoCorpo(req.body, 'update'), actor, before);
         data.preco_unitario = merged.preco_unitario;
         data.desconto_pct = merged.desconto_pct;
