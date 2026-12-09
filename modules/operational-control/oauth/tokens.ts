@@ -331,7 +331,29 @@ async function revogarFamiliaRefresh(origem: Row, clientId: string, tx?: Tx): Pr
     throw new OperationalError('NAO_AUTENTICADO', 'A família de tokens excede o limite seguro de revogação.');
   }
 
-  const familia = new Set<string>([String(origem.jti)]);
+  const refreshPorJti = new Map(
+    linhas.filter((token) => token.tipo === 'refresh').map((token) => [String(token.jti), token]),
+  );
+
+  // Um refresh emitido durante a rotação e o access correspondente são irmãos:
+  // ambos apontam para o refresh anterior. Ao revogar qualquer geração,
+  // primeiro encontramos a raiz da concessão para incluir todos os irmãos
+  // e descendentes, não apenas os tokens abaixo do refresh recebido.
+  let raiz = refreshPorJti.get(String(origem.jti));
+  if (!raiz) throw new OperationalError('NAO_AUTENTICADO', 'Família de refresh não encontrada para revogação.');
+  const ancestrais = new Set<string>();
+  while (raiz.parent_jti != null) {
+    const jtiPai = String(raiz.parent_jti);
+    if (ancestrais.has(jtiPai)) {
+      throw new OperationalError('NAO_AUTENTICADO', 'Ciclo detectado na família de refresh; revogação interrompida.');
+    }
+    ancestrais.add(jtiPai);
+    const pai = refreshPorJti.get(jtiPai);
+    if (!pai) break;
+    raiz = pai;
+  }
+
+  const familia = new Set<string>([String(raiz.jti)]);
   let mudou = true;
   while (mudou) {
     mudou = false;
@@ -345,7 +367,7 @@ async function revogarFamiliaRefresh(origem: Row, clientId: string, tx?: Tx): Pr
   }
 
   const alvos = linhas.filter((token) =>
-    familia.has(String(token.jti)) ||
+    (token.tipo === 'refresh' && familia.has(String(token.jti))) ||
     (token.tipo === 'access' && token.parent_jti != null && familia.has(String(token.parent_jti))),
   );
   const revogadoEm = new Date().toISOString();
@@ -373,17 +395,43 @@ export async function revogarToken(valor: string, clientId: string): Promise<boo
   const store = getStore();
   const idCliente = String(clientId ?? '').trim();
   if (!idCliente) return false;
+
+  const revogarRegistro = async (registro: Row): Promise<boolean> => {
+    if (String(registro.client_id) !== idCliente) return false;
+    if (registro.tipo !== 'refresh') {
+      return (await store.tryUpdateIf(
+        R_OAUTH_TOKENS,
+        Number(registro.id),
+        { revoked_at: null },
+        { revoked_at: new Date().toISOString() },
+      )) !== null;
+    }
+
+    const executar = async (tx?: Tx): Promise<boolean> => {
+      if (tx) {
+        await tx.query('SELECT id FROM oauth_tokens WHERE id = $1 FOR UPDATE', [Number(registro.id)]);
+      }
+      const atual = await store.findOneWhere(R_OAUTH_TOKENS, { id: Number(registro.id) }, tx);
+      if (!atual || String(atual.client_id) !== idCliente || atual.tipo !== 'refresh') return false;
+      if (atual.revoked_at) {
+        await revogarFamiliaRefresh(atual, idCliente, tx);
+        return true;
+      }
+      await revogarFamiliaRefresh(atual, idCliente, tx);
+      return true;
+    };
+
+    if (store.kind === 'postgres') return withTransaction((tx) => executar(tx));
+    return withRefreshLock(String(registro.refresh_hash ?? registro.jti), () => executar());
+  };
+
   const jtiDoValor = extrairJti(valor);
   if (jtiDoValor) {
     const porJti = await store.findOneWhere(R_OAUTH_TOKENS, { jti: jtiDoValor });
-    if (porJti && String(porJti.client_id) === idCliente) {
-      return (await store.tryUpdateIf(R_OAUTH_TOKENS, Number(porJti.id), { revoked_at: null }, { revoked_at: new Date().toISOString() })) !== null;
-    }
+    if (porJti && String(porJti.client_id) === idCliente) return revogarRegistro(porJti);
   }
   const porHash = await store.findOneWhere(R_OAUTH_TOKENS, { refresh_hash: hashRefresh(valor) });
-  if (porHash && String(porHash.client_id) === idCliente) {
-    return (await store.tryUpdateIf(R_OAUTH_TOKENS, Number(porHash.id), { revoked_at: null }, { revoked_at: new Date().toISOString() })) !== null;
-  }
+  if (porHash && String(porHash.client_id) === idCliente) return revogarRegistro(porHash);
   return false;
 }
 
