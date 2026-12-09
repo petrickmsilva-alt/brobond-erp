@@ -394,6 +394,41 @@ test('08. garantirPedidoDaSale ×6 → exatamente 1 pedido para a sale', { skip 
 });
 
 // ---------------------------------------------------------------------------
+// 08b. a projeção recusa sale de outra empresa (defesa de tenant no domínio)
+// ---------------------------------------------------------------------------
+test('08b. garantirPedidoDaSale recusa sale pertencente a outra empresa', { skip }, async () => {
+  const { migrate, query } = await import('../../src/db');
+  await migrate();
+  const { garantirPedidoDaSale } = await import('../../src/commerce/pedidos');
+  const a = await novoTenant();
+  try {
+    const b = await novoTenant();
+    try {
+      const saleId = `sale-cross-tenant-${b.sufixo}`;
+      const externo = `ML-CROSS-${b.sufixo}`;
+      await query(
+        `INSERT INTO sales (id, reference, quantity, amount_cents, currency, status, channel, external_order_id, usuario_id, empresa_id)
+         VALUES ($1, $1, 1, 5000, 'BRL', 'PAID', 'MERCADOLIVRE', $2, $3, $4)`,
+        [saleId, externo, b.ator.id, b.empresaId]
+      );
+      const sale = (await query(`SELECT * FROM sales WHERE id = $1`, [saleId])).rows[0];
+      await assert.rejects(
+        () => garantirPedidoDaSale(a.empresaId, sale as any),
+        (error: any) => error?.status === 404
+      );
+      const projecoes = await query(
+        `SELECT COUNT(*)::int AS n FROM commerce_pedidos WHERE empresa_id = $1 AND sale_id = $2`,
+        [a.empresaId, saleId]
+      );
+      assert.equal(Number(projecoes.rows[0].n), 0, 'nenhuma projeção pode ligar tenant A à sale de B');
+    } finally {
+      await limpar(b);
+    }
+  } finally {
+    await limpar(a);
+  }
+});
+
 // 09. expiração ×4 — cada candidato expira UMA vez (CAS por linha)
 // ---------------------------------------------------------------------------
 test('09. expirarCheckoutsPendentes ×4 → Σ expirados = candidatos, reservas e sales liberados', { skip }, async () => {

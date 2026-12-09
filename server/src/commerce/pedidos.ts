@@ -91,6 +91,11 @@ export async function garantirPedidoDaSale(
   sale: Row,
   tx?: Tx
 ): Promise<Row> {
+  // Defesa de domínio: a projeção nunca pode carimbar uma sale de B como pedido de A.
+  // A FK simples de commerce_pedidos.sale_id garante existência, não igualdade de tenant.
+  if (Number(sale.empresa_id) !== empresaId) {
+    throw new HttpError(404, 'Venda não encontrada.');
+  }
   const s = getStore();
   const canal = String(sale.channel || 'BROBOND');
   const externo = String(sale.external_order_id || '');
