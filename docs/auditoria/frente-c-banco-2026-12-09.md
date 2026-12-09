@@ -77,13 +77,15 @@ Nenhuma criação em lote é segura sem plano de consulta e volume comprovados.
 ## 3. Divergência do inventário gerado
 
 O arquivo `docs/ERP-3.0-ARCHITECTURE-INVENTORY.json` foi gerado em
-2026-12-03 e registra 134 migrations SQL e 243 tabelas. O estado observado em
-2026-12-09 é 140 migrations SQL e 244 tabelas.
+2026-12-03 e registra 134 migrations SQL e 243 tabelas de domínio. A auditoria
+confirmou as mesmas 243 tabelas de domínio em 2026-12-09; a 244ª relação em
+`public` é `schema_migrations`, criada dinamicamente pelo runner e fora do
+inventário DDL. A contagem SQL, entretanto, passou de 134 para 140.
 
 O inventário é gerado por `npm run architecture:audit`; os contadores não
 devem ser alterados manualmente. A atualização exige executar o gerador no
-ambiente de trabalho do repositório, revisar o JSON completo e versionar o
-artefato resultante.
+checkout do repositório, revisar o JSON completo e versionar o artefato
+resultante.
 
 ## 4. Inventário de consumidores funcionais
 
