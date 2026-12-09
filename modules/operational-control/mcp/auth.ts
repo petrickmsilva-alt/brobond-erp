@@ -12,7 +12,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { getStore } from '../../../server/src/services';
 import { RESOURCES } from '../../../server/src/resources';
-import { empresasDoUsuario } from '../../../server/src/empresasAcesso';
+import { usuarioPertenceEmpresa } from '../../../server/src/empresasAcesso';
 import { normalizarEscopos } from '../domain/scopes';
 import { validarAccessToken } from '../oauth/tokens';
 import { auditarOperacao } from '../infrastructure/audit';
@@ -45,8 +45,9 @@ export async function atorDoTokenMcp(sub: string, scopes: string[], empresaToken
   if (!Number.isInteger(id) || id <= 0) throw new OperationalError('NAO_AUTENTICADO', 'Token sem identidade de usuário.');
   const row = await getStore().findOneWhere(RESOURCES.usuarios, { id });
   if (!row || row.ativo === false) throw new OperationalError('NAO_AUTENTICADO', 'Usuário inexistente ou desativado.');
-  const permitidas = await empresasDoUsuario(id, Number(row.empresa_id) || 1);
-  if (!permitidas.includes(Number(empresaToken))) {
+  // Autorização OAuth não pode depender do cache local de empresas (30 s):
+  // após revogação, qualquer instância deve consultar o vínculo persistido.
+  if (!(await usuarioPertenceEmpresa(id, Number(empresaToken)))) {
     throw new OperationalError('SEM_PERMISSAO', 'O token não tem mais acesso à empresa do consentimento.');
   }
   return {

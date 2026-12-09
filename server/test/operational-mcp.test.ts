@@ -297,3 +297,19 @@ test('MCP read-only: vault real + JWT + token e projeções GitHub com transport
     delete process.env.GITHUB_APP_ID; delete process.env.GITHUB_APP_INSTALLATION_ID; delete process.env.GITHUB_APP_PRIVATE_KEY;
   }
 });
+
+test('MCP: revogação de concessão de empresa é imediata mesmo com cache local aquecido', async () => {
+  const e = await empresa();
+  const u = await usuario('admin', e);
+  const { empresasDoUsuario } = await import('../src/empresasAcesso');
+  const permitidasAntes = await empresasDoUsuario(u, 1);
+  assert.ok(permitidasAntes.includes(e), 'o cache deve estar aquecido antes da revogação');
+
+  const bearer = await token(u, e);
+  const vinculo = await store.findOneWhere(RESOURCES.usuario_empresas, { usuario_id: u, empresa_id: e });
+  assert.ok(vinculo, 'o vínculo de concessão deve existir');
+  await store.remove(RESOURCES.usuario_empresas, Number(vinculo.id));
+
+  const res = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize' }, bearer);
+  assert.equal(res.status, 403, 'a instância deve consultar o vínculo persistido e negar o tenant revogado');
+});
