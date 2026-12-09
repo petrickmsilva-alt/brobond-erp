@@ -62,10 +62,10 @@ export const TABELAS_SEM_EMPRESA_ID: Record<string, ClassificacaoTenancy> = {
   fiscal_layouts: { categoria: 'referencia', motivo: 'Registro versionado de leiautes SPED/EFD (Fase 9.5): referência nacional por versão/vigência, igual para todas as empresas. Semeada por migração; só leitura.' },
 
   // --- Isolamento herdado do pai (FK tenant-owned) ---------------------
-  catalogo_compartilhamentos: { categoria: 'herda-tenant', motivo: 'FK para catalogos(id), que tem empresa_id.', herdaDe: 'catalogos' },
-  catalogo_eventos: { categoria: 'herda-tenant', motivo: 'FK para catalogos(id), que tem empresa_id.', herdaDe: 'catalogos' },
-  portal_acessos: { categoria: 'herda-tenant', motivo: 'FK para clientes(id), que tem empresa_id.', herdaDe: 'clientes' },
-  cotacao_decisoes: { categoria: 'herda-tenant', motivo: 'FK para vendas(id), que tem empresa_id.', herdaDe: 'vendas' },
+  catalogo_compartilhamentos: { categoria: 'herda-tenant', motivo: 'Herda de catalogos; trigger valida cliente na mesma empresa e bloqueia mudança posterior incompatível.', herdaDe: 'catalogos' },
+  catalogo_eventos: { categoria: 'herda-tenant', motivo: 'Herda de catalogos; triggers validam produto/venda na mesma empresa e compartilhamento no mesmo catálogo, inclusive mudanças dos pais.', herdaDe: 'catalogos' },
+  portal_acessos: { categoria: 'herda-tenant', motivo: 'FK para clientes(id), que tem empresa_id; token público é capability do cliente, rotas administrativas validam o tenant.', herdaDe: 'clientes' },
+  cotacao_decisoes: { categoria: 'herda-tenant', motivo: 'Herda de vendas; trigger exige cliente exato da venda e mesma empresa, inclusive mudanças posteriores.', herdaDe: 'vendas' },
 
   // --- Projeção analítica ----------------------------------------------
   sale_items: { categoria: 'projecao', motivo: 'Itens da projeção analítica `sales`; a empresa vem de sales.empresa_id.', herdaDe: 'sales' },
