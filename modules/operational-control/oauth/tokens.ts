@@ -374,6 +374,28 @@ async function revogarFamiliaRefresh(origem: Row, clientId: string, tx?: Tx): Pr
     }
   }
 
+  // Compatibilidade transitória: antes do vínculo access -> refresh, os
+  // access tokens iniciais tinham parent_jti NULL. Não há dado que permita
+  // atribuí-los com segurança a uma concessão específica. Revogamos apenas
+  // esses access órfãos ainda válidos no mesmo usuário/empresa/cliente; isso
+  // pode exigir nova autorização para grants legados até o TTL curto expirar,
+  // mas nunca deixa uma credencial antiga sobreviver à revogação.
+  for (let page = 1; ; page += 1) {
+    const legados = await store.list(R_OAUTH_TOKENS, {
+      page,
+      pageSize,
+      sort: 'id',
+      dir: 'asc',
+      filter: { ...contexto, tipo: 'access', parent_jti: null },
+    }, tx);
+    for (const token of legados.rows as Row[]) {
+      if (!token.revoked_at && new Date(String(token.expires_at)).getTime() > Date.now()) {
+        alvos.set(Number(token.id), token);
+      }
+    }
+    if (legados.rows.length < pageSize || page * pageSize >= Number(legados.total)) break;
+  }
+
   const revogadoEm = new Date().toISOString();
   let alterados = 0;
   for (const token of alvos.values()) {
