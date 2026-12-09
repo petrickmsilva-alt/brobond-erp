@@ -67,7 +67,7 @@ acima; não altera a fonte de verdade nem substitui a geração do inventário.
 | Verificação | Resultado observado |
 |---|---:|
 | PostgreSQL | 18.7 |
-| Tabelas no schema `public` | 244 |
+| Tabelas no schema `public` | 244 (243 tabelas de domínio + `schema_migrations`) |
 | Migrations SQL no repositório | 140 |
 | Migrations SQL registradas em `schema_migrations` | 140 |
 | Migrations SQL pendentes / registros sem arquivo correspondente | 0 / 0 |
@@ -118,14 +118,27 @@ acima; não altera a fonte de verdade nem substitui a geração do inventário.
 ### 6.3 Pendência documental
 
 O inventário `docs/ERP-3.0-ARCHITECTURE-INVENTORY.json` disponível no `main`
-foi gerado em 2026-12-03 e registra 134 migrations SQL e 243 tabelas. A
-auditoria de 2026-12-09 observou 140 migrations SQL e 244 tabelas na branch
-primária. O JSON é artefato gerado: **não editar os contadores manualmente**.
-Regenerar com `npm run architecture:audit`, revisar o diff completo e
-versionar o resultado gerado. Os documentos históricos devem continuar
-identificados como snapshots de suas respectivas datas.
+foi gerado em 2026-12-03 e registra 134 migrations SQL e 243 tabelas de domínio.
+A auditoria de 2026-12-09 confirmou as mesmas 243 tabelas de domínio; a 244ª
+relação em `public` é `schema_migrations`, criada dinamicamente pelo runner e
+intencionalmente fora do inventário DDL. A contagem de migrations SQL, porém,
+subiu de 134 para 140. O JSON é artefato gerado: **não editar os contadores
+manualmente**. Regenerar com `npm run architecture:audit`, revisar o diff
+completo e versionar o resultado gerado. Os documentos históricos devem
+continuar identificados como snapshots de suas respectivas datas.
 
-### 6.4 Decisão desta auditoria
+### 6.4 Consumidores de tabelas
+
+O inventário gerado registra 39 avisos `TABELA_SEM_RECURSO`. Pela regra do
+próprio `scripts/arquitetura-audit.ts`, esses avisos significam ausência de
+recurso CRUD genérico; não significam ausência de consumidor funcional. O
+script cita explicitamente endpoints próprios, jobs e integrações como
+caminhos legítimos. Portanto, nenhuma dessas tabelas pode ser classificada
+como órfã com base apenas nesse aviso. O inventário de consumidores por SQL,
+serviços, jobs, webhooks, integrações e referências dinâmicas permanece uma
+atividade pendente da Frente C.
+
+### 6.5 Decisão desta auditoria
 
 Não foi identificada divergência referencial ativa, migration SQL pendente,
 constraint não validada, índice inválido, duplicidade exata de índice ou
