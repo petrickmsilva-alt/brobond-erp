@@ -497,8 +497,8 @@ export const RELACOES_FK: RelacaoFkDeclarada[] = [
   { alvo: 'vendas', tabela: 'catalogo_eventos', colunas: ['pedido_id'], acao: 'SET_NULL' },
   { alvo: 'vendas', tabela: 'cotacao_decisoes', colunas: ['venda_id'], acao: 'CASCADE' },
   // COMMERCE OS (0068) — pedido omnichannel e rastreio presos à venda convertida.
-  { alvo: 'vendas', tabela: 'commerce_pedidos', colunas: ['venda_id'], acao: 'SET_NULL' },
-  { alvo: 'vendas', tabela: 'commerce_rastreio', colunas: ['venda_id'], acao: 'NO_ACTION' },
+  { alvo: 'vendas', tabela: 'commerce_pedidos', colunas: ['empresa_id', 'venda_id'], acao: 'SET_NULL' },
+  { alvo: 'vendas', tabela: 'commerce_rastreio', colunas: ['empresa_id', 'venda_id'], acao: 'NO_ACTION' },
   { alvo: 'vendas', tabela: 'wms_tarefas', colunas: ['venda_id'], acao: 'SET_NULL' },
   // Ondas 4–5: o pedido faturado é a origem do crédito de fidelidade e do
   // ticket de atendimento — vínculo histórico protegido, nunca apagado.

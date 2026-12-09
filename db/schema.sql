@@ -10228,3 +10228,72 @@ DROP TRIGGER IF EXISTS trg_sales_tenant_update_guard ON sales;
 CREATE TRIGGER trg_sales_tenant_update_guard
   BEFORE UPDATE OF empresa_id ON sales
   FOR EACH ROW EXECUTE FUNCTION brobond_validar_sales_tenant_update();
+
+
+-- 0140 — espelho das FKs compostas multiempresa das projeções Commerce.
+CREATE UNIQUE INDEX IF NOT EXISTS sales_empresa_id_id ON sales (empresa_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS commerce_promocoes_empresa_id_id ON commerce_promocoes (empresa_id, id);
+
+DO $commerce_tenant_schema$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='commerce_pedidos'::regclass AND conname='fk_commerce_pedidos_empresa_sale') THEN
+    ALTER TABLE commerce_pedidos ADD CONSTRAINT fk_commerce_pedidos_empresa_sale FOREIGN KEY (empresa_id, sale_id) REFERENCES sales (empresa_id, id) ON DELETE SET NULL (sale_id) NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='commerce_pedidos'::regclass AND conname='fk_commerce_pedidos_empresa_venda') THEN
+    ALTER TABLE commerce_pedidos ADD CONSTRAINT fk_commerce_pedidos_empresa_venda FOREIGN KEY (empresa_id, venda_id) REFERENCES vendas (empresa_id, id) ON DELETE SET NULL (venda_id) NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='commerce_pedidos'::regclass AND conname='fk_commerce_pedidos_empresa_cobranca') THEN
+    ALTER TABLE commerce_pedidos ADD CONSTRAINT fk_commerce_pedidos_empresa_cobranca FOREIGN KEY (empresa_id, cobranca_id) REFERENCES gateway_cobrancas (empresa_id, id) ON DELETE SET NULL (cobranca_id) NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='commerce_notificacoes'::regclass AND conname='fk_commerce_notificacoes_empresa_pedido') THEN
+    ALTER TABLE commerce_notificacoes ADD CONSTRAINT fk_commerce_notificacoes_empresa_pedido FOREIGN KEY (empresa_id, pedido_id) REFERENCES commerce_pedidos (empresa_id, id) ON DELETE SET NULL (pedido_id) NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='commerce_rastreio'::regclass AND conname='fk_commerce_rastreio_empresa_venda') THEN
+    ALTER TABLE commerce_rastreio ADD CONSTRAINT fk_commerce_rastreio_empresa_venda FOREIGN KEY (empresa_id, venda_id) REFERENCES vendas (empresa_id, id) NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='commerce_precos'::regclass AND conname='fk_commerce_precos_empresa_produto') THEN
+    ALTER TABLE commerce_precos ADD CONSTRAINT fk_commerce_precos_empresa_produto FOREIGN KEY (empresa_id, produto_id) REFERENCES produtos (empresa_id, id) NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='commerce_produtos'::regclass AND conname='fk_commerce_produtos_empresa_produto') THEN
+    ALTER TABLE commerce_produtos ADD CONSTRAINT fk_commerce_produtos_empresa_produto FOREIGN KEY (empresa_id, produto_id) REFERENCES produtos (empresa_id, id) NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='commerce_publicacoes'::regclass AND conname='fk_commerce_publicacoes_empresa_produto') THEN
+    ALTER TABLE commerce_publicacoes ADD CONSTRAINT fk_commerce_publicacoes_empresa_produto FOREIGN KEY (empresa_id, produto_id) REFERENCES produtos (empresa_id, id) NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='commerce_promocao_alvos'::regclass AND conname='fk_commerce_promocao_alvos_empresa_produto') THEN
+    ALTER TABLE commerce_promocao_alvos ADD CONSTRAINT fk_commerce_promocao_alvos_empresa_produto FOREIGN KEY (empresa_id, produto_id) REFERENCES produtos (empresa_id, id) ON DELETE CASCADE NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='commerce_promocao_alvos'::regclass AND conname='fk_commerce_promocao_alvos_empresa_promocao') THEN
+    ALTER TABLE commerce_promocao_alvos ADD CONSTRAINT fk_commerce_promocao_alvos_empresa_promocao FOREIGN KEY (empresa_id, promocao_id) REFERENCES commerce_promocoes (empresa_id, id) ON DELETE CASCADE NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='commerce_reconciliacao'::regclass AND conname='fk_commerce_reconciliacao_empresa_produto') THEN
+    ALTER TABLE commerce_reconciliacao ADD CONSTRAINT fk_commerce_reconciliacao_empresa_produto FOREIGN KEY (empresa_id, produto_id) REFERENCES produtos (empresa_id, id) ON DELETE SET NULL (produto_id) NOT VALID;
+  END IF;
+END
+$commerce_tenant_schema$;
+
+ALTER TABLE commerce_pedidos VALIDATE CONSTRAINT fk_commerce_pedidos_empresa_sale;
+ALTER TABLE commerce_pedidos VALIDATE CONSTRAINT fk_commerce_pedidos_empresa_venda;
+ALTER TABLE commerce_pedidos VALIDATE CONSTRAINT fk_commerce_pedidos_empresa_cobranca;
+ALTER TABLE commerce_notificacoes VALIDATE CONSTRAINT fk_commerce_notificacoes_empresa_pedido;
+ALTER TABLE commerce_rastreio VALIDATE CONSTRAINT fk_commerce_rastreio_empresa_venda;
+ALTER TABLE commerce_precos VALIDATE CONSTRAINT fk_commerce_precos_empresa_produto;
+ALTER TABLE commerce_produtos VALIDATE CONSTRAINT fk_commerce_produtos_empresa_produto;
+ALTER TABLE commerce_publicacoes VALIDATE CONSTRAINT fk_commerce_publicacoes_empresa_produto;
+ALTER TABLE commerce_promocao_alvos VALIDATE CONSTRAINT fk_commerce_promocao_alvos_empresa_produto;
+ALTER TABLE commerce_promocao_alvos VALIDATE CONSTRAINT fk_commerce_promocao_alvos_empresa_promocao;
+ALTER TABLE commerce_reconciliacao VALIDATE CONSTRAINT fk_commerce_reconciliacao_empresa_produto;
+
+
+-- FKs simples substituídas pelas FKs compostas tenant-aware.
+ALTER TABLE commerce_pedidos DROP CONSTRAINT IF EXISTS commerce_pedidos_sale_id_fkey;
+ALTER TABLE commerce_pedidos DROP CONSTRAINT IF EXISTS commerce_pedidos_venda_id_fkey;
+ALTER TABLE commerce_pedidos DROP CONSTRAINT IF EXISTS commerce_pedidos_cobranca_id_fkey;
+ALTER TABLE commerce_notificacoes DROP CONSTRAINT IF EXISTS commerce_notificacoes_pedido_id_fkey;
+ALTER TABLE commerce_rastreio DROP CONSTRAINT IF EXISTS commerce_rastreio_venda_id_fkey;
+ALTER TABLE commerce_precos DROP CONSTRAINT IF EXISTS commerce_precos_produto_id_fkey;
+ALTER TABLE commerce_produtos DROP CONSTRAINT IF EXISTS commerce_produtos_produto_id_fkey;
+ALTER TABLE commerce_publicacoes DROP CONSTRAINT IF EXISTS commerce_publicacoes_produto_id_fkey;
+ALTER TABLE commerce_promocao_alvos DROP CONSTRAINT IF EXISTS commerce_promocao_alvos_produto_id_fkey;
+ALTER TABLE commerce_promocao_alvos DROP CONSTRAINT IF EXISTS commerce_promocao_alvos_promocao_id_fkey;
+ALTER TABLE commerce_reconciliacao DROP CONSTRAINT IF EXISTS commerce_reconciliacao_produto_id_fkey;
