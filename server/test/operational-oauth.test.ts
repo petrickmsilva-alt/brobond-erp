@@ -309,6 +309,7 @@ test('refresh: revogação e rotação concorrentes são serializadas por conces
   const geracao1 = await trocarRefreshToken(raiz.token, CLIENTE);
   const independente = await emitirRefreshToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes });
   const accessIndependente = await emitirAccessToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes, parentJti: independente.jti });
+  const accessLegadoSemVinculo = await emitirAccessToken({ usuarioId: uid, empresaId: eid, clientId: CLIENTE, scopes });
 
   const resultados = await Promise.allSettled([
     revogarToken(raiz.token, CLIENTE),
@@ -321,7 +322,8 @@ test('refresh: revogação e rotação concorrentes são serializadas por conces
     assert.equal((await validarAccessToken(resultados[1].value.access_token)).ok, false, 'access emitido durante a corrida deve ser revogado');
     await assert.rejects(() => trocarRefreshToken(resultados[1].value.refresh_token, CLIENTE), /inválido|reutilizado|revogada/i);
   }
-  assert.equal((await validarAccessToken(accessIndependente.token)).ok, true, 'outra concessão do mesmo usuário/empresa/cliente deve permanecer ativa');
+  assert.equal((await validarAccessToken(accessIndependente.token)).ok, true, 'outra concessão nova do mesmo usuário/empresa/cliente deve permanecer ativa');
+  assert.equal((await validarAccessToken(accessLegadoSemVinculo.token)).ok, false, 'access legado sem vínculo deve ser invalidado em modo conservador');
   await assert.rejects(() => trocarRefreshToken(raiz.token, CLIENTE), /inválido|reutilizado|revogada/i);
 });
 
