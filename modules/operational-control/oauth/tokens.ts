@@ -380,20 +380,37 @@ async function revogarFamiliaRefresh(origem: Row, clientId: string, tx?: Tx): Pr
   // esses access órfãos ainda válidos no mesmo usuário/empresa/cliente; isso
   // pode exigir nova autorização para grants legados até o TTL curto expirar,
   // mas nunca deixa uma credencial antiga sobreviver à revogação.
-  for (let page = 1; ; page += 1) {
-    const legados = await store.list(R_OAUTH_TOKENS, {
-      page,
-      pageSize,
-      sort: 'id',
-      dir: 'asc',
-      filter: { ...contexto, tipo: 'access' },
-    }, tx);
-    for (const token of legados.rows as Row[]) {
-      if (token.parent_jti == null && !token.revoked_at && new Date(String(token.expires_at)).getTime() > Date.now()) {
-        alvos.set(Number(token.id), token);
+  if (tx) {
+    // No PostgreSQL, consulta somente access legados ainda válidos usando IS
+    // NULL no SQL; o Store genérico trata null como filtro omitido.
+    const legados = await tx.query(
+      `SELECT id, jti, client_id, usuario_id, empresa_id, scope, tipo, parent_jti, refresh_hash, revoked_at, expires_at
+         FROM oauth_tokens
+        WHERE usuario_id = $1 AND empresa_id = $2 AND client_id = $3
+          AND tipo = 'access' AND parent_jti IS NULL
+          AND revoked_at IS NULL AND expires_at > NOW()
+        ORDER BY id ASC`,
+      [contexto.usuario_id, contexto.empresa_id, contexto.client_id],
+    );
+    for (const token of legados.rows as Row[]) alvos.set(Number(token.id), token);
+  } else {
+    // O MemStore não tem SQL nem filtro IS NULL; percorre apenas access do
+    // contexto e seleciona localmente os órfãos ainda válidos.
+    for (let page = 1; ; page += 1) {
+      const legados = await store.list(R_OAUTH_TOKENS, {
+        page,
+        pageSize,
+        sort: 'id',
+        dir: 'asc',
+        filter: { ...contexto, tipo: 'access' },
+      });
+      for (const token of legados.rows as Row[]) {
+        if (token.parent_jti == null && !token.revoked_at && new Date(String(token.expires_at)).getTime() > Date.now()) {
+          alvos.set(Number(token.id), token);
+        }
       }
+      if (legados.rows.length < pageSize || page * pageSize >= Number(legados.total)) break;
     }
-    if (legados.rows.length < pageSize || page * pageSize >= Number(legados.total)) break;
   }
 
   const revogadoEm = new Date().toISOString();
