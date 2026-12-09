@@ -386,10 +386,10 @@ async function revogarFamiliaRefresh(origem: Row, clientId: string, tx?: Tx): Pr
       pageSize,
       sort: 'id',
       dir: 'asc',
-      filter: { ...contexto, tipo: 'access', parent_jti: null },
+      filter: { ...contexto, tipo: 'access' },
     }, tx);
     for (const token of legados.rows as Row[]) {
-      if (!token.revoked_at && new Date(String(token.expires_at)).getTime() > Date.now()) {
+      if (token.parent_jti == null && !token.revoked_at && new Date(String(token.expires_at)).getTime() > Date.now()) {
         alvos.set(Number(token.id), token);
       }
     }
