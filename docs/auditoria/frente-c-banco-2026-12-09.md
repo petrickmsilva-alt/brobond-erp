@@ -17,7 +17,7 @@ A estrutura efetiva consultada está consistente nos principais controles de int
 | Controle | Resultado |
 |---|---:|
 | PostgreSQL | 18.7 |
-| Tabelas em `public` | 244 |
+| Tabelas em `public` | 244 (243 de domínio + `schema_migrations`) |
 | Arquivos SQL em `db/migrations` | 140 |
 | Registros em `schema_migrations` | 140 |
 | Arquivos pendentes | 0 |
@@ -85,7 +85,16 @@ devem ser alterados manualmente. A atualização exige executar o gerador no
 ambiente de trabalho do repositório, revisar o JSON completo e versionar o
 artefato resultante.
 
-## 4. Correções aplicadas nesta rodada
+## 4. Inventário de consumidores funcionais
+
+O inventário gerado registra 39 avisos `TABELA_SEM_RECURSO`. A regra do
+`arquitetura-audit.ts` verifica ausência de recurso CRUD genérico e informa
+que o escopo pode estar aplicado por endpoint próprio. Isso **não comprova
+que a tabela esteja sem consumidores**. Não classificar esses objetos como
+órfãos sem rastrear SQL, serviços, rotas, jobs, webhooks, integrações e
+referências dinâmicas. Esse inventário funcional permanece pendente.
+
+## 5. Correções aplicadas nesta rodada
 
 1. Atualizado o padrão de migrations para distinguir o snapshot histórico de
    2026-11-07 da fotografia operacional de 2026-12-09.
@@ -97,7 +106,7 @@ artefato resultante.
    evidências, sem gerar índices indiscriminadamente.
 5. Registrada a pendência de regenerar o inventário arquitetural.
 
-## 5. Não executado deliberadamente
+## 6. Não executado deliberadamente
 
 - Nenhum `CREATE INDEX`, `DROP INDEX`, `ALTER TABLE`, `DELETE`, `UPDATE`
   ou `TRUNCATE` no banco consultado.
@@ -106,7 +115,7 @@ artefato resultante.
 - Nenhuma execução de `prisma migrate deploy`.
 - Nenhuma alteração direta em `main`.
 
-## 6. Próximas validações para encerrar a Frente C
+## 7. Próximas validações para encerrar a Frente C
 
 1. Executar `npm run architecture:audit` no checkout do baseline e revisar
    o inventário gerado.
@@ -114,7 +123,7 @@ artefato resultante.
 3. Executar `npm run db:validate` e os testes de dual-track Prisma × SQL.
 4. Analisar individualmente as FKs sem índice com base em consultas reais,
    cardinalidade e ações de exclusão/atualização.
-5. Cruzar as 244 tabelas com os consumidores SQL/Prisma, jobs, rotas,
+5. Cruzar as 243 tabelas de domínio com os consumidores SQL/Prisma, jobs, rotas,
    integrações e registros dinâmicos antes de classificar qualquer tabela como
    órfã.
 6. Só então propor DDL aditivo específico, com teste de migração, espelho em
