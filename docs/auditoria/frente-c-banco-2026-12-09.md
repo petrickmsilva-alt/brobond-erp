@@ -90,11 +90,33 @@ resultante.
 ## 4. Inventário de consumidores funcionais
 
 O inventário gerado registra 39 avisos `TABELA_SEM_RECURSO`. A regra do
-`arquitetura-audit.ts` verifica ausência de recurso CRUD genérico e informa
-que o escopo pode estar aplicado por endpoint próprio. Isso **não comprova
-que a tabela esteja sem consumidores**. Não classificar esses objetos como
-órfãos sem rastrear SQL, serviços, rotas, jobs, webhooks, integrações e
-referências dinâmicas. Esse inventário funcional permanece pendente.
+`arquitetura-audit.ts` verifica ausência de recurso CRUD genérico; não é um
+detector de tabelas órfãs. Foi feito um primeiro rastreamento desses 39
+avisos em código, funções PostgreSQL e consumidores de domínio. Os caminhos
+confirmados incluem:
+
+- `async_jobs` → `server/src/asyncJobs.ts`;
+  `carga_politica_comercial_jobs` → `server/src/cargaPoliticaComercial.ts`;
+- `fin_periodos_travas_empresa` → função PostgreSQL
+  `fin_travar_empresa_periodo`, chamada por `financeiroPeriodos.ts`,
+  `gateway.ts` e `modules/payments/infrastructure/locking.ts`;
+- `connector_events`, `connector_oauth_states` e `connectors` →
+  `modules/connectors/core/*` e `server/src/connectors.ts`;
+- `gateway_*` e `payment_*` → `modules/payments/*`, `gateway.ts`,
+  `financeiroPeriodos.ts` e reconciliação de webhooks;
+- `logistics_*` → `modules/logistics/*`;
+  `importacao_universal_*` → `server/src/importacaoUniversal*`;
+- `wms_ondas` e `wms_tarefas` → `server/src/wmsDirigido.ts`;
+  `produto_abc` → `server/src/negocios.ts`;
+- `webhooks` e `webhook_entregas` → `server/src/webhooks.ts` e
+  `server/src/pgstore.ts`.
+
+Não foi confirmado objeto órfão entre os 39 avisos nessa primeira passagem.
+Isso ainda não equivale a uma prova exaustiva dos 243 objetos de domínio:
+continuam pendentes o rastreamento integral de tabelas sem `empresa_id`,
+referências dinâmicas, consultas montadas por composição e consumidores fora
+do backend principal. Nenhuma tabela deve ser removida com base apenas no
+inventário de CRUD.
 
 ## 5. Correções aplicadas nesta rodada
 
@@ -125,9 +147,10 @@ referências dinâmicas. Esse inventário funcional permanece pendente.
 3. Executar `npm run db:validate` e os testes de dual-track Prisma × SQL.
 4. Analisar individualmente as FKs sem índice com base em consultas reais,
    cardinalidade e ações de exclusão/atualização.
-5. Cruzar as 243 tabelas de domínio com os consumidores SQL/Prisma, jobs, rotas,
-   integrações e registros dinâmicos antes de classificar qualquer tabela como
-   órfã.
+5. Concluir o rastreamento integral das 243 tabelas de domínio — a primeira
+   passagem sobre os 39 avisos de ausência de CRUD genérico não encontrou
+   órfãos confirmados; ainda faltam tabelas sem `empresa_id`, referências
+   dinâmicas e consumidores fora do backend principal.
 6. Só então propor DDL aditivo específico, com teste de migração, espelho em
    `db/schema.sql`, bootstrap regenerado e plano de rollback documentado.
 
