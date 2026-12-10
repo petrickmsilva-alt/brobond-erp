@@ -1,14 +1,14 @@
 // ============================================================
 // Códigos de recuperação do MFA — o "plano B" do segundo fator.
 //
-//   • 10 códigos de uso único (formato XXXX-XXXX, sem caracteres
-//     ambíguos), exibidos UMA única vez na ativação ou regeneração.
+//   • 10 códigos de uso único (16 símbolos Base32 / 80 bits, formato XXXX-XXXX-XXXX-XXXX),
+//     exibidos UMA única vez na ativação ou regeneração; códigos legados de 8 símbolos seguem válidos.
 //   • O banco guarda apenas hashes SHA-256 + carimbo de uso (JSON na
 //     coluna usuarios.mfa_backup_hashes) — nunca o código em claro.
 //   • Cada código vale UM login; o uso é auditado com o saldo restante.
 //   • Regenerar invalida o lote anterior; desativar/resetar o MFA limpa tudo.
 // ============================================================
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 
 export const MFA_BACKUP_QTD = 10;
 
@@ -24,17 +24,15 @@ export function normalizarCodigo(codigo: unknown): string {
     .replace(/[^A-Z0-9]/g, '');
 }
 
-/** Hash SHA-256 do código normalizado (entropia de 40 bits — suficiente). */
+/** Hash SHA-256 do código normalizado (códigos novos têm 80 bits de entropia). */
 export function hashCodigo(codigo: string): string {
   return createHash('sha256').update(normalizarCodigo(codigo)).digest('hex');
 }
 
-/** Gera um código no formato XXXX-XXXX. */
+/** Gera um código de 80 bits no formato XXXX-XXXX-XXXX-XXXX. */
 export function gerarCodigoBackup(): string {
-  const buf = randomBytes(8);
-  let s = '';
-  for (const b of buf) s += ALFABETO[b % ALFABETO.length];
-  return `${s.slice(0, 4)}-${s.slice(4)}`;
+  const s = Array.from({ length: 16 }, () => ALFABETO[randomInt(ALFABETO.length)]).join('');
+  return s.match(/.{4}/g)!.join('-');
 }
 
 /** Gera um lote inédito: os códigos (exibição única) + o registro p/ o banco. */

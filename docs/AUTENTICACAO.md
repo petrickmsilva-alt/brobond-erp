@@ -99,6 +99,7 @@ TOTP (RFC 6238: HMAC-SHA1, 30 s, 6 dígitos, janela ±1) implementado em `server
 - **Desativação** exige reautenticação recente + código válido e encerra as sessões dos outros dispositivos.
 - **Reset por administrador**: `POST /api/usuarios/:id/resetar-mfa` (admin + reautenticação) limpa o MFA de um usuário que perdeu o app autenticador; ele refaz o cadastro guiado no próximo login.
 - Códigos errados contam em bucket de rate limit próprio (5 erros → 429) e viram eventos de auditoria.
+- **Códigos de recuperação**: cada código novo tem 16 caracteres Base32 (80 bits), em quatro grupos, gerados com `randomInt` criptográfico; o login continua aceitando códigos legados de 8 caracteres já emitidos até que sejam consumidos/regenerados.
 - **Consumo atômico dos códigos de recuperação**: o login bloqueia a linha do usuário com `SELECT ... FOR UPDATE`, verifica o hash ainda não utilizado e grava o carimbo de uso na mesma transação. Requisições concorrentes não conseguem autenticar com o mesmo código.
 
 ## 7. Reautenticação (step-up)

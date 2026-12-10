@@ -103,11 +103,13 @@ export default function Login() {
   }, [etapa, ticket, qr, segredo, mfaDesafio]);
 
   function formatarBackup(v: string): string {
-    const limpo = v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-    return limpo.length > 4 ? `${limpo.slice(0, 4)}-${limpo.slice(4)}` : limpo;
+    const limpo = v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+    return limpo.match(/.{1,4}/g)?.join('-') ?? limpo;
   }
 
-  const codigoValido = modoCodigo === 'totp' ? codigo.length === 6 : codigo.replace(/[^A-Z0-9]/gi, '').length === 8;
+  // Mantém compatibilidade com códigos antigos de 8 caracteres; novos têm 16.
+  const tamanhoBackup = codigo.replace(/[^A-Z0-9]/gi, '').length;
+  const codigoValido = modoCodigo === 'totp' ? codigo.length === 6 : tamanhoBackup === 8 || tamanhoBackup === 16;
 
   async function confirmarCodigo(e?: React.FormEvent) {
     e?.preventDefault();
@@ -296,8 +298,8 @@ export default function Login() {
                       id="mfa-codigo"
                       className="input text-center font-mono text-lg tracking-[0.2em]"
                       autoComplete="off"
-                      maxLength={9}
-                      placeholder="XXXX-XXXX"
+                      maxLength={19}
+                      placeholder="XXXX-XXXX-XXXX-XXXX"
                       value={codigo}
                       onChange={(e) => setCodigo(formatarBackup(e.target.value))}
                       autoFocus
