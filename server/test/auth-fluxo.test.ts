@@ -354,6 +354,40 @@ describe('MFA/TOTP obrigatório para administradores', () => {
     );
   });
 
+  test('reset do MFA invalida tickets emitidos antes da mudança do autenticador', async () => {
+    const { login, loginMFA, mfaDesafio } = await import('../src/auth');
+    const { hashPassword } = await import('../src/password');
+    const { cifrarSegredoMfa } = await import('../src/mfa');
+    const { gerarSegredoTOTP } = await import('../src/totp');
+    const adminRow = await criarUsuario({ perfil: 'admin' });
+    await getStore().update(RESOURCES.usuarios, Number(adminRow.id), {
+      senha_hash: await hashPassword('AdminMfaReset#2026'),
+      senha_definida_em: '2026-12-01T00:00:00.000Z',
+      token_versao: 2,
+      mfa_secret: cifrarSegredoMfa(gerarSegredoTOTP()),
+      mfa_ativado_em: '2026-12-01T00:00:00.000Z',
+    });
+    const primeiro = mockRes();
+    await login(mockReq(null, { email: adminRow.email, password: 'AdminMfaReset#2026' }), primeiro.res);
+    const ticket = primeiro.payload().mfa_ticket;
+    assert.ok(ticket);
+
+    // Simula reset administrativo/desativação: o segredo anterior deixa de existir.
+    await getStore().update(RESOURCES.usuarios, Number(adminRow.id), {
+      mfa_secret: null,
+      mfa_ativado_em: null,
+      mfa_backup_hashes: null,
+    });
+    await assert.rejects(
+      () => mfaDesafio(mockReq(null, { mfa_ticket: ticket }), mockRes().res),
+      (e: any) => e.status === 401
+    );
+    await assert.rejects(
+      () => loginMFA(mockReq(null, { mfa_ticket: ticket, codigo: '000000' }), mockRes().res),
+      (e: any) => e.status === 401
+    );
+  });
+
   test('código MFA errado é bloqueado por rate limit após 5 falhas', async () => {
     const { login, loginMFA } = await import('../src/auth');
     const { hashPassword } = await import('../src/password');
