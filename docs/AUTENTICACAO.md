@@ -251,7 +251,7 @@ O Authorization Server do MCP é uma **segunda superfície de identidade**, não
 | Credencial | Formato e validade padrão | Persistência e validação |
 |---|---|---|
 | Sessão do ERP | JWT HS256; 8 h ou 30 dias com “Lembrar-me” | `JWT_SECRET`, `sid`, `token_versao` e registro em `sessoes`; validado por `requireAuth` |
-| Ticket MFA | JWT HS256, `typ=mfa`; 10 min | Vinculado à versão de credenciais (`token_versao`); reset/troca de senha ou reset administrativo invalida o ticket. Só conclui o segundo fator; não é aceito como token de API |
+| Ticket MFA | JWT HS256, `typ=mfa`; 10 min | Vinculado a `token_versao` e `senha_definida_em`; reset, troca normal de senha ou reset administrativo invalida o ticket. Só conclui o segundo fator; não é aceito como token de API |
 | Access OAuth | JWT RS256; 15 min | `jti` registrado em `oauth_tokens`; revogável e validado por assinatura, issuer, audience e estado do registro |
 | Refresh OAuth | Valor opaco aleatório de 32 bytes; 30 dias | Apenas SHA-256 do valor é armazenado; cada uso revoga atomicamente o token anterior e emite um novo par |
 
