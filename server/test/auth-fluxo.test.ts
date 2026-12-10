@@ -291,6 +291,37 @@ describe('MFA/TOTP obrigatório para administradores', () => {
     await assert.rejects(() => mfaDesafio(mockReq(null, { mfa_ticket: ticket2 }), mockRes().res), /já está ativado/i);
   });
 
+  test('ticket MFA é invalidado quando a versão de credenciais muda', async () => {
+    const { login, loginMFA, mfaDesafio } = await import('../src/auth');
+    const { hashPassword } = await import('../src/password');
+    const { codigoTOTP } = await import('../src/totp');
+    const adminRow = await criarUsuario({ perfil: 'admin' });
+    await getStore().update(RESOURCES.usuarios, Number(adminRow.id), {
+      senha_hash: await hashPassword('AdminTicketVersion#2026'),
+      token_versao: 4,
+    });
+
+    const primeiro = mockRes();
+    await login(mockReq(null, { email: adminRow.email, password: 'AdminTicketVersion#2026' }), primeiro.res);
+    const ticket = primeiro.payload().mfa_ticket;
+    assert.ok(ticket);
+
+    const desafio = mockRes();
+    await mfaDesafio(mockReq(null, { mfa_ticket: ticket }), desafio.res);
+    const codigo = codigoTOTP(desafio.payload().segredo);
+
+    await getStore().update(RESOURCES.usuarios, Number(adminRow.id), { token_versao: 5 });
+
+    await assert.rejects(
+      () => mfaDesafio(mockReq(null, { mfa_ticket: ticket }), mockRes().res),
+      (e: any) => e.status === 401
+    );
+    await assert.rejects(
+      () => loginMFA(mockReq(null, { mfa_ticket: ticket, codigo }), mockRes().res),
+      (e: any) => e.status === 401
+    );
+  });
+
   test('código MFA errado é bloqueado por rate limit após 5 falhas', async () => {
     const { login, loginMFA } = await import('../src/auth');
     const { hashPassword } = await import('../src/password');
