@@ -145,6 +145,8 @@ export type SignOpts = {
   ver?: number;
   sid?: string;
   typ?: 'access' | 'mfa';
+  /** Época de credencial do ticket MFA; não invalida a sessão ERP atual. */
+  cred?: string | null;
   lembrar?: boolean;
   expiresIn?: string | number;
   /** MULTIEMPRESA: empresa escolhida no seletor — persiste na SESSÃO. */
@@ -161,6 +163,7 @@ export function signToken(user: AuthUser, opts: SignOpts = {}): string {
   delete payload.consolidar;
   if (opts.emp !== undefined && opts.emp !== null) payload.emp = Number(opts.emp);
   if (opts.ver !== undefined) payload.ver = opts.ver;
+  if (opts.cred !== undefined) payload.cred = opts.cred;
   if (opts.sid) payload.sid = opts.sid;
   if (opts.lembrar !== undefined) payload.lembrar = opts.lembrar;
   return jwt.sign(payload, SECRET, { expiresIn: opts.expiresIn || TOKEN_TTL } as jwt.SignOptions);
@@ -391,7 +394,7 @@ export async function login(req: Request, res: Response) {
         }
         return res.json({
           ...(temMfaAtivado ? { mfa_required: true } : { mfa_setup_required: true }),
-          mfa_ticket: signMfaTicket(user, lembrar, Number(row.token_versao || 0)),
+          mfa_ticket: signMfaTicket(user, lembrar, Number(row.token_versao || 0), row.senha_definida_em == null ? null : String(row.senha_definida_em)),
           user: { id: user.id, name: user.name, email: user.email, perfil: user.perfil },
           senha_vence_em_dias,
           senha_expirada,
@@ -452,7 +455,7 @@ export async function loginMFA(req: Request, res: Response) {
   const { RESOURCES } = await import('./resources');
   const row = await store.findOneWhere(RESOURCES.usuarios, { id: Number(payload.id) });
   if (!row || row.ativo === false) return res.status(401).json({ error: 'Usuário desativado ou removido.' });
-  if (Number(payload.ver) !== Number(row.token_versao || 0)) throw new HttpError(401, 'Verificação de acesso invalidada. Entre novamente.');
+  if (Number(payload.ver) !== Number(row.token_versao || 0) || String(payload.cred ?? '') !== String(row.senha_definida_em ?? '')) throw new HttpError(401, 'Verificação de acesso invalidada. Entre novamente.');
   if (contaBloqueada(row)) return res.status(403).json({ error: mensagemBloqueio(row) });
   if (acessoExpirado(row)) return res.status(403).json({ error: 'Acesso expirado. Fale com o administrador para renovar.' });
 
@@ -552,7 +555,7 @@ export async function mfaDesafio(req: Request, res: Response) {
   const { RESOURCES } = await import('./resources');
   const row = await store.findOneWhere(RESOURCES.usuarios, { id: Number(payload.id) });
   if (!row || row.ativo === false) throw new HttpError(401, 'Usuário desativado ou removido.');
-  if (Number(payload.ver) !== Number(row.token_versao || 0)) throw new HttpError(401, 'Verificação de acesso invalidada. Entre novamente.');
+  if (Number(payload.ver) !== Number(row.token_versao || 0) || String(payload.cred ?? '') !== String(row.senha_definida_em ?? '')) throw new HttpError(401, 'Verificação de acesso invalidada. Entre novamente.');
   if (contaBloqueada(row)) throw new HttpError(403, mensagemBloqueio(row));
   if (acessoExpirado(row)) throw new HttpError(403, 'Acesso expirado. Fale com o administrador para renovar.');
   if (row.mfa_ativado_em) throw new HttpError(400, 'MFA já está ativado para este usuário. Apenas o código é necessário.');
