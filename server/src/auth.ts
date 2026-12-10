@@ -309,6 +309,14 @@ export async function login(req: Request, res: Response) {
   }
 
   if (row && store) {
+    // Primeiro prova a senha; só então informa se a conta está desativada,
+    // bloqueada ou com acesso expirado. Senha incorreta recebe a resposta
+    // canônica, igual à de um e-mail inexistente.
+    const verificacao = await verifyPasswordDetailed(password, row.senha_hash);
+    if (!verificacao.ok) {
+      const contaElegivelParaContador = row.ativo !== false && !contaBloqueada(row) && !acessoExpirado(row) && !!row.senha_hash;
+      return loginFailed(req, res, contaElegivelParaContador ? row : null);
+    }
     if (row.ativo === false) {
       return res.status(403).json({ error: 'Usuário desativado. Fale com o administrador.' });
     }
@@ -318,7 +326,6 @@ export async function login(req: Request, res: Response) {
     if (acessoExpirado(row)) {
       return res.status(403).json({ error: 'Acesso expirado. Fale com o administrador para renovar.' });
     }
-    const verificacao = await verifyPasswordDetailed(password, row.senha_hash);
     if (verificacao.ok) {
       await registerLoginSuccess(req);
       // Onda 4: senha vencida pela política vira troca obrigatória (antes do
