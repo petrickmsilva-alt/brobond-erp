@@ -35,13 +35,13 @@ export function decifrarSegredoMfa(payload: string | null | undefined): string |
 // Tickets de MFA: JWT curto (10 min) provando que a SENHA já passou.
 // Não dá acesso à API — só permite concluir o desafio TOTP.
 // ------------------------------------------------------------------
-export function signMfaTicket(user: AuthUser, lembrar: boolean): string {
-  return signToken(user, { typ: 'mfa', expiresIn: TICKET_TTL, lembrar });
+export function signMfaTicket(user: AuthUser, lembrar: boolean, tokenVersion: number): string {
+  return signToken(user, { typ: 'mfa', ver: tokenVersion, expiresIn: TICKET_TTL, lembrar });
 }
 
-export function lerMfaTicket(token: string): (AuthUser & { lembrar?: boolean }) | null {
-  const payload = verifyToken(token) as (AuthUser & { lembrar?: boolean; typ?: string }) | null;
-  if (!payload || payload.typ !== 'mfa' || !payload.id) return null;
+export function lerMfaTicket(token: string): (AuthUser & { lembrar?: boolean; ver?: number }) | null {
+  const payload = verifyToken(token) as (AuthUser & { lembrar?: boolean; typ?: string; ver?: number }) | null;
+  if (!payload || payload.typ !== 'mfa' || !payload.id || !Number.isSafeInteger(Number(payload.ver))) return null;
   return payload;
 }
 
