@@ -480,7 +480,7 @@ describe('MFA: códigos de recuperação (uso único)', () => {
     const { restantesRegistro, lerRegistro } = await import('../src/mfaBackup');
 
     const { row } = await criarComSenha('operador', 'Backup#4821x');
-    const ator = { id: Number(row.id), name: String(row.nome), email: String(row.email), perfil: 'operador' as const };
+    const ator = await reauthComo(row, 'Backup#4821x');
     await mfaSetup(mockReq(ator), mockRes().res);
     const pendente = await getStore().findOneWhere(RESOURCES.usuarios, { id: Number(row.id) });
     const rAtivar = mockRes();
@@ -529,7 +529,7 @@ describe('MFA: códigos de recuperação (uso único)', () => {
     const { lerRegistro } = await import('../src/mfaBackup');
 
     const a = await criarComSenha('operador', 'LimpaA#4821x');
-    const atorA = { id: Number(a.row.id), name: String(a.row.nome), email: String(a.row.email), perfil: 'operador' as const };
+    const atorA = await reauthComo(a.row, 'LimpaA#4821x');
     await mfaSetup(mockReq(atorA), mockRes().res);
     const pend = await getStore().findOneWhere(RESOURCES.usuarios, { id: Number(a.row.id) });
     await mfaAtivar(mockReq(atorA, { codigo: codigoTOTP(decifrarSegredoMfa(pend!.mfa_secret)!) }), mockRes().res);
@@ -543,7 +543,7 @@ describe('MFA: códigos de recuperação (uso único)', () => {
     assert.equal(limpo!.mfa_backup_hashes, null, 'desativar limpa os códigos');
 
     const b = await criarComSenha('operador', 'LimpaB#4821x');
-    const atorB = { id: Number(b.row.id), name: String(b.row.nome), email: String(b.row.email), perfil: 'operador' as const };
+    const atorB = await reauthComo(b.row, 'LimpaB#4821x');
     await mfaSetup(mockReq(atorB), mockRes().res);
     const pendB = await getStore().findOneWhere(RESOURCES.usuarios, { id: Number(b.row.id) });
     await mfaAtivar(mockReq(atorB, { codigo: codigoTOTP(decifrarSegredoMfa(pendB!.mfa_secret)!) }), mockRes().res);
