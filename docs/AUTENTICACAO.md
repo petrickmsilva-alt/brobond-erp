@@ -95,7 +95,7 @@ TOTP (RFC 6238: HMAC-SHA1, 30 s, 6 dígitos, janela ±1) implementado em `server
   1. `POST /api/auth/login` — senha correta → resposta `mfa_setup_required: true` + `mfa_ticket` (JWT de 10 min, `typ: 'mfa'`, não dá acesso à API) na primeira vez; `mfa_required: true` nas seguintes.
   2. `POST /api/auth/mfa/desafio` — devolve segredo + URI `otpauth://` + **QR (PNG data-URL)** para o app autenticador.
   3. `POST /api/auth/login/mfa` com o código — na primeira vez **ativa** o MFA (o código correto prova que o app foi configurado) e emite o token de acesso com `sid`; nas seguintes, apenas valida.
-- Usuários `gerente`/`operador` podem ativar por conta própria (Configurações › MFA); quem tem MFA ativado sempre enfrenta o desafio, independente do perfil.
+- Usuários `gerente`/`operador` podem ativar por conta própria (Configurações › MFA); o cadastro e a confirmação da ativação exigem reautenticação recente da senha. Quem tem MFA ativado sempre enfrenta o desafio, independente do perfil.
 - **Desativação** exige reautenticação recente + código válido e encerra as sessões dos outros dispositivos.
 - **Reset por administrador**: `POST /api/usuarios/:id/resetar-mfa` (admin + reautenticação) limpa o MFA de um usuário que perdeu o app autenticador; ele refaz o cadastro guiado no próximo login.
 - Códigos errados contam em bucket de rate limit próprio (5 erros → 429) e viram eventos de auditoria.
@@ -107,7 +107,7 @@ Ações sensíveis exigem **senha recente**, não apenas a sessão válida:
 
 - `POST /api/auth/reautenticar { senha }` — confirma a senha e grava uma janela de **5 minutos** (`REAUTH_TTL_MS`) em `sessoes.reauth_valid_until`, vinculada ao par `usuario_id + sid`. O middleware consulta o PostgreSQL em cada requisição protegida; outras instâncias enxergam o mesmo estado. Revogar/expirar a sessão invalida o step-up.
 - Endpoints protegidos por `exigirReautenticacao()` devolvem **403 com `code: "reauth_necessaria"`** — o front abre o `ReauthModal` e refaz a chamada.
-- Protegidos hoje: gerar senha temporária, resetar MFA de terceiros, desativar o próprio MFA.
+- Protegidos hoje: gerar senha temporária, resetar MFA de terceiros, cadastrar/ativar/desativar o próprio MFA e gerar novos códigos de recuperação.
 - Falhas de reautenticação (senha errada) são limitadas por rate limit e auditadas; trocar a senha encerra a janela de reautenticação.
 
 ## 8. Sessões e invalidação por dispositivo

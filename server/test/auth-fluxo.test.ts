@@ -338,6 +338,48 @@ describe('MFA/TOTP obrigatório para administradores', () => {
   });
 });
 
+// ---------- 5.1) Step-up para cadastro/ativação de MFA autogerenciado ----------
+test('cadastro e ativação de MFA autogerenciado exigem reautenticação recente', async () => {
+  const { mfaSetup, mfaAtivar } = await import('../src/mfa');
+  const { hashPassword } = await import('../src/password');
+  const { reautenticar, limparReautenticacao } = await import('../src/auth');
+  const { codigoTOTP } = await import('../src/totp');
+  const row = await criarUsuario({ perfil: 'operador' });
+  await getStore().update(RESOURCES.usuarios, Number(row.id), { senha_hash: await hashPassword('MfaStepUp#2026') });
+  const user = { id: Number(row.id), name: String(row.nome), email: String(row.email), perfil: 'operador' as const };
+
+  await assert.rejects(
+    () => mfaSetup(mockReq(user), mockRes().res),
+    (e: any) => e.code === 'reauth_necessaria' && e.status === 403
+  );
+
+  const reauthSetup = mockRes();
+  await reautenticar(mockReq(user, { senha: 'MfaStepUp#2026' }), reauthSetup.res);
+  assert.equal(reauthSetup.code(), 200);
+  const setup = mockRes();
+  await mfaSetup(mockReq(user), setup.res);
+  assert.equal(setup.code(), 200);
+  assert.ok(setup.payload().segredo);
+
+  limparReautenticacao(Number(row.id));
+  const codigo = codigoTOTP(setup.payload().segredo);
+  await assert.rejects(
+    () => mfaAtivar(mockReq(user, { codigo }), mockRes().res),
+    (e: any) => e.code === 'reauth_necessaria' && e.status === 403
+  );
+
+  const reauthAtivacao = mockRes();
+  await reautenticar(mockReq(user, { senha: 'MfaStepUp#2026' }), reauthAtivacao.res);
+  assert.equal(reauthAtivacao.code(), 200);
+  const ativacao = mockRes();
+  await mfaAtivar(mockReq(user, { codigo }), ativacao.res);
+  assert.equal(ativacao.code(), 200);
+  const salvo = await getStore().findOneWhere(RESOURCES.usuarios, { id: Number(row.id) });
+  assert.ok(salvo?.mfa_ativado_em);
+  assert.equal(ativacao.payload().codigos.length, 10);
+  limparReautenticacao(Number(row.id));
+});
+
 // ---------- 6) Sessões / invalidação ----------
 describe('Sessões com invalidação por dispositivo', () => {
   test('login cria sessão; logout revoga; requireAuth recusa token revogado', async () => {
