@@ -291,6 +291,35 @@ describe('MFA/TOTP obrigatório para administradores', () => {
     await assert.rejects(() => mfaDesafio(mockReq(null, { mfa_ticket: ticket2 }), mockRes().res), /já está ativado/i);
   });
 
+  test('limite MFA por conta impede contorno distribuído por IPs diferentes', async () => {
+    const { login, loginMFA, mfaDesafio } = await import('../src/auth');
+    const { hashPassword } = await import('../src/password');
+    const { passoTOTPValido } = await import('../src/totp');
+    const adminRow = await criarUsuario({ perfil: 'admin' });
+    await getStore().update(RESOURCES.usuarios, Number(adminRow.id), { senha_hash: await hashPassword('AdminGlobalMfa#2026') });
+    const primeiro = mockRes();
+    await login(mockReq(null, { email: adminRow.email, password: 'AdminGlobalMfa#2026' }), primeiro.res);
+    const ticket = primeiro.payload().mfa_ticket;
+    const desafio = mockRes();
+    await mfaDesafio(mockReq(null, { mfa_ticket: ticket }), desafio.res);
+    const segredo = desafio.payload().segredo;
+    let codigoInvalido = '000000';
+    while (passoTOTPValido(segredo, codigoInvalido) !== null) {
+      codigoInvalido = String((Number(codigoInvalido) + 1) % 1_000_000).padStart(6, '0');
+    }
+
+    for (let i = 1; i <= 20; i++) {
+      const ip = `198.51.100.${i}`;
+      const tentativa = mockRes();
+      await loginMFA(mockReq(null, { mfa_ticket: ticket, codigo: codigoInvalido }, {}, ip), tentativa.res);
+      assert.equal(tentativa.code(), 401, `tentativa ${i} deve ser processada antes do teto global`);
+    }
+    await assert.rejects(
+      () => loginMFA(mockReq(null, { mfa_ticket: ticket, codigo: codigoInvalido }, {}, '203.0.113.222'), mockRes().res),
+      (e: any) => e.status === 429
+    );
+  });
+
   test('código MFA errado é bloqueado por rate limit após 5 falhas', async () => {
     const { login, loginMFA } = await import('../src/auth');
     const { hashPassword } = await import('../src/password');

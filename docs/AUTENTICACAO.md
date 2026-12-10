@@ -98,7 +98,7 @@ TOTP (RFC 6238: HMAC-SHA1, 30 s, 6 dígitos, janela ±1) implementado em `server
 - Usuários `gerente`/`operador` podem ativar por conta própria (Configurações › MFA); quem tem MFA ativado sempre enfrenta o desafio, independente do perfil.
 - **Desativação** exige reautenticação recente + código válido e encerra as sessões dos outros dispositivos.
 - **Reset por administrador**: `POST /api/usuarios/:id/resetar-mfa` (admin + reautenticação) limpa o MFA de um usuário que perdeu o app autenticador; ele refaz o cadastro guiado no próximo login.
-- Códigos errados contam em bucket de rate limit próprio (5 erros → 429) e viram eventos de auditoria.
+- Códigos errados contam em dois buckets persistentes: 5 erros por usuário/IP e, adicionalmente, `MFA_USER_MAX_ATTEMPTS` (padrão 20) por conta em 15 minutos; as falhas viram eventos de auditoria.
 - **Consumo atômico dos códigos de recuperação**: o login bloqueia a linha do usuário com `SELECT ... FOR UPDATE`, verifica o hash ainda não utilizado e grava o carimbo de uso na mesma transação. Requisições concorrentes não conseguem autenticar com o mesmo código.
 
 ## 7. Reautenticação (step-up)
@@ -206,7 +206,8 @@ POST JSON `{ evento, ocorrido_em, dados }` com headers `X-Brobond-Event` e `X-Br
 | `INVITE_TTL_HOURS` | `48` | validade do convite |
 | `RESET_TTL_MINUTES` | `60` | validade do link de redefinição |
 | `ARGON2_MEMORY_KIB` / `ARGON2_TIME_COST` / `ARGON2_PARALLELISM` | `19456` / `2` / `1` | parâmetros Argon2id |
-| `LOGIN_WINDOW_MS` / `LOGIN_MAX_ATTEMPTS` | `900000` / `5` | rate limit |
+| `LOGIN_WINDOW_MS` / `LOGIN_MAX_ATTEMPTS` | `900000` / `5` | rate limit por IP/e-mail e por IP/usuário no MFA |
+| `MFA_USER_MAX_ATTEMPTS` | `20` | teto adicional de tentativas MFA por conta na janela de 15 min |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_FORCE_PASSWORD` | — | bootstrap do admin (como antes) |
 | `EMERGENCY_ADMIN_LOGIN_ENABLED` | `false` | opt-in para login de diagnóstico com banco indisponível |
 | `EMERGENCY_ADMIN_ALLOWED_IPS` | vazio | allowlist obrigatória de IPs literais separados por vírgula; sem CIDR |

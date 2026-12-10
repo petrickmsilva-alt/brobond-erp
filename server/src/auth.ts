@@ -10,7 +10,7 @@ import { getStore } from './services';
 import { isDbDegraded } from './db';
 import type { Row, Store } from './store';
 import { senhaAdministradorConfigurada, senhasIguais } from './senhaAdmin';
-import { registerLoginFailure, registerLoginSuccess, registrarFalha, registrarSucesso, exigirRateLimit } from './security';
+import { registerLoginFailure, registerLoginSuccess, registrarFalha, registrarSucesso, exigirRateLimit, MFA_USER_MAX_ATTEMPTS } from './security';
 import { validarPoliticaSenha } from './services';
 import { hashPassword, verifyPassword, verifyPasswordDetailed, hashAtualizado } from './password';
 import { abrirSessao, revogarTodas, revogarUma, listSessoesAtivas as listarAtivas } from './sessoes';
@@ -446,6 +446,10 @@ export async function loginMFA(req: Request, res: Response) {
   if (!payload) throw new HttpError(401, 'Sessão de verificação expirada. Entre novamente.');
   const ip = clientIp(req);
   const chaveMfa = `${payload.id}|${ip}`;
+  const chaveMfaUsuario = `usuario:${payload.id}`;
+  // Limites simultâneos: 5 por IP/usuário e um teto por conta para impedir
+  // que a rotação de IPs contorne a proteção do segundo fator.
+  await exigirRateLimit('mfa', chaveMfaUsuario);
   await exigirRateLimit('mfa', chaveMfa);
 
   const store = getStore();
@@ -472,7 +476,9 @@ export async function loginMFA(req: Request, res: Response) {
     const restantes = await store.consumeMfaBackupCode(Number(row.id), hashCodigo(codigo));
     const consumido = restantes === null ? null : { restantes };
     if (!consumido) {
-      const restantes = await registrarFalha('mfa', chaveMfa);
+      const restantesIp = await registrarFalha('mfa', chaveMfa);
+      const restantesUsuario = await registrarFalha('mfa', chaveMfaUsuario, undefined, MFA_USER_MAX_ATTEMPTS);
+      const restantes = Math.min(restantesIp, restantesUsuario);
       await store
         .audit({
           usuario_id: Number(row.id),
@@ -502,6 +508,7 @@ export async function loginMFA(req: Request, res: Response) {
       .catch(() => undefined);
   }
   await registrarSucesso('mfa', chaveMfa);
+  await registrarSucesso('mfa', chaveMfaUsuario);
 
   // Primeiro login de administrador: o código correto confirma o app autenticador
   // e emite os códigos de recuperação (exibição única, junto na resposta).
