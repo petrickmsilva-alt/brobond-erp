@@ -86,6 +86,8 @@ export async function mfaStatus(req: Request, res: Response) {
 
 /** POST /api/auth/mfa/setup — gera segredo pendente e devolve QR + URI. */
 export async function mfaSetup(req: Request, res: Response) {
+  const { exigirReautenticacao } = await import('./auth');
+  exigirReautenticacao(req);
   const u = currentUser(req);
   if (u.id <= 0) throw new HttpError(400, 'O acesso de emergência não configura MFA.');
   const row = await rowUsuario(u.id);
@@ -99,6 +101,8 @@ export async function mfaSetup(req: Request, res: Response) {
 
 /** POST /api/auth/mfa/ativar — { codigo } confirma o segredo pendente. */
 export async function mfaAtivar(req: Request, res: Response) {
+  const { exigirReautenticacao } = await import('./auth');
+  exigirReautenticacao(req);
   const u = currentUser(req);
   if (u.id <= 0) throw new HttpError(400, 'O acesso de emergência não configura MFA.');
   const row = await rowUsuario(u.id);
