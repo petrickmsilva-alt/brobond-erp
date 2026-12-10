@@ -144,6 +144,7 @@ test('compras, devoluções, expedição, documentos fiscais e cobranças bloque
     const clienteB = await query('INSERT INTO clientes (nome, empresa_id) VALUES ($1, $2) RETURNING id', [`Cliente B ${sufixo}`, empresaB]);
     const vendaA = await query('INSERT INTO vendas (empresa_id, cliente_id) VALUES ($1, $2) RETURNING id', [empresaA, clienteA.rows[0].id]);
     const vendaB = await query('INSERT INTO vendas (empresa_id, cliente_id) VALUES ($1, $2) RETURNING id', [empresaB, clienteB.rows[0].id]);
+    const vendaB2 = await query('INSERT INTO vendas (empresa_id, cliente_id) VALUES ($1, $2) RETURNING id', [empresaB, clienteB.rows[0].id]);
     const compraA = await query('INSERT INTO compras (empresa_id, fornecedor_id, fin_conta_id) VALUES ($1, $2, $3) RETURNING id', [empresaA, fornecedorA.rows[0].id, contaA.rows[0].id]);
     const documentoA = await query('INSERT INTO documentos_fiscais (empresa_id, venda_id) VALUES ($1, $2) RETURNING id', [empresaA, vendaA.rows[0].id]);
     const documentoB = await query('INSERT INTO documentos_fiscais (empresa_id, venda_id) VALUES ($1, $2) RETURNING id', [empresaB, vendaB.rows[0].id]);
@@ -153,11 +154,12 @@ test('compras, devoluções, expedição, documentos fiscais e cobranças bloque
     ids.documentoB = Number(documentoB.rows[0].id);
     ids.vendaA = Number(vendaA.rows[0].id);
     ids.vendaB = Number(vendaB.rows[0].id);
+    ids.vendaB2 = Number(vendaB2.rows[0].id);
 
     await assert.rejects(() => query('INSERT INTO compras (empresa_id, fornecedor_id) VALUES ($1, $2)', [empresaA, fornecedorB.rows[0].id]), (error: any) => error?.code === '23503' && error?.constraint === 'fk_0142_compras_empresa_fornecedor');
     await assert.rejects(() => query('INSERT INTO compras (empresa_id, fin_conta_id) VALUES ($1, $2)', [empresaA, contaB.rows[0].id]), (error: any) => error?.code === '23503' && error?.constraint === 'fk_0142_compras_empresa_conta');
     await assert.rejects(() => query('INSERT INTO envios (empresa_id, venda_id) VALUES ($1, $2)', [empresaA, vendaB.rows[0].id]), (error: any) => error?.code === '23503' && error?.constraint === 'fk_0142_envios_empresa_venda');
-    await assert.rejects(() => query('INSERT INTO documentos_fiscais (empresa_id, venda_id) VALUES ($1, $2)', [empresaA, vendaB.rows[0].id]), (error: any) => error?.code === '23503' && error?.constraint === 'fk_0142_documentos_fiscais_empresa_venda');
+    await assert.rejects(() => query('INSERT INTO documentos_fiscais (empresa_id, venda_id) VALUES ($1, $2)', [empresaA, vendaB2.rows[0].id]), (error: any) => error?.code === '23503' && error?.constraint === 'fk_0142_documentos_fiscais_empresa_venda');
     await assert.rejects(() => query('INSERT INTO devolucoes (empresa_id, venda_id, cliente_id, motivo) VALUES ($1, $2, $3, $4)', [empresaA, vendaA.rows[0].id, clienteB.rows[0].id, 'Teste cross-tenant']), (error: any) => error?.code === '23503' && error?.constraint === 'fk_0142_devolucoes_empresa_cliente');
     await assert.rejects(() => query('INSERT INTO devolucoes (empresa_id, venda_id, documento_fiscal_id, motivo) VALUES ($1, $2, $3, $4)', [empresaA, vendaA.rows[0].id, documentoB.rows[0].id, 'Teste documento cross-tenant']), (error: any) => error?.code === '23503' && error?.constraint === 'fk_0142_devolucoes_empresa_documento');
     await assert.rejects(() => query('INSERT INTO gateway_cobrancas (empresa_id, provider, metodo, venda_id, valor) VALUES ($1, $2, $3, $4, $5)', [empresaA, 'teste', 'pix', vendaB.rows[0].id, 10]), (error: any) => error?.code === '23503' && error?.constraint === 'fk_0142_gateway_empresa_venda');
@@ -169,7 +171,7 @@ test('compras, devoluções, expedição, documentos fiscais e cobranças bloque
     if (ids.compraA) await query('DELETE FROM compras WHERE id = $1', [ids.compraA]).catch(() => undefined);
     if (ids.documentoA || ids.documentoB) await query('DELETE FROM documentos_fiscais WHERE id = ANY($1::int[])', [[ids.documentoA, ids.documentoB].filter(Boolean)]).catch(() => undefined);
     if (empresas.length) await query('DELETE FROM gateway_cobrancas WHERE empresa_id = ANY($1::int[])', [empresas]).catch(() => undefined);
-    if (ids.vendaA || ids.vendaB) await query('DELETE FROM vendas WHERE id = ANY($1::int[])', [[ids.vendaA, ids.vendaB].filter(Boolean)]).catch(() => undefined);
+    if (ids.vendaA || ids.vendaB) await query('DELETE FROM vendas WHERE id = ANY($1::int[])', [[ids.vendaA, ids.vendaB, ids.vendaB2].filter(Boolean)]).catch(() => undefined);
     if (empresas.length) {
       await query('DELETE FROM lancamentos_financeiros WHERE empresa_id = ANY($1::int[]) AND descricao LIKE $2', [empresas, `Lançamento B ${sufixo}%`]).catch(() => undefined);
       await query('DELETE FROM fornecedores WHERE empresa_id = ANY($1::int[])', [empresas]).catch(() => undefined);
