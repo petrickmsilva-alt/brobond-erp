@@ -221,7 +221,7 @@ describe('Senha temporária de exibição única', () => {
   });
 });
 
-// ---------- 4.5) Não enumeração de contas no primeiro fator ----------
+// ---------- 4.5) Não enumeração do estado da conta no primeiro fator ----------
 test('login não revela estado da conta quando a senha está incorreta', async () => {
   const { login } = await import('../src/auth');
   const { hashPassword } = await import('../src/password');
