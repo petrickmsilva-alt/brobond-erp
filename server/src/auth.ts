@@ -147,6 +147,8 @@ export type SignOpts = {
   typ?: 'access' | 'mfa';
   /** Época de credencial do ticket MFA; não invalida a sessão ERP atual. */
   cred?: string | null;
+  /** Hash do segredo MFA cifrado, para invalidar tickets após reset/desativação. */
+  mfa?: string;
   lembrar?: boolean;
   expiresIn?: string | number;
   /** MULTIEMPRESA: empresa escolhida no seletor — persiste na SESSÃO. */
@@ -164,6 +166,7 @@ export function signToken(user: AuthUser, opts: SignOpts = {}): string {
   if (opts.emp !== undefined && opts.emp !== null) payload.emp = Number(opts.emp);
   if (opts.ver !== undefined) payload.ver = opts.ver;
   if (opts.cred !== undefined) payload.cred = opts.cred;
+  if (opts.mfa !== undefined) payload.mfa = opts.mfa;
   if (opts.sid) payload.sid = opts.sid;
   if (opts.lembrar !== undefined) payload.lembrar = opts.lembrar;
   return jwt.sign(payload, SECRET, { expiresIn: opts.expiresIn || TOKEN_TTL } as jwt.SignOptions);
