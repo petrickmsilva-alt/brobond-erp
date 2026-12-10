@@ -463,7 +463,7 @@ describe('MFA: códigos de recuperação (uso único)', () => {
     const { gerarLoteCodigos, consumirCodigo, restantesRegistro, normalizarCodigo } = await import('../src/mfaBackup');
     const lote = gerarLoteCodigos();
     assert.equal(lote.codigos.length, 10);
-    assert.ok(lote.codigos.every((c) => /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(c)), 'formato XXXX-XXXX sem ambíguos');
+    assert.ok(lote.codigos.every((c) => /^[A-Z2-9]{4}(?:-[A-Z2-9]{4}){3}$/.test(c)), 'formato XXXX-XXXX-XXXX-XXXX sem ambíguos');
     assert.equal(new Set(lote.codigos).size, 10, 'sem repetição no lote');
     assert.equal(restantesRegistro(lote.registro), 10);
     const c1 = await consumirCodigo(lote.registro, lote.codigos[0].toLowerCase().replace('-', ''));
@@ -471,6 +471,7 @@ describe('MFA: códigos de recuperação (uso único)', () => {
     assert.equal(await consumirCodigo(lote.registro, lote.codigos[0]), null, 'não reutiliza');
     assert.equal(await consumirCodigo(lote.registro, 'ZZZZ-ZZZZ'), null, 'código estranho falha');
     assert.equal(normalizarCodigo('ab12-cd34'), 'AB12CD34');
+    assert.equal(normalizarCodigo('ab12-cd34-ef56-gh78'), 'AB12CD34EF56GH78');
   });
 
   test('ativação emite códigos; login com código consome; regenerar invalida o lote', async () => {
