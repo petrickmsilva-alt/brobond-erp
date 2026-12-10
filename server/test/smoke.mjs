@@ -138,7 +138,7 @@ console.log('— Onda 3: códigos, bloqueio, série e lote');
 r = await req('GET', '/api/auth/mfa/status', null, adminToken);
 ok(r.data.ativado === true && r.data.backup_restantes === 10, `status MFA informa 10 códigos restantes (${r.data.backup_restantes})`);
 r = await req('POST', '/api/auth/mfa/codigos', {}, adminToken);
-ok(Array.isArray(r.data.codigos) && r.data.codigos.length === 10 && /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(r.data.codigos[0]), 'regeneração de códigos devolve lote novo no formato XXXX-XXXX');
+ok(Array.isArray(r.data.codigos) && r.data.codigos.length === 10 && /^[A-Z2-9]{4}(?:-[A-Z2-9]{4}){3}$/.test(r.data.codigos[0]), 'regeneração de códigos devolve lote novo no formato XXXX-XXXX-XXXX-XXXX');
 const loteNovo = r.data.codigos;
 r2fa = await req('POST', '/api/auth/login', { email: adminEmail, password: adminSenha });
 r2 = await req('POST', '/api/auth/login/mfa', { mfa_ticket: r2fa.data.mfa_ticket, codigo: loteNovo[0] });
