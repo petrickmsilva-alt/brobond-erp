@@ -256,16 +256,29 @@ export async function ensureAdmin(): Promise<void> {
       return;
     }
     const patch: Record<string, unknown> = {};
-    if (!existing.senha_hash || process.env.ADMIN_FORCE_PASSWORD === 'true') {
+    const redefiniuCredencial = !existing.senha_hash || process.env.ADMIN_FORCE_PASSWORD === 'true';
+    if (redefiniuCredencial) {
       patch.senha_hash = await hashPassword(ADMIN_PASSWORD);
       patch.trocar_senha = true;
       patch.senha_definida_em = new Date().toISOString();
       patch.senha_provisoria = false;
+      // O bootstrap pode reaplicar a credencial administrativa durante uma
+      // recuperação. A versão invalida tokens legados; a revogação abaixo
+      // encerra também as sessões persistidas e as credenciais OAuth.
+      patch.token_versao = Number(existing.token_versao || 0) + 1;
     }
     if (existing.perfil !== 'admin') patch.perfil = 'admin';
     if (existing.ativo === false) patch.ativo = true;
     if (Object.keys(patch).length) {
-      await store.update(r, Number(existing.id), patch);
+      await store.transaction(async (tx) => {
+        await store.update(r, Number(existing.id), patch, tx);
+        if (redefiniuCredencial) {
+          await revogarTodas(Number(existing.id), undefined, tx);
+          const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
+          await revogarTudoDoUsuario(Number(existing.id), tx);
+        }
+      });
+      invalidateUserCache(Number(existing.id));
       console.log(`👤 Usuário administrador atualizado: ${ADMIN_EMAIL}`);
     }
   } catch (e: any) {
