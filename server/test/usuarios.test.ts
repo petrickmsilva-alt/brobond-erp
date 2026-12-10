@@ -463,7 +463,7 @@ describe('MFA: códigos de recuperação (uso único)', () => {
     const { gerarLoteCodigos, consumirCodigo, restantesRegistro, normalizarCodigo, hashCodigo } = await import('../src/mfaBackup');
     const lote = gerarLoteCodigos();
     assert.equal(lote.codigos.length, 10);
-    assert.ok(lote.codigos.every((c) => /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(c)), 'formato XXXX-XXXX sem ambíguos');
+    assert.ok(lote.codigos.every((c) => /^[A-Z2-9]{4}(?:-[A-Z2-9]{4}){3}$/.test(c)), 'formato XXXX-XXXX-XXXX-XXXX sem ambíguos');
     assert.equal(new Set(lote.codigos).size, 10, 'sem repetição no lote');
     assert.equal(restantesRegistro(lote.registro), 10);
     const c1 = await consumirCodigo(lote.registro, lote.codigos[0].toLowerCase().replace('-', ''));
