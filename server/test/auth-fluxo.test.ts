@@ -221,6 +221,27 @@ describe('Senha temporária de exibição única', () => {
   });
 });
 
+// ---------- 4.5) Não enumeração de contas no primeiro fator ----------
+test('login não revela estado da conta quando a senha está incorreta', async () => {
+  const { login } = await import('../src/auth');
+  const { hashPassword } = await import('../src/password');
+  const senha = 'ContaOculta#2026';
+  const row = await criarUsuario({ perfil: 'operador', ativo: false });
+  await getStore().update(RESOURCES.usuarios, Number(row.id), { senha_hash: await hashPassword(senha) });
+
+  const inexistente = mockRes();
+  await login(mockReq(null, { email: 'nao-existe@teste.com.br', password: 'senha-errada' }), inexistente.res);
+  const desativadaSenhaErrada = mockRes();
+  await login(mockReq(null, { email: row.email, password: 'senha-errada' }), desativadaSenhaErrada.res);
+  assert.equal(inexistente.code(), 401);
+  assert.equal(desativadaSenhaErrada.code(), 401);
+  assert.equal(desativadaSenhaErrada.payload().error, inexistente.payload().error);
+
+  const desativadaSenhaCorreta = mockRes();
+  await login(mockReq(null, { email: row.email, password: senha }), desativadaSenhaCorreta.res);
+  assert.equal(desativadaSenhaCorreta.code(), 403, 'estado da conta só é informado após prova da senha correta');
+});
+
 // ---------- 5) MFA/TOTP ----------
 describe('MFA/TOTP obrigatório para administradores', () => {
   test('TOTP base32/código/verificação (RFC 6238)', async () => {
