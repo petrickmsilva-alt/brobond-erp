@@ -477,7 +477,7 @@ function MfaCard() {
   const [pedirReauth, setPedirReauth] = useState(false);
   const [codigosNovos, setCodigosNovos] = useState<string[] | null>(null);
   const [gerarBusy, setGerarBusy] = useState(false);
-  const [aposReauth, setAposReauth] = useState<'codigos' | null>(null);
+  const [aposReauth, setAposReauth] = useState<'codigos' | 'setup' | 'ativar' | 'desativar' | null>(null);
 
   const carregar = useCallback(async () => {
     try {
@@ -497,6 +497,12 @@ function MfaCard() {
       const d = await api.post<{ segredo: string; qr: string }>('/auth/mfa/setup', {});
       setSetup(d);
     } catch (e: any) {
+      if (e instanceof ApiError && e.code === 'reauth_necessaria') {
+        setAposReauth('setup');
+        setPedirReauth(true);
+        setErro('');
+        return;
+      }
       setErro(e instanceof ApiError ? e.message : 'Não foi possível iniciar o cadastro do MFA.');
     } finally {
       setBusy(false);
@@ -516,6 +522,12 @@ function MfaCard() {
       if (d.codigos?.length) setCodigosNovos(d.codigos);
 
     } catch (e: any) {
+      if (e instanceof ApiError && e.code === 'reauth_necessaria') {
+        setAposReauth('ativar');
+        setPedirReauth(true);
+        setErro('');
+        return;
+      }
       if (e instanceof ApiError && e.fields?.codigo) setErro(e.fields.codigo);
       else setErro(e instanceof ApiError ? e.message : 'Código inválido.');
     } finally {
@@ -567,6 +579,7 @@ function MfaCard() {
       await carregar();
     } catch (e: any) {
       if (e instanceof ApiError && e.code === 'reauth_necessaria') {
+        setAposReauth('desativar');
         setPedirReauth(true);
         setErro('');
         return;
@@ -684,12 +697,14 @@ function MfaCard() {
         }}
         onConfirmed={() => {
           setErro('');
-          if (aposReauth === 'codigos') {
-            setAposReauth(null);
-            void gerarCodigos();
-          }
+          const acao = aposReauth;
+          setAposReauth(null);
+          if (acao === 'codigos') void gerarCodigos();
+          else if (acao === 'setup') void iniciarSetup();
+          else if (acao === 'ativar') void ativar();
+          else if (acao === 'desativar') void desativar();
         }}
-        titulo={aposReauth === 'codigos' ? 'Autorizar novos códigos de recuperação' : 'Autorizar desativação do MFA'}
+        titulo={aposReauth === 'codigos' ? 'Autorizar novos códigos de recuperação' : aposReauth === 'setup' ? 'Autorizar cadastro do MFA' : aposReauth === 'ativar' ? 'Confirmar ativação do MFA' : 'Autorizar desativação do MFA'}
       />
       <PainelInline open={!!codigosNovos} onClose={() => setCodigosNovos(null)} title="Códigos de recuperação" subtitle="Exibição única: guarde agora, cada código vale um acesso." size="md">
         <div className="space-y-4">
