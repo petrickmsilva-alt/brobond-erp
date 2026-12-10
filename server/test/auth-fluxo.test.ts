@@ -322,6 +322,38 @@ describe('MFA/TOTP obrigatório para administradores', () => {
     );
   });
 
+  test('troca normal de senha invalida ticket MFA ainda pendente', async () => {
+    const { login, changePassword, loginMFA, mfaDesafio } = await import('../src/auth');
+    const { hashPassword } = await import('../src/password');
+    const adminRow = await criarUsuario({ perfil: 'admin' });
+    await getStore().update(RESOURCES.usuarios, Number(adminRow.id), {
+      senha_hash: await hashPassword('AdminAntes#2026'),
+      senha_definida_em: '2026-12-01T00:00:00.000Z',
+      token_versao: 3,
+    });
+    const user = { id: Number(adminRow.id), name: String(adminRow.nome), email: String(adminRow.email), perfil: 'admin' as const };
+    const primeiro = mockRes();
+    await login(mockReq(null, { email: adminRow.email, password: 'AdminAntes#2026' }), primeiro.res);
+    const ticket = primeiro.payload().mfa_ticket;
+    assert.ok(ticket);
+
+    const senhaTrocada = mockRes();
+    await changePassword(mockReq(user, { senha_atual: 'AdminAntes#2026', senha_nova: 'AdminDepois#2026' }), senhaTrocada.res);
+    assert.equal(senhaTrocada.code(), 200);
+    const salvo = await getStore().findOneWhere(RESOURCES.usuarios, { id: Number(adminRow.id) });
+    assert.equal(Number(salvo?.token_versao), 3, 'a troca preserva a sessão ERP atual e não precisa alterar token_versao');
+    assert.notEqual(String(salvo?.senha_definida_em), '2026-12-01T00:00:00.000Z');
+
+    await assert.rejects(
+      () => mfaDesafio(mockReq(null, { mfa_ticket: ticket }), mockRes().res),
+      (e: any) => e.status === 401
+    );
+    await assert.rejects(
+      () => loginMFA(mockReq(null, { mfa_ticket: ticket, codigo: '000000' }), mockRes().res),
+      (e: any) => e.status === 401
+    );
+  });
+
   test('código MFA errado é bloqueado por rate limit após 5 falhas', async () => {
     const { login, loginMFA } = await import('../src/auth');
     const { hashPassword } = await import('../src/password');
