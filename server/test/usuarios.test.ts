@@ -471,6 +471,9 @@ describe('MFA: códigos de recuperação (uso único)', () => {
     assert.equal(await consumirCodigo(lote.registro, lote.codigos[0]), null, 'não reutiliza');
     assert.equal(await consumirCodigo(lote.registro, 'ZZZZ-ZZZZ'), null, 'código estranho falha');
     assert.equal(normalizarCodigo('ab12-cd34'), 'AB12CD34');
+    assert.equal(normalizarCodigo('ab12-cd34-ef56-gh78'), 'AB12CD34EF56GH78');
+    const legado = [{ hash: hashCodigo('AB12-CD34'), usado_em: null }];
+    assert.ok(await consumirCodigo(legado, 'AB12-CD34'), 'código legado de 8 caracteres continua consumível');
   });
 
   test('ativação emite códigos; login com código consome; regenerar invalida o lote', async () => {
