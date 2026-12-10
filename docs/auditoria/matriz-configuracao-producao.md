@@ -65,6 +65,7 @@ Versão auditada: matriz histórica complementada na branch `audit-fixes` em 202
 | `ADMIN_FORCE_PASSWORD` | `server/src/auth.ts:214` | Não | Não redefine a senha | `'true'` redefine a senha do admin **a cada boot** | declarada (`"false"`) |
 | `RESET_TTL_MINUTES`, `REAUTH_TTL_MS`, `INVITE_TTL_HOURS` | `auth.ts:29-30`, `usuariosAdmin.ts:31` | Não | 60 min; 5 min; padrão do código | — | ausente |
 | `LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_MS`, `USER_LOCK_MAX_ATTEMPTS`, `USER_LOCK_MINUTES` | `server/src/security.ts:174-175`, `server/src/auth.ts:33-34` | Não | Padrões de limite e bloqueio | — | ausente |
+| `MFA_USER_MAX_ATTEMPTS` | `server/src/security.ts` | Não | `20`: teto adicional de falhas MFA por conta em 15 minutos, além do limite por IP | Ajustável por ambiente; valores muito baixos podem causar bloqueio involuntário | ausente |
 | `EMERGENCY_ADMIN_LOGIN_ENABLED` | `server/src/auth.ts` | Não (opt-in) | `false`: login administrativo emergencial desabilitado | Deve ser `true` somente durante contingência controlada; exige allowlist abaixo | declarada (`false`) |
 | `EMERGENCY_ADMIN_ALLOWED_IPS` | `server/src/auth.ts` | Sim quando opt-in habilitado | Vazia: nenhum IP autorizado; aceita IPs literais separados por vírgula, sem CIDR | Allowlist exata; IPv4/IPv6 canonizados para comparação | `sync:false` |
 | `ARGON2_MEMORY_KIB`, `ARGON2_TIME_COST`, `ARGON2_PARALLELISM` | `server/src/password.ts:18-20` | Não | Padrões do código | Alterar exige recalcular hashes? **Não verificado** | ausente |
