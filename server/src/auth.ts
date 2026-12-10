@@ -391,7 +391,7 @@ export async function login(req: Request, res: Response) {
         }
         return res.json({
           ...(temMfaAtivado ? { mfa_required: true } : { mfa_setup_required: true }),
-          mfa_ticket: signMfaTicket(user, lembrar),
+          mfa_ticket: signMfaTicket(user, lembrar, Number(row.token_versao || 0)),
           user: { id: user.id, name: user.name, email: user.email, perfil: user.perfil },
           senha_vence_em_dias,
           senha_expirada,
@@ -452,6 +452,7 @@ export async function loginMFA(req: Request, res: Response) {
   const { RESOURCES } = await import('./resources');
   const row = await store.findOneWhere(RESOURCES.usuarios, { id: Number(payload.id) });
   if (!row || row.ativo === false) return res.status(401).json({ error: 'Usuário desativado ou removido.' });
+  if (Number(payload.ver) !== Number(row.token_versao || 0)) throw new HttpError(401, 'Verificação de acesso invalidada. Entre novamente.');
   if (contaBloqueada(row)) return res.status(403).json({ error: mensagemBloqueio(row) });
   if (acessoExpirado(row)) return res.status(403).json({ error: 'Acesso expirado. Fale com o administrador para renovar.' });
 
@@ -551,6 +552,7 @@ export async function mfaDesafio(req: Request, res: Response) {
   const { RESOURCES } = await import('./resources');
   const row = await store.findOneWhere(RESOURCES.usuarios, { id: Number(payload.id) });
   if (!row || row.ativo === false) throw new HttpError(401, 'Usuário desativado ou removido.');
+  if (Number(payload.ver) !== Number(row.token_versao || 0)) throw new HttpError(401, 'Verificação de acesso invalidada. Entre novamente.');
   if (contaBloqueada(row)) throw new HttpError(403, mensagemBloqueio(row));
   if (acessoExpirado(row)) throw new HttpError(403, 'Acesso expirado. Fale com o administrador para renovar.');
   if (row.mfa_ativado_em) throw new HttpError(400, 'MFA já está ativado para este usuário. Apenas o código é necessário.');
