@@ -230,6 +230,19 @@ export function emergencyLoginPermitido(req: Request): boolean {
  *  - existe com senha → mantém (a senha pode ter sido trocada pela interface),
  *    a menos que ADMIN_FORCE_PASSWORD=true (útil para recuperar o acesso).
  */
+/** Aplica o reset de credencial do bootstrap e revoga as duas famílias de token atomicamente. */
+export async function aplicarResetCredencialAdmin(usuarioId: number, patch: Record<string, unknown>): Promise<void> {
+  const store = getStore();
+  const { RESOURCES } = await import('./resources');
+  await store.transaction(async (tx) => {
+    await store.update(RESOURCES.usuarios, usuarioId, patch, tx);
+    await revogarTodas(usuarioId, undefined, tx);
+    const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
+    await revogarTudoDoUsuario(usuarioId, tx);
+  });
+  invalidateUserCache(usuarioId);
+}
+
 export async function ensureAdmin(): Promise<void> {
   const store = getStore();
   const { RESOURCES } = await import('./resources');
@@ -270,15 +283,12 @@ export async function ensureAdmin(): Promise<void> {
     if (existing.perfil !== 'admin') patch.perfil = 'admin';
     if (existing.ativo === false) patch.ativo = true;
     if (Object.keys(patch).length) {
-      await store.transaction(async (tx) => {
-        await store.update(r, Number(existing.id), patch, tx);
-        if (redefiniuCredencial) {
-          await revogarTodas(Number(existing.id), undefined, tx);
-          const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
-          await revogarTudoDoUsuario(Number(existing.id), tx);
-        }
-      });
-      invalidateUserCache(Number(existing.id));
+      if (redefiniuCredencial) {
+        await aplicarResetCredencialAdmin(Number(existing.id), patch);
+      } else {
+        await store.update(r, Number(existing.id), patch);
+        invalidateUserCache(Number(existing.id));
+      }
       console.log(`👤 Usuário administrador atualizado: ${ADMIN_EMAIL}`);
     }
   } catch (e: any) {
