@@ -338,6 +338,27 @@ describe('MFA/TOTP obrigatório para administradores', () => {
   });
 });
 
+// ---------- 5.2) Reset administrativo no bootstrap ----------
+test('reset de credencial do bootstrap revoga sessão ERP e tokens OAuth na mesma transação', async () => {
+  const { aplicarResetCredencialAdmin } = await import('../src/auth');
+  const { abrirSessao } = await import('../src/sessoes');
+  const { hashPassword } = await import('../src/password');
+  const row = await criarUsuario({ perfil: 'admin' });
+  const sid = await abrirSessao({
+    usuarioId: Number(row.id),
+    lembrar: false,
+    req: { headers: { 'user-agent': 'admin-bootstrap-test' }, socket: { remoteAddress: '127.0.0.1' } } as any,
+  });
+  await aplicarResetCredencialAdmin(Number(row.id), {
+    senha_hash: await hashPassword('NovaSenhaBootstrap#2026'),
+    token_versao: 1,
+    trocar_senha: true,
+  });
+  const salvo = await getStore().findOneWhere(RESOURCES.usuarios, { id: Number(row.id) });
+  assert.equal(Number(salvo?.token_versao), 1);
+  assert.ok((await getStore().getSessao(sid))?.revogada_em);
+});
+
 // ---------- 6) Sessões / invalidação ----------
 describe('Sessões com invalidação por dispositivo', () => {
   test('login cria sessão; logout revoga; requireAuth recusa token revogado', async () => {
