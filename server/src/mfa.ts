@@ -8,6 +8,7 @@
 //   • Desativar exige reautenticação (senha recente) + código válido.
 // ============================================================
 import type { Request, Response } from 'express';
+import { createHash } from 'node:crypto';
 import { cifrarComDominio, decifrarComDominio } from './chavesCifra';
 import QRCode from 'qrcode';
 import { HttpError } from './errors';
@@ -35,13 +36,17 @@ export function decifrarSegredoMfa(payload: string | null | undefined): string |
 // Tickets de MFA: JWT curto (10 min) provando que a SENHA já passou.
 // Não dá acesso à API — só permite concluir o desafio TOTP.
 // ------------------------------------------------------------------
-export function signMfaTicket(user: AuthUser, lembrar: boolean): string {
-  return signToken(user, { typ: 'mfa', expiresIn: TICKET_TTL, lembrar });
+export function fingerprintMfaSecret(ciphertext: unknown): string {
+  return createHash('sha256').update(String(ciphertext ?? '')).digest('hex');
 }
 
-export function lerMfaTicket(token: string): (AuthUser & { lembrar?: boolean }) | null {
-  const payload = verifyToken(token) as (AuthUser & { lembrar?: boolean; typ?: string }) | null;
-  if (!payload || payload.typ !== 'mfa' || !payload.id) return null;
+export function signMfaTicket(user: AuthUser, lembrar: boolean, tokenVersion: number, credencialDefinidaEm: string | null, mfaSecretCiphertext: string | null): string {
+  return signToken(user, { typ: 'mfa', ver: tokenVersion, cred: credencialDefinidaEm, mfa: fingerprintMfaSecret(mfaSecretCiphertext), expiresIn: TICKET_TTL, lembrar });
+}
+
+export function lerMfaTicket(token: string): (AuthUser & { lembrar?: boolean; ver?: number; cred?: string | null; mfa?: string }) | null {
+  const payload = verifyToken(token) as (AuthUser & { lembrar?: boolean; typ?: string; ver?: number; cred?: string | null; mfa?: string }) | null;
+  if (!payload || payload.typ !== 'mfa' || !payload.id || !Number.isSafeInteger(Number(payload.ver)) || payload.cred === undefined || !/^[a-f0-9]{64}$/.test(String(payload.mfa || ''))) return null;
   return payload;
 }
 
