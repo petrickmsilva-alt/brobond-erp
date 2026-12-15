@@ -518,8 +518,9 @@ export async function loginMFA(req: Request, res: Response) {
     const restantes = await store.consumeMfaBackupCode(Number(row.id), hashCodigo(codigo));
     const consumido = restantes === null ? null : { restantes };
     if (!consumido) {
-      const restantes = await registrarFalha('mfa', chaveMfa);
-      await registrarFalha('mfa-account', chaveMfaConta);
+      const restantesIp = await registrarFalha('mfa', chaveMfa);
+      const restantesConta = await registrarFalha('mfa-account', chaveMfaConta);
+      const restantes = Math.min(restantesIp, restantesConta);
       await store
         .audit({
           usuario_id: Number(row.id),
