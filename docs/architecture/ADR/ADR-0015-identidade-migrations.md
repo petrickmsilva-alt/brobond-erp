@@ -1,60 +1,45 @@
-# ADR-0015 — Identidade de migrations = nome completo; colisão histórica 0121
+# ADR-0015 — Identidade de migrations e reconciliação da colisão 0121
 
 * **Identificador:** ADR-0015
-* **Título:** Identidade de migrations pelo nome completo e tratamento da colisão de prefixo 0121
-* **Status:** Aceita (evidência forense em PG 16.14; rename bloqueado até evidência de produção)
-* **Data:** 2026-11-14
+* **Status:** Aceita — reconciliação aditiva implementada e coberta por testes PostgreSQL
+* **Data original:** 2026-11-14
+* **Atualização:** 2026-12-15
 * **Relacionados:** ADR-0011 (padrão de migrations), ADR-0003 (fonte canônica)
 
 ## Contexto
 
-O runner (`server/src/db.ts`, `aplicarMigrationsVersionadas`) registra cada
-migration em `schema_migrations` com **o nome completo do arquivo** como
-PRIMARY KEY e aplica em **ordem lexical**, uma única vez, em transação por
-arquivo. Dois PRs paralelos criaram o prefixo `0121` duas vezes
-(`0121_operational_control_plane.sql` e `0121_perf_busca_trigram_e_listagens.sql`).
-O gate `go-live:audit` usava outro modelo (`prefixo == posição+1`) e reprovava
-a cadeia, sugerindo na prática um rename.
+O runner (`server/src/db.ts`, `aplicarMigrationsVersionadas`) registra cada migration em `schema_migrations` com o nome completo do arquivo como PRIMARY KEY, aplica em ordem lexical e executa cada arquivo em transação própria.
 
-## Problema
+Dois PRs paralelos criaram o prefixo 0121 duas vezes:
+- `0121_operational_control_plane.sql`
+- `0121_perf_busca_trigram_e_listagens.sql`
 
-Qual é a identidade da migration — o prefixo ou o nome completo? É seguro
-renomear `0121_perf…` para `0122_…`?
+A colisão não quebrava o runner, mas violava a convenção de prefixo único e aparecia como aviso no gate.
+
+## Evidência de produção
+
+Consulta READ-ONLY em 2026-12-15 ao banco `neondb`, branch `br-soft-butterfly-acdoq98y`, confirmou ambos os registros:
+- `0121_operational_control_plane.sql` aplicado em `2026-11-14T12:08:31.950233+00:00`.
+- `0121_perf_busca_trigram_e_listagens.sql` aplicado em `2026-11-14T14:20:01.890146+00:00`.
 
 ## Decisão
 
-1. **Identidade = nome completo** (o que o runner já faz). Prefixo é convenção
-   de ordenação, não chave.
-2. **Não renomear** arquivo já enviado sem antes reconciliar
-   `schema_migrations` do ambiente alvo. Forense em PG 16.14 provou: rename sem
-   reconciliação **REAPLICA** a migration (cenários C4/d); com reconciliação
-   prévia (`INSERT … SELECT` do id novo quando o antigo existe), não reaplica
-   (C5/e). Evidência: `docs/auditoria/etapa-01-migration-forensics.md`,
-   `server/test/pg/prod-db-04-identidade-migrations.test.ts`.
-3. **Gate final usa o mesmo modelo** (`scripts/migrations-identidade.ts`):
-   prefixos distintos contíguos a partir de 0001; duplicidade nova é P0;
-   a colisão 0121 é registrada em `COLISOES_HISTORICAS` (P2 visível, com plano),
-   exigindo igualdade exata com o disco — não é exceção silenciosa.
-4. **Reconciliação futura** (rename para 0137; 0122–0136 já estão alocados) só com consulta READ-ONLY
-   autorizada do histórico de produção e migration aditiva de reconciliação
-   publicada junto. Plano completo no módulo e no documento forense.
+1. **Identidade = nome completo.** Prefixo é convenção de ordenação, não chave.
+2. **Não renomear migration já aplicada sem reconciliação.** O runner reaplicaria o DDL se encontrasse apenas o novo nome.
+3. **Reconciliar antes do rename:** `0143_reconciliar_identidade_0121_perf.sql` copia o `aplicado_em` do nome antigo para `0144_perf_busca_trigram_e_listagens.sql` com `ON CONFLICT DO NOTHING`.
+4. **Renomear o arquivo para 0144.** O DDL original permanece inalterado. Como 0143 vem antes de 0144, bancos que já aplicaram a migration antiga pulam o DDL; bancos sem o registro antigo aplicam 0144 normalmente.
+5. **Preservar o ledger histórico.** O registro antigo não é apagado. O alias fica documentado em `scripts/migrations-identidade.ts`.
+6. **Gate estrito:** prefixos duplicados e buracos são P0; nenhuma exceção de prefixo é silenciada.
 
-## Alternativas consideradas
+## Testes
 
-- **Renomear agora:** rejeitada — reaplicação comprovada em banco que já
-  registrou o nome antigo; histórico de produção indisponível
-  (BLOQUEADO — EVIDÊNCIA DE PRODUÇÃO INDISPONÍVEL).
-- **Manter o gate antigo (prefixo único):** rejeitada — critério incoerente
-  com o runner; forçaria rename inseguro ou gate permanentemente vermelho.
-- **Checksum de conteúdo:** fora de escopo; exigiria backfill em produção sem
-  evidência disponível. Registrado como evolução possível.
-
-## Emenda — 2026-12-04
-
-Os prefixos `0122`–`0134` já pertencem às migrations existentes e `0135` foi alocado a `0135_webhooks_preservar_historico.sql` e `0136` a `0136_wms_integridade_composta_multiempresa.sql`. Qualquer futura reconciliação/rename de `0121_perf_busca_trigram_e_listagens.sql` deverá usar `0137` e continuar condicionada à evidência READ-ONLY de produção descrita acima.
+`server/test/pg/prod-db-04-identidade-migrations.test.ts` prova:
+- banco novo aplica 0144 uma única vez e reboot não reaplica;
+- banco legado sem 0121_perf executa 0144 normalmente;
+- banco com 0121_perf aplicado preserva o timestamp no registro 0144, provando que o DDL não foi executado novamente.
 
 ## Consequências
 
-- Gates e runner falam a mesma língua; cadeia atual passa sem falsa reprovação.
-- Duplicidade nova continua bloqueada (P0) por gate + testes unitários.
-- A colisão permanece visível no relatório (P2) até a reconciliação autorizada.
+- A sequência SQL volta a ter prefixos únicos e contíguos.
+- O banco de produção mantém o registro antigo para auditoria e ganha a identidade nova sem reaplicação.
+- Nenhuma alteração foi executada no banco de produção durante esta correção; a migration aditiva só roda após release aprovada.

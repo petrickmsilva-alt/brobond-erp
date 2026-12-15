@@ -162,10 +162,9 @@ for (const calc of CALCULOS) {
 //
 // ETAPA 01 (Migration Forensics): o critério agora é o MESMO modelo de
 // identidade do runner (nome completo em schema_migrations, ordem lexical).
-// O critério antigo (prefixo == posição+1) divergia do runner e reprovava a
-// colisão histórica 0121 já enviada, empurrando para um rename que REAPLICA a
-// migration em banco que já a registrou (comprovado em PG real — ver
-// scripts/migrations-identidade.ts). Duplicidade NOVA continua P0.
+// O prefixo 0121 foi reconciliado por migration aditiva 0143 e rename para
+// 0144, após evidência READ-ONLY do ledger de produção. O alias preserva o
+// timestamp e impede reaplicação; qualquer duplicidade nova continua P0.
 // ---------------------------------------------------------------------------
 const migrations = readdirSync(path.join(raiz, 'db', 'migrations')).filter((f) => f.endsWith('.sql')).sort();
 for (const achado of auditarSequenciaMigrations(migrations)) {
