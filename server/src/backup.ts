@@ -1,12 +1,14 @@
 // ============================================================
 // Fase 6 — Backup administrativo.
 //
-//   GET /api/admin/backup  (admin) → baixa um "pg_dump-like" em SQL com todas
-//   as tabelas do sistema (sem os bytes das fotos — colunas dados/thumb).
+//   GET /api/admin/backup (admin) → SQL de todas as tabelas públicas de negócio,
+//   exceto ledger de migrations, sessões/tokens temporários e configurações livres.
+//   Segredos são omitidos/invalidados; bytes de fotos (dados/thumb) ficam fora.
 //
-// O Postgres grátis da Neon guarda 24 h de histórico; este download cobre o
-// resto. Rode semanalmente no computador do proprietário com o script
-// scripts/backup.mjs (documentado em docs/CONFIGURACAO-GRATUITA.md).
+// A retenção PITR da Neon varia por plano e configuração. No projeto de
+// produção auditado em 2026-12-04, o valor observado foi 6 horas. Este download
+// não substitui um pg_dump completo, criptografado e armazenado fora da Neon;
+// a política operacional deve manter cópias externas diárias e testes de restore.
 // ============================================================
 import type { Request, Response } from 'express';
 import { HttpError } from './errors';
@@ -14,8 +16,6 @@ import { getStore } from './services';
 import { currentUser, type AuthUser } from './auth';
 import { escopoDoAtor, type EscopoEmpresa } from './empresa';
 import { RESOURCES } from './resources';
-import { PAYMENT_RESOURCES } from '../../modules/payments/infrastructure/resources';
-import { LOGISTICS_RESOURCES } from '../../modules/logistics/infrastructure/resources';
 
 /**
  * Backup SQL/XLSX é uma exportação integral do grupo, não um relatório da
@@ -36,8 +36,50 @@ export function exigirBackupGlobal(actor: AuthUser): EscopoEmpresa {
   return escopo;
 }
 
-/** Colunas binárias/secretas que nunca entram no backup (fotos e segredos). */
-const EXCLUIR_COLUNAS = new Set(['dados', 'thumb', 'senha_hash', 'mfa_secret', 'convite_token_hash', 'reset_token_hash']);
+/**
+ * Tabelas que não devem ser restauradas como estado de execução/credencial.
+ * O schema é recriado pelas migrations; sessões e códigos OAuth são invalidados;
+ * configurações genéricas podem conter segredos em valores livres.
+ */
+const TABELAS_META_NAO_RESTAURAVEIS = new Set(['schema_migrations', '_prisma_migrations']);
+
+export const TABELAS_EXCLUIDAS_BACKUP = new Set([
+  ...TABELAS_META_NAO_RESTAURAVEIS,
+  'configuracoes',
+  'connector_oauth_states',
+  'oauth_authorization_codes',
+  'oauth_tokens',
+  'sessoes',
+]);
+
+/** Colunas com bytes de imagem ou material de autenticação que não é exportado. */
+const EXCLUIR_COLUNAS = new Set([
+  'dados', 'thumb',
+  'senha_hash', 'senha_historico', 'mfa_secret', 'mfa_backup_hashes',
+  'convite_token_hash', 'reset_token_hash',
+  'access_token', 'refresh_token', 'checkout_token', 'lease_token', 'lease_token_hash',
+  'client_secret', 'secret_hash', 'state_hash', 'refresh_hash',
+  'credenciais_cifradas', 'webhook_segredo_cifrado', 'segredo_cifrado',
+  'provider_token_cifrado', 'certificado_senha_cifrada', 'csc_token_cifrado',
+]);
+
+const COLUNAS_INVALIDADAS = new Set(['token', 'token_hash', 'code_hash']);
+
+function colunaSensivel(coluna: string): boolean {
+  if (coluna === 'fencing_token' || coluna === 'token_versao' || coluna === 'token_prefix') return false;
+  if (EXCLUIR_COLUNAS.has(coluna) || COLUNAS_INVALIDADAS.has(coluna)) return true;
+  return /(?:senha|password|secret|credencia|cifrad|mfa_backup|(?:^|_)(?:access|refresh|checkout|lease|reset|convite)_?token(?:_hash)?$|(?:^|_)private_key$|(?:^|_)api_key$)/i.test(coluna);
+}
+
+/** Lista todas as tabelas públicas de negócio, não apenas recursos CRUD. */
+export async function listarTabelasBackup(pool: any): Promise<string[]> {
+  const { rows } = await pool.query(
+    'SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename'
+  );
+  return rows
+    .map((r: any) => String(r.tablename))
+    .filter((t: string) => !TABELAS_EXCLUIDAS_BACKUP.has(t));
+}
 
 async function colunasDaTabela(pool: any, tabela: string): Promise<string[]> {
   const res = await pool.query(
@@ -56,10 +98,10 @@ async function colunasDaTabela(pool: any, tabela: string): Promise<string[]> {
 export async function gerarBackupSql(usuario: string): Promise<string> {
   const { pool } = await import('./db');
   if (!pool) throw new HttpError(503, 'Banco indisponível.');
-  const tabelas = Array.from(new Set([...Object.values(RESOURCES), ...PAYMENT_RESOURCES, ...LOGISTICS_RESOURCES].map((r) => r.table))).sort();
   const client = await pool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const tabelas = await listarTabelasBackup(client);
     const sql = await montarBackupSql(client, tabelas, usuario);
     await client.query('COMMIT');
     return sql;
@@ -155,9 +197,11 @@ async function planoDeRestauracao(pool: any, tabelas: string[]) {
 function literalSql(v: unknown): string {
   if (v === null || v === undefined) return 'NULL';
   if (v instanceof Date) return `'${v.toISOString()}'`;
+  if (Buffer.isBuffer(v)) return `decode('${v.toString('hex')}', 'hex')`;
+  if (v instanceof Uint8Array) return `decode('${Buffer.from(v).toString('hex')}', 'hex')`;
   if (typeof v === 'boolean') return v ? 'true' : 'false';
   if (typeof v === 'number' && Number.isFinite(v)) return String(v);
-  const str = typeof v === 'object' && !Buffer.isBuffer(v) ? JSON.stringify(v) : String(v);
+  const str = typeof v === 'object' ? JSON.stringify(v) : String(v);
   return `'${str.replace(/'/g, "''")}'`;
 }
 
@@ -169,11 +213,17 @@ export async function montarBackupSql(pool: any, tabelas: string[], usuario: str
     JOIN pg_class parent ON parent.oid = fk.confrelid
     JOIN pg_namespace ns ON ns.oid = parent.relnamespace
     WHERE fk.contype = 'f' AND ns.nspname = current_schema()`);
-  const completas = new Set(tabelas);
+  const completas = new Set(tabelas.filter((t) => !TABELAS_EXCLUIDAS_BACKUP.has(t)));
   let anterior = -1;
   while (anterior !== completas.size) {
     anterior = completas.size;
-    for (const fk of fks) if (completas.has(fk.filha)) completas.add(fk.mae);
+    for (const fk of fks) {
+      if (!completas.has(fk.filha)) continue;
+      if (TABELAS_EXCLUIDAS_BACKUP.has(fk.mae)) {
+        throw new HttpError(409, `Backup: a tabela ${fk.filha} depende da tabela excluída ${fk.mae}.`);
+      }
+      completas.add(fk.mae);
+    }
   }
   tabelas = [...completas].sort();
   const linhas: string[] = [];
@@ -190,10 +240,30 @@ export async function montarBackupSql(pool: any, tabelas: string[], usuario: str
   // Inclui tabelas vazias para também remover resíduos do destino no restore.
   const conteudo: { tabela: string; colunas: string[]; rows: any[] }[] = [];
   for (const tabela of tabelas) {
-    const colunas = (await colunasDaTabela(pool, tabela)).filter((c) => !EXCLUIR_COLUNAS.has(c) && (c === 'token' || c.endsWith('token_hash') || !/(?:senha|password|secret|token|credencia|cifrad|mfa_backup)/i.test(c)));
+    const colunas = (await colunasDaTabela(pool, tabela)).filter((c) => !colunaSensivel(c) || COLUNAS_INVALIDADAS.has(c));
     if (!colunas.length) continue;
     const resQ = await pool.query(`SELECT ${colunas.map((c) => `"${c}"`).join(', ')} FROM "${tabela}"`);
-    const rows = resQ.rows;
+    const rows = resQ.rows.map((row: any) => {
+      const copia = { ...row };
+      // Credenciais removidas exigem reconfiguração explícita após restore.
+      if (tabela === 'connectors' && colunas.includes('status')) copia.status = 'DISCONNECTED';
+      if (tabela === 'cron_job_locks') {
+        if (colunas.includes('state')) copia.state = 'RELEASED';
+        if (colunas.includes('released_at')) copia.released_at = new Date();
+        if (colunas.includes('expires_at')) copia.expires_at = new Date();
+        if (colunas.includes('heartbeat_at')) copia.heartbeat_at = new Date();
+      }
+      if (tabela === 'gateway_configs' && colunas.includes('ativo')) copia.ativo = false;
+      if (tabela === 'webhooks' && colunas.includes('ativo')) copia.ativo = false;
+      if (tabela === 'empresa_fiscal_config' && colunas.includes('habilitado')) copia.habilitado = false;
+      if (tabela === 'oauth_clients' && colunas.includes('ativo')) copia.ativo = false;
+      if (tabela === 'print_agents' && colunas.includes('revoked_at')) copia.revoked_at = new Date();
+      if (tabela === 'print_pairing_codes') {
+        if (colunas.includes('used_at')) copia.used_at = new Date();
+        if (colunas.includes('expires_at')) copia.expires_at = new Date();
+      }
+      return copia;
+    });
     if (tabela === 'locais' && colunas.includes('local_pai_id')) {
       const porId = new Map(rows.map((row: any) => [Number(row.id), row]));
       const profundidade = (row: any, vistos = new Set<number>()): number => {
@@ -212,11 +282,19 @@ export async function montarBackupSql(pool: any, tabelas: string[], usuario: str
   const { ordem, diferidas } = await planoDeRestauracao(pool, conteudo.map((c) => c.tabela));
   const conteudoOrdenado = ordem.map((t) => conteudo.find((c) => c.tabela === t)!).filter(Boolean);
 
-  // Limpa com TRUNCATE ... CASCADE: uma única instrução que resolve a teia de
-  // FKs sem depender de ordem, e é idempotente na reaplicação.
+  // Limpa TODAS as tabelas públicas de negócio, inclusive as excluídas do
+  // conteúdo restaurado (sessões, tokens e configurações secretas), para que
+  // um restore sobre banco usado não mantenha estado antigo nem credenciais.
+  // O ledger de migrations é preservado: o schema-alvo já deve estar migrado.
+  const { rows: tabelasLimpezaRows } = await pool.query(
+    'SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename'
+  );
+  const tabelasLimpeza = tabelasLimpezaRows
+    .map((r: any) => String(r.tablename))
+    .filter((t: string) => !TABELAS_META_NAO_RESTAURAVEIS.has(t));
   linhas.push('');
-  linhas.push('-- Limpeza: restauração idempotente (reaplicar não duplica).');
-  if (conteudoOrdenado.length) linhas.push(`TRUNCATE TABLE ${conteudoOrdenado.map((c) => `"${c.tabela}"`).join(', ')} CASCADE;`);
+  linhas.push('-- Limpeza completa: restauração idempotente (inclui tabelas de sessão/config excluídas).');
+  if (tabelasLimpeza.length) linhas.push(`TRUNCATE TABLE ${tabelasLimpeza.map((t: string) => `"${t}"`).join(', ')} CASCADE;`);
   const atualizacoes: string[] = [];
   const fechamentos: string[] = [];
 
@@ -225,7 +303,7 @@ export async function montarBackupSql(pool: any, tabelas: string[], usuario: str
     linhas.push(`-- ${tabela}: ${rows.length} registro(s)`);
     for (const row of rows) {
       const adiar = diferidas.get(tabela) || new Set<string>();
-      const valores = colunas.map((c) => literalSql(adiar.has(c) ? null : (c === 'token' || c.endsWith('token_hash')) && row[c] != null ? `REVOKED_BY_RESTORE:${tabela}:${row.id}` : row[c]));
+      const valores = colunas.map((c) => literalSql(adiar.has(c) ? null : COLUNAS_INVALIDADAS.has(c) && row[c] != null ? `REVOKED_BY_RESTORE:${tabela}:${row.id}` : row[c]));
       const pendentes = [...adiar].filter((c) => row[c] != null && colunas.includes(c));
       if (pendentes.length) {
         if (row.id == null) throw new HttpError(409, 'Backup: restauração de ciclo exige chave id.');
@@ -261,7 +339,7 @@ export async function backupInfo(req: Request, res: Response) {
   let tabelas = 0;
   if (pool) {
     try {
-      for (const tabela of Array.from(new Set([...Object.values(RESOURCES), ...PAYMENT_RESOURCES, ...LOGISTICS_RESOURCES].map((r) => r.table)))) {
+      for (const tabela of await listarTabelasBackup(pool)) {
         const r = await pool.query(`SELECT COUNT(*)::int AS n FROM "${tabela}"`);
         registros += Number(r.rows[0]?.n || 0);
         tabelas++;
@@ -270,7 +348,7 @@ export async function backupInfo(req: Request, res: Response) {
       registros = -1;
     }
   }
-  res.json({ kind: s.kind, registros, tabelas, historicoNeon: 'O plano grátis da Neon guarda 24 h de histórico' });
+  res.json({ kind: s.kind, registros, tabelas, historicoNeon: 'A retenção de histórico depende do plano e da configuração Neon; não substitui backup externo.' });
 }
 
 // ----------------------------------------------------------------------------
