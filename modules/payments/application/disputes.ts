@@ -249,11 +249,11 @@ export async function transitionDispute(req: Request, res: Response) {
         { status: target, version: b.expected_version + 1, resolved_at: ['WON', 'LOST', 'CLOSED'].includes(target) ? now : null, updated_at: now }, tx);
       if (!changed) throw new HttpError(409, 'Disputa mudou durante a operação; atualize e tente novamente.');
       if (['WON', 'LOST'].includes(target)) {
-        const unresolved = await Promise.all([
-          s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_PENDING' }, tx),
-          s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_UNCERTAIN' }, tx),
+        const [pendingEvents, uncertainEvents] = await Promise.all([
+          s.list(R_DISPUTE_EVENTS, { page: 1, pageSize: 100, filter: { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_PENDING' } }, tx),
+          s.list(R_DISPUTE_EVENTS, { page: 1, pageSize: 100, filter: { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_UNCERTAIN' } }, tx),
         ]);
-        for (const event of unresolved.filter(Boolean)) await s.update(R_DISPUTE_EVENTS, Number(event!.id), {
+        for (const event of [...pendingEvents.rows, ...uncertainEvents.rows]) await s.update(R_DISPUTE_EVENTS, Number(event.id), {
           to_status: target, note: 'Desfecho financeiro confirmado; tentativa de envio externo encerrada.'
         }, tx);
       }

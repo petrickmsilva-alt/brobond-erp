@@ -321,11 +321,11 @@ paymentsRouter.post('/disputes/:id/pagbank-status/confirm', wrap(async (req, res
     await locked(empresaId, 'dispute:' + disputeId, async (tx) => {
       const current = await s.findOneWhere(R_DISPUTES, { empresa_id: empresaId, id: disputeId }, tx);
       if (!current || current.status !== mapped) throw new HttpError(409, 'Disputa mudou durante a confirmação; atualize e tente novamente.');
-      const unresolved = await Promise.all([
-        s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_PENDING' }, tx),
-        s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_UNCERTAIN' }, tx),
+      const [pendingEvents, uncertainEvents] = await Promise.all([
+        s.list(R_DISPUTE_EVENTS, { page: 1, pageSize: 100, filter: { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_PENDING' } }, tx),
+        s.list(R_DISPUTE_EVENTS, { page: 1, pageSize: 100, filter: { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_UNCERTAIN' } }, tx),
       ]);
-      for (const event of unresolved.filter(Boolean)) await s.update(R_DISPUTE_EVENTS, Number(event!.id), {
+      for (const event of [...pendingEvents.rows, ...uncertainEvents.rows]) await s.update(R_DISPUTE_EVENTS, Number(event.id), {
         to_status: mapped, note: 'Desfecho financeiro já confirmado; tentativa de envio encerrada pela reconciliação PagBank.'
       }, tx);
     }, 'read committed');

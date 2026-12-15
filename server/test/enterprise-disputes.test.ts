@@ -41,14 +41,16 @@ test('disputas: registro, evidência, envio externo declarado e desfecho auditad
   assert.equal(trReplay.get().body.idempotente, true);
   await assert.rejects(() => transitionDispute(req({ status: 'WON', note: 'Resultado confirmado externamente', external_reference: 'resultado', confirm_external: true, expected_version: 0 }, { id: d.id }, 'transition-key-02'), res().out), (err: any) => err.status === 409);
   await s.insert(R_DISPUTE_EVENTS, { empresa_id: 1, dispute_id: d.id, kind: 'TRANSITION', from_status: 'EVIDENCE_SUBMITTED', to_status: 'SUBMISSION_PENDING', created_at: new Date().toISOString() });
+  await s.insert(R_DISPUTE_EVENTS, { empresa_id: 1, dispute_id: d.id, kind: 'TRANSITION', from_status: 'EVIDENCE_SUBMITTED', to_status: 'SUBMISSION_PENDING', created_at: new Date().toISOString() });
+  await s.insert(R_DISPUTE_EVENTS, { empresa_id: 1, dispute_id: d.id, kind: 'TRANSITION', from_status: 'EVIDENCE_SUBMITTED', to_status: 'SUBMISSION_UNCERTAIN', created_at: new Date().toISOString() });
   const winner = res(); await transitionDispute(req({ status: 'WON', note: 'Resultado confirmado externamente', external_reference: 'resultado', confirm_external: true, expected_version: 1 }, { id: d.id }, 'transition-key-03'), winner.out);
   assert.equal(winner.get().body.dispute.status, 'WON');
   await assert.rejects(() => addDisputeEvidence(req(evidence, { id: d.id }, 'evidence-key-02'), res().out), (err: any) => err.status === 409);
   const detail = res(); await disputeDetail(req({}, { id: d.id }), detail.out);
   assert.equal(detail.get().headers['Cache-Control'], 'private, no-store');
   assert.equal(detail.get().body.provider_submission, 'MANUAL_ONLY');
-  assert.equal(detail.get().body.evidence.total, 1); assert.equal(detail.get().body.events.total, 4);
-  assert.equal((await s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: 1, dispute_id: d.id, to_status: 'WON' }))?.to_status, 'WON', 'desfecho financeiro encerra tentativas de envio pendentes');
+  assert.equal(detail.get().body.evidence.total, 1); assert.equal(detail.get().body.events.total, 6);
+  assert.equal((await s.list(R_DISPUTE_EVENTS, { page: 1, pageSize: 20, filter: { empresa_id: 1, dispute_id: d.id, to_status: 'WON' } })).total, 4, 'desfecho financeiro encerra todas as tentativas de envio pendentes ou incertas');
   assert.equal(detail.get().body.evidence.rows[0].content, evidence.content);
   assert.equal(detail.get().body.evidence.rows[0].request_hash, undefined);
   const audit = await s.list((await import('../src/resources')).RESOURCES.auditoria, { page: 1, pageSize: 100, filter: { recurso: 'payment_disputes', registro_id: d.id } });
