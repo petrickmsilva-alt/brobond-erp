@@ -10,7 +10,7 @@ import { getStore } from './services';
 import { isDbDegraded } from './db';
 import type { Row, Store } from './store';
 import { senhaAdministradorConfigurada, senhasIguais } from './senhaAdmin';
-import { registerLoginFailure, registerLoginSuccess, registrarFalha, registrarSucesso, exigirRateLimit } from './security';
+import { registerLoginFailure, registerLoginSuccess, registrarFalha, registrarSucesso, exigirRateLimit, MFA_USER_MAX_ATTEMPTS } from './security';
 import { validarPoliticaSenha } from './services';
 import { hashPassword, verifyPassword, verifyPasswordDetailed, hashAtualizado } from './password';
 import { abrirSessao, revogarTodas, revogarUma, listSessoesAtivas as listarAtivas } from './sessoes';
@@ -519,7 +519,7 @@ export async function loginMFA(req: Request, res: Response) {
     const consumido = restantes === null ? null : { restantes };
     if (!consumido) {
       const restantesIp = await registrarFalha('mfa', chaveMfa);
-      const restantesConta = await registrarFalha('mfa-account', chaveMfaConta);
+      const restantesConta = await registrarFalha('mfa-account', chaveMfaConta, undefined, MFA_USER_MAX_ATTEMPTS);
       const restantes = Math.min(restantesIp, restantesConta);
       await store
         .audit({
