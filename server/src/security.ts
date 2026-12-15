@@ -183,7 +183,7 @@ export function securityHeaders(req: Request, res: Response, next: NextFunction)
 // Rate limit PERSISTENTE (tabela login_tentativas no Postgres; Map em memória
 // no modo demonstração). Buckets por finalidade: login, reset, mfa, convite.
 // ----------------------------------------------------------------------------
-export type RateBucket = 'login' | 'reset' | 'mfa' | 'convite' | 'reauth' | 'pairing';
+export type RateBucket = 'login' | 'reset' | 'mfa' | 'mfa-account' | 'convite' | 'reauth' | 'pairing';
 export type RateLimitBackend = Pick<ReturnType<typeof getStore>, 'rateLimitEstado' | 'rateLimitHit' | 'rateLimitReset'>;
 
 const ERRO_RATE_LIMIT = 'Proteção contra tentativas indisponível. Tente novamente em instantes.';

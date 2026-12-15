@@ -75,6 +75,8 @@ jobs:
           npm --prefix server test
       - name: Testes client
         run: npm --prefix client test
+      - name: Testes de guardas operacionais (migrações e Render)
+        run: npm run test:guards
       - name: Smoke em memória (não substitui o gate PG)
         run: |
           export BROBOND_TEST_ADMIN_PASSWORD="$(node -e "process.stdout.write('A!' + require('crypto').randomBytes(24).toString('hex'))")"
@@ -146,6 +148,11 @@ jobs:
           console.log('NPM_AUDIT_AFTER_COMPAT_FIX', JSON.stringify(report.metadata?.vulnerabilities ?? {}));
           NODE
 
+      - name: Anexar inventário arquitetural regenerado à evidência
+        if: always()
+        run: |
+          mkdir -p /tmp/dependency-proposal
+          cp docs/ERP-3.0-ARCHITECTURE-INVENTORY.json /tmp/dependency-proposal/architecture-inventory.json
       - name: Publicar proposta de lockfile para revisão
         if: always()
         uses: actions/upload-artifact@v4
