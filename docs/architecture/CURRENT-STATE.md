@@ -1,9 +1,9 @@
 # CURRENT-STATE — fotografia histórica da Fase 0 (2026-11-14)
 
-> **DOCUMENTO HISTÓRICO — NÃO É O ESTADO ATUAL.** Este arquivo preserva a auditoria da Fase 0 e os números observados até 14/11/2026. O inventário estrutural mais recente disponível no repositório foi gerado em 03/12/2026: [`../ERP-3.0-ARCHITECTURE-INVENTORY.json`](../ERP-3.0-ARCHITECTURE-INVENTORY.json). Naquela geração, o inventário registrou 134 migrations SQL, 243 tabelas, 686 índices, 503 constraints, 199 recursos e 519 rotas. Não use os números, conclusões ou gaps do corpo deste arquivo como descrição da `main` atual; regenere com `npm run architecture:audit` para obter um novo snapshot.
+> **DOCUMENTO HISTÓRICO — NÃO É O ESTADO ATUAL.** Este arquivo preserva a auditoria da Fase 0 e os números observados até 14/11/2026. O inventário estrutural mais recente disponível no repositório foi gerado em 15/12/2026: [`../ERP-3.0-ARCHITECTURE-INVENTORY.json`](../ERP-3.0-ARCHITECTURE-INVENTORY.json). A geração atual registra 144 migrations SQL, 6 migrations Prisma, 243 tabelas, 693 índices, 533 constraints, 199 recursos e 520 rotas. Não use os números, conclusões ou gaps do corpo deste arquivo como descrição da `main` atual; regenere com `npm run architecture:audit` para obter um novo snapshot.
 >
 > Correção factual preservada: o cliente é **Vite 6 + React 18.3.1**; a linha "React 19" abaixo era imprecisa (`client/package.json`).
-**Snapshot revalidado:** 2026-12-15 · **Branch:** `architecture/fase-0-blueprint` · **Base:** `main`
+**Snapshot revalidado:** 2026-12-15 · **Branch:** `fix/enterprise-audit-remediation-2026-12-15` · **Base:** `main`
 **Método:** leitura direta do código + execução dos gates do repositório.
 **Fonte dos números:** `npm run architecture:audit`, `npm run audit:menu`,
 `npm run audit:ux`, suítes de teste e inspeção de `db/`, `server/src/`,
@@ -20,7 +20,7 @@
 | Item | Valor | Evidência |
 |---|---|---|
 | Produto | BROBOND ERP (ERP de cadeia completa) | `README.md`, `package.json` (`brobond-ai-erp`) |
-| Stack cliente | React 19 + TypeScript + Vite + Tailwind | `client/package.json`, `client/vite.config.ts` |
+| Stack cliente | React 18.3.1 + TypeScript + Vite 6 + Tailwind | `client/package.json`, `client/vite.config.ts` |
 | Stack servidor | Node + Express + TypeScript | `server/package.json`, `server/src/index.ts` |
 | Banco | PostgreSQL (SQL-first) | `db/schema.sql`, `db/migrations/*.sql` |
 | ORM parcial | Prisma **apenas** no bounded context do commerce | `prisma/schema.prisma` (11 modelos) |
@@ -42,13 +42,13 @@ Saída de `npm run architecture:audit` nesta baseline:
 |---|---:|
 | Migrations SQL (`db/migrations/*.sql`) | **144** |
 | Migrations Prisma (`prisma/migrations/`) | **6** |
-| Tabelas no SQL do ERP | **243** (com `empresa_id`: **192**) |
+| Tabelas no SQL do ERP | **243** (com `empresa_id`: **221**) |
 | Índices nomeados | **693** |
 | Constraints nomeadas | **533** |
-| Recursos de API (`RESOURCES`) | **199** (multiempresa: **156**) |
+| Recursos de API (`RESOURCES`) | **199** (multiempresa: **179**) |
 | Cobertura de tenant | **89,9%** dos recursos com tabela |
 | Recursos com RBAC restrito | **94** |
-| Módulos de navegação (`MODULES`) | **158** (áreas: 11, grupos: 35) |
+| Módulos de navegação (`MODULES`) | **158** (áreas: 11, grupos: 34) |
 | Rotas HTTP | **520** |
 | Modelos Prisma | **11** (com `empresaId`: 5) |
 | Casos de teste declarados | **4.315** em 547 arquivos |

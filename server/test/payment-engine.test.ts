@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import express from 'express';
 import request from 'supertest';
 process.env.NODE_ENV = 'test';
@@ -963,7 +964,7 @@ test('PagBank EDI: reconciles antecipated settlements with the explicit anticipa
 });
 
 
-test('PagBank Chargeback: rejects PDFs over 18 pages but does not reject compressed PDFs whose page tree is not readable', async () => {
+test('PagBank Chargeback: rejects more than 18 pages even when page dictionaries are inside a FlateDecode object stream', async () => {
   const provider = new PagBankProvider();
   const context = {
     empresaId: 1, credentials: { access_token: 'pagbank-test-token' },
@@ -978,10 +979,17 @@ test('PagBank Chargeback: rejects PDFs over 18 pages but does not reject compres
   try {
     const tooManyPages = Buffer.from('%PDF-1.4\n' + Array.from({ length: 19 }, () => '/Type /Page').join('\n') + '\n%%EOF', 'latin1');
     await assert.rejects(() => provider.submitChargebackEvidence(context, 'CBK-2', tooManyPages));
-    const compressedPageTree = Buffer.from('%PDF-1.7\n/ObjStm compressed page tree\n%%EOF', 'latin1');
-    const result = await provider.submitChargebackEvidence(context, 'CBK-2', compressedPageTree);
-    assert.equal(result.status, 'SUBMITTED_ISSUER');
-    assert.equal(calls, 1);
+    const objects = Array.from({ length: 19 }, () => '<< /Type /Page /Parent 100 0 R >>');
+    let offset = 0;
+    const entries = objects.map((object, index) => { const entry = (index + 1) + ' ' + offset; offset += Buffer.byteLength(object + ' ', 'latin1'); return entry; });
+    const header = entries.join(' ') + ' ';
+    const body = objects.join(' ');
+    const compressed = deflateSync(Buffer.from(header + body, 'latin1'));
+    const prefix = Buffer.from('%PDF-1.7\n1 0 obj\n<< /Type /ObjStm /N 19 /First ' + Buffer.byteLength(header, 'latin1') + ' /Filter /FlateDecode /Length ' + compressed.length + ' >>\nstream\n', 'latin1');
+    const suffix = Buffer.from('\nendstream\nendobj\n%%EOF', 'latin1');
+    const tooManyCompressedPages = Buffer.concat([prefix, compressed, suffix]);
+    await assert.rejects(() => provider.submitChargebackEvidence(context, 'CBK-2', tooManyCompressedPages));
+    assert.equal(calls, 0, 'PDF com 19 páginas comprimidas é rejeitado antes da chamada externa');
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -1,4 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { inflateSync } from 'node:zlib';
 import { GenericPaymentProvider } from '../generic';
 import { capability, type PaymentInput, type PaymentResult, type ProviderContext } from '../payment-provider';
 import { PaymentError } from '../../domain/payment';
@@ -15,6 +16,108 @@ function aliasesFromCharge(charge: any): string[] {
     !Array.from(value).some((character) => character.charCodeAt(0) <= 32 || character.charCodeAt(0) === 127)
   ))];
 }
+function pdfWhitespace(code: number) { return code === 0 || code === 9 || code === 10 || code === 12 || code === 13 || code === 32; }
+function pdfInteger(text: string, marker: string): number | null {
+  const at = text.indexOf(marker); if (at < 0) return null;
+  let i = at + marker.length; while (i < text.length && pdfWhitespace(text.charCodeAt(i))) i++;
+  const start = i; while (i < text.length && text.charCodeAt(i) >= 48 && text.charCodeAt(i) <= 57) i++;
+  if (i === start) return null;
+  let next = i; while (next < text.length && pdfWhitespace(text.charCodeAt(next))) next++;
+  if (text[next] === 'R') return null;
+  const value = Number(text.slice(start, i)); return Number.isSafeInteger(value) ? value : null;
+}
+function pdfStreamAt(text: string, from: number) {
+  let at = from;
+  while ((at = text.indexOf('stream', at)) >= 0) {
+    const before = at === 0 ? 10 : text.charCodeAt(at - 1); const after = text.charCodeAt(at + 6);
+    if ((before === 10 || before === 13 || before === 32) && (after === 10 || after === 13)) return at;
+    at += 6;
+  }
+  return -1;
+}
+function pdfTypeCount(text: string, type: 'Page' | 'Pages') {
+  let count = 0; let cursor = 0;
+  while ((cursor = text.indexOf('/Type', cursor)) >= 0) {
+    let i = cursor + 5; while (i < text.length && pdfWhitespace(text.charCodeAt(i))) i++;
+    if (text.startsWith('/' + type, i)) {
+      const after = i + type.length + 1;
+      if (type !== 'Page' || text[after] !== 's') count++;
+    }
+    cursor += 5;
+  }
+  return count;
+}
+function pdfDeclaredPageCounts(text: string) {
+  const counts: number[] = []; let cursor = 0;
+  while ((cursor = text.indexOf('/Type', cursor)) >= 0) {
+    let i = cursor + 5; while (i < text.length && pdfWhitespace(text.charCodeAt(i))) i++;
+    if (text.startsWith('/Pages', i)) {
+      const countAt = text.indexOf('/Count', i + 6);
+      if (countAt >= 0 && countAt - i <= 512) { const value = pdfInteger(text.slice(countAt), '/Count'); if (value !== null) counts.push(value); }
+    }
+    cursor += 5;
+  }
+  return counts;
+}
+function pdfStructuralText(source: string) {
+  let out = ''; let cursor = 0; let streamAt: number;
+  while ((streamAt = pdfStreamAt(source, cursor)) >= 0) {
+    out += source.slice(cursor, streamAt);
+    const end = source.indexOf('endstream', streamAt + 6); if (end < 0) throw new PaymentError('INVALID_REQUEST');
+    cursor = end + 9;
+  }
+  return out + source.slice(cursor);
+}
+function pdfIntegerTokens(text: string) {
+  const values: number[] = []; let i = 0;
+  while (i < text.length) {
+    while (i < text.length && pdfWhitespace(text.charCodeAt(i))) i++;
+    if (i >= text.length) break;
+    const start = i;
+    while (i < text.length && text.charCodeAt(i) >= 48 && text.charCodeAt(i) <= 57) i++;
+    if (i === start) throw new PaymentError('INVALID_REQUEST');
+    const value = Number(text.slice(start, i));
+    if (!Number.isSafeInteger(value)) throw new PaymentError('INVALID_REQUEST');
+    values.push(value);
+    if (i < text.length && !pdfWhitespace(text.charCodeAt(i))) throw new PaymentError('INVALID_REQUEST');
+  }
+  return values;
+}
+function countPdfPages(source: string) {
+  const structural = pdfStructuralText(source);
+  let pages = pdfTypeCount(structural, 'Page');
+  const declared = pdfDeclaredPageCounts(structural);
+  const objectStreams = source.includes('/ObjStm'); let parsedStreams = 0; let cursor = 0; let typeAt: number;
+  while ((typeAt = source.indexOf('/Type', cursor)) >= 0) {
+    let typeValue = typeAt + 5; while (typeValue < source.length && pdfWhitespace(source.charCodeAt(typeValue))) typeValue++;
+    if (!source.startsWith('/ObjStm', typeValue)) { cursor = typeAt + 5; continue; }
+    parsedStreams++; if (parsedStreams > 256) throw new PaymentError('INVALID_REQUEST');
+    const dictionaryStart = source.lastIndexOf('<<', typeAt); const streamAt = pdfStreamAt(source, typeValue);
+    if (dictionaryStart < 0 || streamAt < 0) throw new PaymentError('INVALID_REQUEST');
+    const dictionary = source.slice(dictionaryStart, streamAt); const n = pdfInteger(dictionary, '/N'); const first = pdfInteger(dictionary, '/First');
+    if (n === null || n < 1 || n > 10000 || first === null || first < 0) throw new PaymentError('INVALID_REQUEST');
+    let streamStart = streamAt + 6; while (streamStart < source.length && (source.charCodeAt(streamStart) === 10 || source.charCodeAt(streamStart) === 13)) streamStart++;
+    const length = pdfInteger(dictionary, '/Length'); let streamEnd = length === null ? source.indexOf('endstream', streamStart) : streamStart + length;
+    if (streamEnd < streamStart || streamEnd > source.length) throw new PaymentError('INVALID_REQUEST');
+    if (length === null) while (streamEnd > streamStart && (source.charCodeAt(streamEnd - 1) === 10 || source.charCodeAt(streamEnd - 1) === 13)) streamEnd--;
+    const raw = Buffer.from(source.slice(streamStart, streamEnd), 'latin1'); let decoded: Buffer;
+    if (dictionary.includes('/FlateDecode')) { try { decoded = inflateSync(raw, { maxOutputLength: 8 * 1024 * 1024 }); } catch { throw new PaymentError('INVALID_REQUEST'); } }
+    else if (dictionary.includes('/Filter')) throw new PaymentError('INVALID_REQUEST'); else decoded = raw;
+    if (first > decoded.length) throw new PaymentError('INVALID_REQUEST');
+    const header = pdfIntegerTokens(decoded.subarray(0, first).toString('latin1'));
+    if (header.length !== n * 2 || header.some((value) => !Number.isSafeInteger(value) || value < 0)) throw new PaymentError('INVALID_REQUEST');
+    const body = decoded.subarray(first).toString('latin1'); let previous = -1;
+    for (let i = 0; i < n; i++) {
+      const start = header[i * 2 + 1]; const end = i + 1 < n ? header[(i + 1) * 2 + 1] : body.length;
+      if (start < previous || end < start || end > body.length) throw new PaymentError('INVALID_REQUEST'); previous = start;
+      const object = body.slice(start, end); pages += pdfTypeCount(object, 'Page'); declared.push(...pdfDeclaredPageCounts(object));
+    }
+    cursor = streamEnd;
+  }
+  if (objectStreams && parsedStreams === 0) throw new PaymentError('INVALID_REQUEST');
+  return { pages, declared };
+}
+
 /** PagBank Orders API. Only implemented/account-enabled methods are advertised. */
 export class PagBankProvider extends GenericPaymentProvider {
   constructor() {
@@ -222,12 +325,9 @@ export class PagBankProvider extends GenericPaymentProvider {
     const bytes = Buffer.from(pdf);
     if (bytes.subarray(0, 5).toString('ascii') !== '%PDF-') throw new PaymentError('INVALID_REQUEST');
     const source = bytes.toString('latin1');
-    // Count structural page objects only; PDF content streams can contain the literal text "/Type /Page".
-    const structuralSource = source.replace(/stream(?:\r\n|\n|\r)[\s\S]*?(?:\r\n|\n|\r)endstream/g, '');
-    const structuralPages = (structuralSource.match(/\/Type\s*\/Page(?!s)\b/g) || []).length;
-    const declaredPages = [...structuralSource.matchAll(/\/Type\s*\/Pages\b[\s\S]{0,512}?\/Count\s+(\d+)/g)]
-      .map((match) => Number(match[1])).filter(Number.isSafeInteger);
-    if (structuralPages > 18 || declaredPages.some((count) => count > 18) || !source.includes('%%EOF'))
+    // Count direct and compressed structural page dictionaries; ignore content-stream text.
+    const pageTree = countPdfPages(source);
+    if (pageTree.pages > 18 || pageTree.declared.some((count) => count > 18) || !source.includes('%%EOF'))
       throw new PaymentError('INVALID_REQUEST');
     if (!ctx.credentials.access_token) throw new PaymentError('PROVIDER_UNAVAILABLE');
     const base = ctx.environment === 'teste' ? 'https://sandbox.api.pagseguro.com' : 'https://api.pagseguro.com';

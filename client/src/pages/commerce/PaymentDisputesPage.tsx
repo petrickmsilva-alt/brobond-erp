@@ -12,6 +12,7 @@ type Dispute = { id: number; payment_intent_id: number; provider_reference: stri
 type Evidence = { id: number; kind: string; description: string; content: string; created_at: string };
 type Event = { id: number; kind: string; from_status: string | null; to_status: string; note: string | null; external_reference: string | null; created_at: string };
 type Detail = { dispute: Dispute; evidence: Page<Evidence>; events: Page<Event>; provider_submission: string; source: string };
+type ProviderStatus = { external_status: string; local_status: string; proposed_local_status?: string; requires_financial_confirmation?: boolean; financial_effect?: string };
 const BASE = '/commerce/pagamentos/disputas';
 const disputeAmount = (row: Dispute) => row.amount == null ? 'não informado' : `${grana(Number(row.amount) / 100)}${row.amount_source === 'LEGACY_UNVERIFIED' ? ' (legado sem comprovação)' : row.amount_source === 'MANUAL_REPORTED' ? ' (informado manualmente)' : ''}`;
 const names: Record<string, string> = { DISPUTE_OPENED: 'Aberta', UNDER_REVIEW: 'Em análise', EVIDENCE_REQUIRED: 'Evidências solicitadas', EVIDENCE_SUBMITTED: 'Envio externo registrado', SUBMISSION_PENDING: 'Envio ao PagBank pendente', SUBMISSION_UNCERTAIN: 'Confirmação externa incerta', WON: 'Ganha', LOST: 'Perdida', CLOSED: 'Encerrada' };
@@ -36,7 +37,7 @@ export default function PaymentDisputesPage() {
   const [amount, setAmount] = useState(''); const [reason, setReason] = useState(''); const [due, setDue] = useState('');
   const [kind, setKind] = useState('NOTE'); const [description, setDescription] = useState(''); const [content, setContent] = useState('');
   const [target, setTarget] = useState(''); const [note, setNote] = useState(''); const [externalRef, setExternalRef] = useState(''); const [confirmed, setConfirmed] = useState(false);
-  const [providerPdf, setProviderPdf] = useState<File | null>(null); const [providerBusy, setProviderBusy] = useState(false); const [reauthPassword, setReauthPassword] = useState('');
+  const [providerPdf, setProviderPdf] = useState<File | null>(null); const [providerBusy, setProviderBusy] = useState(false); const [reauthPassword, setReauthPassword] = useState(''); const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
   const keyFor = useIdempotencyKey();
   useEffect(() => {
     if (!canManage || creating) return;
@@ -76,9 +77,20 @@ export default function PaymentDisputesPage() {
     if (!id) return;
     setProviderBusy(true); setError('');
     try {
-      await apiFetch(`/commerce/payments/disputes/${id}/pagbank-status`);
+      const status = await apiFetch<ProviderStatus>('/commerce/payments/disputes/' + id + '/pagbank-status');
+      setProviderStatus(status);
       await refreshDispute();
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao consultar o PagBank.'); }
+    finally { setProviderBusy(false); }
+  }
+  async function confirmPagBankOutcome() {
+    if (!id || !providerStatus?.requires_financial_confirmation) return;
+    setProviderBusy(true); setError('');
+    try {
+      await apiFetch('/commerce/payments/disputes/' + id + '/pagbank-status/confirm', { method: 'POST' });
+      setProviderStatus(null);
+      await refreshDispute();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao confirmar o desfecho do PagBank.'); }
     finally { setProviderBusy(false); }
   }
   async function submit(event: FormEvent) {
@@ -143,6 +155,14 @@ export default function PaymentDisputesPage() {
           <button type="button" className="btn-secondary" disabled={providerBusy} onClick={() => void syncPagBankStatus()}>
             {providerBusy ? 'Consultando…' : 'Consultar status no PagBank'}
           </button>
+          {providerStatus?.requires_financial_confirmation && (
+            <div role="status" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">
+              <p>O PagBank informou o desfecho <strong>{providerStatus.proposed_local_status}</strong>. {providerStatus.proposed_local_status === 'LOST' ? 'A confirmação lançará a despesa de chargeback e atualizará a conciliação financeira.' : 'A confirmação registrará a vitória e encerrará a revisão financeira.'}</p>
+              <button type="button" className="btn-primary" disabled={providerBusy} onClick={() => void confirmPagBankOutcome()}>
+                {providerBusy ? 'Confirmando…' : providerStatus.proposed_local_status === 'LOST' ? 'Confirmar perda e lançar despesa' : 'Confirmar vitória da disputa'}
+              </button>
+            </div>
+          )}
           {['DISPUTE_OPENED', 'UNDER_REVIEW', 'EVIDENCE_REQUIRED'].includes(detail.dispute.status) && !['SUBMISSION_PENDING', 'SUBMISSION_UNCERTAIN'].includes(detail.provider_submission) && (
             <div className="flex flex-wrap items-end gap-3">
               <label className="text-sm">Confirme sua senha

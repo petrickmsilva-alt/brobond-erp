@@ -922,7 +922,7 @@ export const MODULES: Module[] = [
     path: '/politicas/preco-minimo',
     resource: 'politica_preco_minimo',
     minPerfil: 'gerente',
-    description: 'Parâmetros de margem e desconto mínimo por empresa. O bloqueio permanece desligado até validação e autorização da gestão.',
+    description: 'Parâmetros de margem mínima e desconto máximo por empresa. O bloqueio permanece desligado até validação e autorização da gestão.',
   },
 {
     id: 'pdv',

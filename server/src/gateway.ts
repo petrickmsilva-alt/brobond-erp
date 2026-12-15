@@ -600,14 +600,12 @@ export async function criarCobrancaGateway(
     venda_id: venda ? Number(venda.id) : lancamento?.referencia_tipo === 'venda' ? Number(lancamento.referencia_id) : null,
     lancamento_id: lancamento ? Number(lancamento.id) : null, conta_id: params.contaId ?? null,
     descricao: input.descricao, vencimento: input.vencimento, expira_em: input.expira_em, payer_email: input.payer_email, token: input.token,
-    encryptedCard: input.encryptedCard, authenticationId: input.authenticationId, boletoDueDate: input.boletoDueDate, customerAddress: input.customerAddress,
   })).digest('hex');
   const requestHash = createHash('sha256').update(JSON.stringify({ provider: providerId, metodo, valor, taxaPct, parcelas,
     venda_id: venda ? Number(venda.id) : lancamento?.referencia_tipo === 'venda' ? Number(lancamento.referencia_id) : null,
     lancamento_id: lancamento ? Number(lancamento.id) : null, conta_id: params.contaId ?? null,
     descricao: input.descricao, vencimento: input.vencimento, expira_em: input.expira_em, payer_email: input.payer_email,
     payer_nome: input.payer_nome, payer_documento: input.payer_documento, token: input.token,
-    encryptedCard: input.encryptedCard, authenticationId: input.authenticationId, boletoDueDate: input.boletoDueDate, customerAddress: input.customerAddress,
   })).digest('hex');
   const { comTravaContabil } = await import('./financeiroPeriodos');
   const { listarTodos } = await import('./paginacaoCompleta');
@@ -761,10 +759,13 @@ export async function criarCobranca(req: Request, res: Response) {
         ? `venda-${venda.id}-${metodo}`
         : `avulsa-${createHash('sha1').update(JSON.stringify(body)).digest('hex').slice(0, 20)}`;
 
-  const clienteId = Number(venda?.cliente_id || lancamento?.cliente_id || 0);
+  const vendaPagador = venda ?? (lancamento?.referencia_tipo === 'venda' && Number(lancamento.referencia_id) > 0
+    ? await s.findOneWhere(getResource('vendas')!, { empresa_id: escopo.empresaId, id: Number(lancamento.referencia_id) })
+    : null);
+  const clienteId = Number(vendaPagador?.cliente_id || lancamento?.cliente_id || 0);
   const cliente = clienteId > 0 ? await s.findOneWhere(getResource('clientes')!, { empresa_id: escopo.empresaId, id: clienteId }) : null;
   const payerNome = String(cliente?.nome || cliente?.razao_social || body.payer_nome || '').trim();
-  const payerDocumento = String(cliente?.cpf_cnpj || cliente?.documento || cliente?.cpf || body.payer_documento || '').replace(/\D/g, '');
+  const payerDocumento = String(cliente?.cnpj_cpf || cliente?.cpf_cnpj || cliente?.documento || cliente?.cpf || body.payer_documento || '').replace(/\D/g, '');
   const payerEmail = String(cliente?.email || body.payer_email || '').trim();
   if (providerId === 'pagbank' && (!payerNome || !/^(\d{11}|\d{14})$/.test(payerDocumento)))
     throw new HttpError(400, 'Cobrança PagBank exige nome e CPF/CNPJ válido do pagador. Vincule um cliente ou informe os dados do pagador.');

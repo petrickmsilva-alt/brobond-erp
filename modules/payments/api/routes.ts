@@ -151,7 +151,7 @@ paymentsRouter.post('/disputes/:id/pagbank-submit', express.raw({ type: 'applica
   const requestHash = createHash('sha256').update(pdf).digest('hex');
   const eventKey = `pagbank-submit:${disputeId}:${createHash('sha256').update(operationKey).digest('hex')}`;
   const configured = await account(empresaId, 'PAGBANK');
-  if (configured.provider.code !== 'PAGBANK') throw new HttpError(409, 'Adaptador PagBank indisponível.');
+  if (configured.provider.code !== 'PAGBANK' || configured.config?.ativo !== true) throw new HttpError(409, 'Ative a integração PagBank antes de enviar defesa.');
   const provider = configured.provider as PagBankProvider;
   const s = getStore();
   const pending = await locked(empresaId, `dispute-submit:${disputeId}`, async (tx) => {
@@ -191,13 +191,11 @@ paymentsRouter.post('/disputes/:id/pagbank-submit', express.raw({ type: 'applica
       const mapped = chargeback.status === 'SUBMITTED_ISSUER' ? 'EVIDENCE_SUBMITTED' :
         chargeback.status === 'WON' || chargeback.status === 'LOST' || chargeback.status === 'CLOSED' ? String(chargeback.status) :
         chargeback.status === 'EXPIRED' ? 'CLOSED' : 'EVIDENCE_REQUIRED';
-      await locked(empresaId, `dispute-submit:${disputeId}`, async (tx) => {
-        await s.tryUpdateIf(R_DISPUTES, disputeId,
-          { empresa_id: empresaId, status: pending.row.status, version: pending.row.version ?? null },
-          { status: mapped, version: Number(pending.row.version || 0) + 1, updated_at: new Date().toISOString() }, tx);
-        await s.update(R_DISPUTE_EVENTS, Number(pending.event.id), { kind: 'TRANSITION', to_status: mapped, note: 'Status sincronizado com PagBank; PDF não enviado.' }, tx);
+      await locked(empresaId, 'dispute-submit:' + disputeId, async (tx) => {
+        await s.update(R_DISPUTE_EVENTS, Number(pending.event.id), { kind: 'NOTE', to_status: pending.row.status,
+          note: 'PagBank informou ' + String(chargeback.status) + ' (' + mapped + ') antes do upload; nenhum PDF foi enviado. Consulte e confirme explicitamente qualquer desfecho financeiro.' }, tx);
       });
-      throw new HttpError(409, `PagBank informou o estado ${String(chargeback.status)}; o PDF não foi enviado.`);
+      throw new HttpError(409, 'PagBank informou o estado ' + String(chargeback.status) + '; o PDF não foi enviado. Consulte o status e confirme explicitamente o desfecho quando aplicável.');
     }
     uploadStarted = true;
     const result = await provider.submitChargebackEvidence(ctx, String(pending.row.external_dispute_id), pdf);
@@ -218,11 +216,14 @@ paymentsRouter.post('/disputes/:id/pagbank-submit', express.raw({ type: 'applica
     if (!(error instanceof HttpError && error.status === 409 && String(error.message).startsWith('PagBank informou'))) {
       const { PaymentError } = await import('../domain/payment');
       const uncertain = uploadStarted && (!(error instanceof PaymentError) || error.ambiguous);
+      const rejected = uploadStarted && error instanceof PaymentError && !error.ambiguous;
       await locked(empresaId, 'dispute-submit:' + disputeId, async (tx) => {
         await s.update(R_DISPUTE_EVENTS, Number(pending.event.id), {
           kind: uncertain ? 'TRANSITION' : 'NOTE',
           to_status: uncertain ? 'SUBMISSION_UNCERTAIN' : pending.row.status,
-          note: uncertain ? 'Resultado externo incerto; consultar PagBank antes de reenviar.' : 'Pré-validação falhou antes do upload; nenhum envio externo foi iniciado.',
+          note: uncertain ? 'Resultado externo incerto após início do upload; consultar PagBank antes de reenviar.'
+            : rejected ? 'PagBank respondeu com rejeição definitiva ao upload; nenhum recebimento foi confirmado e a tentativa pode ser corrigida antes de novo envio.'
+            : 'Pré-validação falhou antes do upload; nenhum envio externo foi iniciado.',
         }, tx);
       }, 'read committed');
     }
@@ -239,7 +240,7 @@ paymentsRouter.get('/disputes/:id/pagbank-status', wrap(async (req, res) => {
   if (!row) throw new HttpError(404, 'Disputa não encontrada.');
   if (row.provider !== 'PAGBANK' || !row.external_dispute_id) throw new HttpError(409, 'Disputa não vinculada a um chargeback PagBank.');
   const configured = await account(empresaId, 'PAGBANK');
-  if (configured.provider.code !== 'PAGBANK') throw new HttpError(409, 'Adaptador PagBank indisponível.');
+  if (configured.provider.code !== 'PAGBANK' || configured.config?.ativo !== true) throw new HttpError(409, 'Ative a integração PagBank antes de consultar o status externo.');
   const provider = configured.provider as PagBankProvider;
   const chargeback = await provider.getChargeback({ ...configured.context, operationKey: `chargeback-status:${disputeId}` }, String(row.external_dispute_id));
   const mapped = chargeback.status === 'AWAITING_EVIDENCE' ? 'EVIDENCE_REQUIRED' :
@@ -259,27 +260,10 @@ paymentsRouter.get('/disputes/:id/pagbank-status', wrap(async (req, res) => {
     return;
   }
   if (mapped && ['WON', 'LOST'].includes(mapped) && mapped !== row.status) {
-    // Reuse the canonical transition so LOST posts the chargeback expense and both outcomes update settlement/payout accounting atomically.
-    const previousBody = req.body;
-    const previousKey = req.headers['idempotency-key'];
-    req.body = {
-      status: mapped,
-      note: 'Desfecho confirmado diretamente pela consulta ao PagBank.',
-      external_reference: String(chargeback.id || row.external_dispute_id),
-      confirm_external: true,
-      expected_version: Number(row.version || 0),
-    };
-    req.headers['idempotency-key'] = 'pagbank-status:' + disputeId + ':' + Number(row.version || 0) + ':' + mapped;
-    const internalResponse = { setHeader() { return this; }, json() { return this; } } as unknown as Response;
-    try { await transitionDispute(req, internalResponse); }
-    finally {
-      req.body = previousBody;
-      if (previousKey === undefined) delete req.headers['idempotency-key'];
-      else req.headers['idempotency-key'] = previousKey;
-    }
-    const current = await s.findOneWhere(R_DISPUTES, { empresa_id: empresaId, id: disputeId });
     res.setHeader('Cache-Control', 'private, no-store');
-    res.json({ provider: 'PAGBANK', external_status: chargeback.status, local_status: current?.status || row.status, financial_transition: true });
+    res.json({ provider: 'PAGBANK', external_status: chargeback.status, local_status: row.status,
+      proposed_local_status: mapped, requires_financial_confirmation: true,
+      financial_effect: mapped === 'LOST' ? 'CHARGEBACK_EXPENSE' : 'NONE' });
     return;
   }
   let localStatus = row.status;
@@ -315,6 +299,56 @@ paymentsRouter.get('/disputes/:id/pagbank-status', wrap(async (req, res) => {
   }
   res.setHeader('Cache-Control', 'private, no-store');
   res.json({ provider: 'PAGBANK', external_status: chargeback.status, local_status: localStatus });
+}));
+paymentsRouter.post('/disputes/:id/pagbank-status/confirm', wrap(async (req, res) => {
+  const { empresaId, actor } = authorize(req, true);
+  if (actor.perfil !== 'admin') throw new HttpError(403, 'Somente administradores confirmam o desfecho financeiro do chargeback.');
+  const disputeId = Number(req.params.id);
+  if (!Number.isSafeInteger(disputeId) || disputeId <= 0) throw invalid();
+  const s = getStore();
+  const row = await s.findOneWhere(R_DISPUTES, { empresa_id: empresaId, id: disputeId });
+  if (!row) throw new HttpError(404, 'Disputa não encontrada.');
+  if (row.provider !== 'PAGBANK' || !row.external_dispute_id) throw new HttpError(409, 'Disputa não vinculada a um chargeback PagBank.');
+  const configured = await account(empresaId, 'PAGBANK');
+  if (configured.provider.code !== 'PAGBANK' || configured.config?.ativo !== true) throw new HttpError(409, 'Ative a integração PagBank antes de confirmar o desfecho.');
+  const chargeback = await (configured.provider as PagBankProvider).getChargeback(
+    { ...configured.context, operationKey: 'chargeback-confirm:' + disputeId + ':' + Number(row.version || 0) }, String(row.external_dispute_id));
+  const mapped = chargeback.status === 'WON' || chargeback.status === 'LOST' ? String(chargeback.status) : null;
+  if (!mapped) throw new HttpError(409, 'PagBank ainda não informou um desfecho financeiro WON ou LOST.');
+  if (['WON', 'LOST', 'CLOSED'].includes(String(row.status)) && row.status !== mapped)
+    throw new HttpError(409, 'O desfecho local já é terminal e diverge do PagBank; reconciliação manual obrigatória.');
+  if (row.status === mapped) {
+    await locked(empresaId, 'dispute:' + disputeId, async (tx) => {
+      const current = await s.findOneWhere(R_DISPUTES, { empresa_id: empresaId, id: disputeId }, tx);
+      if (!current || current.status !== mapped) throw new HttpError(409, 'Disputa mudou durante a confirmação; atualize e tente novamente.');
+      const unresolved = await Promise.all([
+        s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_PENDING' }, tx),
+        s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_UNCERTAIN' }, tx),
+      ]);
+      for (const event of unresolved.filter(Boolean)) await s.update(R_DISPUTE_EVENTS, Number(event!.id), {
+        to_status: mapped, note: 'Desfecho financeiro já confirmado; tentativa de envio encerrada pela reconciliação PagBank.'
+      }, tx);
+    }, 'read committed');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ provider: 'PAGBANK', local_status: mapped, already_confirmed: true });
+    return;
+  }
+  const previousBody = req.body;
+  const previousKey = req.headers['idempotency-key'];
+  req.body = { status: mapped, note: 'Desfecho financeiro confirmado explicitamente após consulta ao PagBank.',
+    external_reference: String(chargeback.id || row.external_dispute_id), confirm_external: true, expected_version: Number(row.version || 0) };
+  req.headers['idempotency-key'] = 'pagbank-status:' + disputeId + ':' + Number(row.version || 0) + ':' + mapped;
+  let transitionResult: unknown = null;
+  const internalResponse = { setHeader() { return this; }, json(value: unknown) { transitionResult = value; return this; } } as unknown as Response;
+  try { await transitionDispute(req, internalResponse); }
+  finally {
+    req.body = previousBody;
+    if (previousKey === undefined) delete req.headers['idempotency-key'];
+    else req.headers['idempotency-key'] = previousKey;
+  }
+  const current = await s.findOneWhere(R_DISPUTES, { empresa_id: empresaId, id: disputeId });
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.json({ provider: 'PAGBANK', local_status: current?.status || row.status, financial_transition: true, result: transitionResult });
 }));
 paymentsRouter.post('/disputes/:id/transition', wrap(transitionDispute));
 function authorize(req: Request, manage = false) {

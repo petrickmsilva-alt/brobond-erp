@@ -26,6 +26,19 @@ describe('Disputas de pagamentos — fluxos sem modal', () => {
     expect(screen.queryByRole('heading', { name: 'Integração de chargeback PagBank' })).not.toBeInTheDocument();
     expect(container.querySelector('[role="dialog"],dialog,[aria-modal]')).toBeNull();
   });
+  it('exige confirmação explícita antes de registrar perda financeira consultada no PagBank', async () => {
+    api.mockImplementation(async (path, opts) => {
+      if (String(path).endsWith('/pagbank-status/confirm')) return { local_status: 'LOST' };
+      if (String(path).endsWith('/pagbank-status')) return { provider: 'PAGBANK', external_status: 'LOST', local_status: 'DISPUTE_OPENED', proposed_local_status: 'LOST', requires_financial_confirmation: true, financial_effect: 'CHARGEBACK_EXPENSE' };
+      return detail;
+    });
+    page('/commerce/pagamentos/disputas/7');
+    fireEvent.click(await screen.findByRole('button', { name: 'Consultar status no PagBank' }));
+    const confirm = await screen.findByRole('button', { name: 'Confirmar perda e lançar despesa' });
+    expect(confirm).toBeInTheDocument();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(api).toHaveBeenCalledWith('/commerce/payments/disputes/7/pagbank-status/confirm', { method: 'POST' }));
+  });
   it('distingue valor desconhecido e valor legado não comprovado', async () => {
     api.mockResolvedValue({ ...detail, dispute: { ...d, amount: null, amount_source: 'UNKNOWN', origin: 'ENGINE' } });
     page('/commerce/pagamentos/disputas/7');

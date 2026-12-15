@@ -74,7 +74,7 @@ export function normalizePayout(raw: unknown) {
     const net = integer(l.net_amount, 'Líquido');
     if (gross_amount - provider_fee - gateway_fee - installment_fee - antifraud_fee - anticipation_fee - boleto_fee - issuer_fee - refund_amount - chargeback_amount !== net)
       throw new HttpError(400, `Valores da transação ${provider_reference} não fecham.`);
-    return { provider_reference, ...(provider_reference_candidates.length > 1 ? { provider_reference_candidates } : {}), gross_amount, provider_fee, gateway_fee, installment_fee, antifraud_fee, ...(l.anticipation_fee !== undefined ? { anticipation_fee } : {}), ...(l.boleto_fee !== undefined ? { boleto_fee } : {}), ...(l.issuer_fee !== undefined ? { issuer_fee } : {}), refund_amount, chargeback_amount, net_amount: net };
+    return { provider_reference, ...(provider_reference_candidates.length > 1 ? { provider_reference_candidates } : {}), gross_amount, provider_fee, gateway_fee, installment_fee, antifraud_fee, ...(anticipation_fee !== 0 ? { anticipation_fee } : {}), ...(boleto_fee !== 0 ? { boleto_fee } : {}), ...(issuer_fee !== 0 ? { issuer_fee } : {}), refund_amount, chargeback_amount, net_amount: net };
   }).sort((a, b) => a.provider_reference < b.provider_reference ? -1 : a.provider_reference > b.provider_reference ? 1 : 0);
   const sum = transactions.reduce((n, l) => n + l.net_amount, 0);
   if (!Number.isSafeInteger(sum) || sum !== net_amount) throw new HttpError(400, 'A soma dos líquidos não confere com o repasse.');

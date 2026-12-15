@@ -16,6 +16,7 @@
 // ============================================================================
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 
 process.env.NODE_ENV = 'test';
 delete process.env.DATABASE_URL;
@@ -81,6 +82,29 @@ test('avulsa: reenvio idempotente devolve a MESMA cobrança sem segunda chamada 
   assert.equal(repetida.idempotente, true);
   assert.equal(Number(repetida.cobranca.id), Number(primeira.cobranca.id), 'a mesma cobrança é devolvida');
   assert.equal(chamadas, 1, 'nenhuma segunda criação no Engine');
+});
+
+test('avulsa: reenvio de cobrança legada aceita o hash anterior sem campos PagBank novos', async (t) => {
+  const adapter = providerRegistry.get('ACQUIRER_GENERIC');
+  let chamadas = 0;
+  t.mock.method(adapter, 'createPaymentIntent', async (_ctx: any, input: any) => {
+    chamadas++;
+    return { reference: 'legacy-engine-' + input.reference, status: 'PENDING' as const, action: { type: 'PIX', code: '000201legacy' } };
+  });
+  const lanc = await novoLancamento('Título replay legado', 42);
+  const body = { provider: 'mock', metodo: 'pix', lancamento_id: lanc.id, payer_email: 'cliente@exemplo.com' };
+  const first = await chamar(gateway.criarCobranca, reqDe(body), 201);
+  const legacyHash = createHash('sha256').update(JSON.stringify({
+    provider: 'mock', metodo: 'pix', valor: 42, taxaPct: 0, parcelas: 1,
+    venda_id: null, lancamento_id: Number(lanc.id), conta_id: null,
+    descricao: String(lanc.descricao), vencimento: null, expira_em: null,
+    payer_email: 'cliente@exemplo.com', token: null,
+  })).digest('hex');
+  await s.update(gateway.R_GATEWAY_COBRANCAS, Number(first.cobranca.id), { criacao_operacao_hash: legacyHash });
+  const replay = await chamar(gateway.criarCobranca, reqDe(body), 200);
+  assert.equal(replay.idempotente, true);
+  assert.equal(Number(replay.cobranca.id), Number(first.cobranca.id));
+  assert.equal(chamadas, 1, 'replay legado não cria nova cobrança');
 });
 
 test('avulsa: recusa definitiva do Engine encerra a reserva como falhou (sem ficar PROCESSING)', async (t) => {

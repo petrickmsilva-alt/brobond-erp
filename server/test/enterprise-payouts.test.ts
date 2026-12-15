@@ -12,7 +12,10 @@ const report = (payout_reference = 'REPASSE-001', gross_amount = 10000) => ({ pr
   transactions: [{ provider_reference: 'TRANS-001', gross_amount, provider_fee: 200, gateway_fee: 0, installment_fee: 0, antifraud_fee: 0, refund_amount: 0, chargeback_amount: 0, net_amount: gross_amount - 200 }] });
 
 test('payment: normalização valida centavos, totais, data e linhas duplicadas', () => {
-  assert.equal(normalizePayout(report()).hash.length, 64);
+  const omittedZeroFees = normalizePayout(report());
+  const explicitZeroFees = normalizePayout({ ...report(), transactions: [{ ...report().transactions[0], anticipation_fee: 0, boleto_fee: 0, issuer_fee: 0 }] });
+  assert.equal(omittedZeroFees.hash.length, 64);
+  assert.equal(explicitZeroFees.hash, omittedZeroFees.hash, 'campos de taxa ausentes e zero explícito têm a mesma representação canônica');
   assert.throws(() => normalizePayout({ ...report(), currency: undefined }));
   assert.throws(() => normalizePayout({ ...report(), currency: 'USD' }));
   for (const field of ['provider_fee', 'gateway_fee', 'installment_fee', 'antifraud_fee', 'refund_amount', 'chargeback_amount']) {
