@@ -45,7 +45,7 @@ test('disputas: registro, evidência, envio externo declarado e desfecho auditad
   await assert.rejects(() => addDisputeEvidence(req(evidence, { id: d.id }, 'evidence-key-02'), res().out), (err: any) => err.status === 409);
   const detail = res(); await disputeDetail(req({}, { id: d.id }), detail.out);
   assert.equal(detail.get().headers['Cache-Control'], 'private, no-store');
-  assert.equal(detail.get().body.provider_submission, 'NAO_SUPORTADO');
+  assert.equal(detail.get().body.provider_submission, 'MANUAL_ONLY');
   assert.equal(detail.get().body.evidence.total, 1); assert.equal(detail.get().body.events.total, 3);
   assert.equal(detail.get().body.evidence.rows[0].content, evidence.content);
   assert.equal(detail.get().body.evidence.rows[0].request_hash, undefined);

@@ -104,7 +104,7 @@ test('payment: correção preserva versões, só libera match coerente e desvinc
   const corrected = { ...incorrect, net_amount: 4800, transactions: [{ ...incorrect.transactions[0], gross_amount: 5000, net_amount: 4800 }] };
   const body = { expected_hash: payout.content_hash, reason: 'Correção de valor transcrito', report: corrected };
   const request = (data: any, key = 'correct-key-0001', user = admin) => ({ ...req(data, { id: payout.id }, user), get: () => key });
-  await assert.rejects(() => correctPayout(request({ ...body, report: { ...corrected, transactions: [{ ...corrected.transactions[0], provider_reference: 'OUTRA' }] } }), res().out), (e: any) => e.status === 409);
+  await assert.rejects(() => correctPayout(request({ ...body, report: { ...corrected, transactions: [{ ...corrected.transactions[0], provider_reference: 'OUTRA' }] } }), res().out), (e: any) => e.status === 422);
   const c = res(); await correctPayout(request(body), c.out);
   assert.equal(c.get().body.payout.status, 'IMPORTED'); assert.equal(c.get().body.revision, 2);
   const replay = res(); await correctPayout(request(body), replay.out); assert.equal(replay.get().body.idempotente, true);
