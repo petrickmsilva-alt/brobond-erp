@@ -92,9 +92,13 @@ export async function disputeDetail(req: Request, res: Response) {
     s.list(R_DISPUTE_EVIDENCE, { page: page(req.query.evidence_page), pageSize: 25, filter: { empresa_id: empresaId, dispute_id: disputeId }, sort: 'id', dir: 'desc' }),
     s.list(R_DISPUTE_EVENTS, { page: page(req.query.events_page), pageSize: 25, filter: { empresa_id: empresaId, dispute_id: disputeId }, sort: 'id', dir: 'desc' }),
   ]);
+  const unresolvedSubmission = events.rows.find((event) =>
+    ['SUBMISSION_PENDING', 'SUBMISSION_UNCERTAIN'].includes(String(event.to_status))
+  );
   noCache(res);
   res.json({ dispute: row, evidence: { ...evidence, rows: evidence.rows.map(clean) }, events: { ...events, rows: events.rows.map(clean) },
-    provider_submission: 'NAO_SUPORTADO', source: 'Registro interno; informações manuais não são verificadas no provedor.' });
+    provider_submission: row.provider === 'PAGBANK' ? String(unresolvedSubmission?.to_status || 'PAGBANK_API') : 'MANUAL_ONLY',
+    source: row.provider === 'PAGBANK' ? 'Consulta e envio de PDF disponíveis pela API PagBank.' : 'Registro interno; informações manuais não são verificadas no provedor.' });
 }
 
 export async function registerDispute(req: Request, res: Response) {

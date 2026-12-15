@@ -1,5 +1,5 @@
 {
-  "gerado_em": "2026-12-15T13:40:29.834Z",
+  "gerado_em": "2026-12-15T15:22:29.290Z",
   "fonte_de_verdade_do_schema": "db/schema.sql + db/migrations/*.sql (PostgreSQL); Prisma = bounded context do commerce",
   "migrations": {
     "sql": 144,
@@ -216,13 +216,13 @@
   "testes": {
     "server": {
       "arquivos": 411,
-      "casos": 3162
+      "casos": 3164
     },
     "client": {
       "arquivos": 136,
       "casos": 1137
     },
-    "total": 4299
+    "total": 4301
   },
   "integracoes": {
     "arquivos_modules": 130,

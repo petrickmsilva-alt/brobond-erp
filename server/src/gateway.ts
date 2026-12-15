@@ -184,8 +184,15 @@ export type CobrancaInput = {
   payer_documento?: string | null;
   /** Nome do pagador, quando disponível no pedido (nunca vem do browser). */
   payer_nome?: string | null;
-  /** Token de cartão (gerado pelo SDK do provedor no front — PCI). */
+  /** Token de cartão gerado pelo SDK PCI do provedor; PAN/CVV nunca passam pelo ERP. */
   token?: string | null;
+  encryptedCard?: string | null;
+  authenticationId?: string | null;
+  boletoDueDate?: string | null;
+  customerAddress?: {
+    street: string; number: string; postalCode: string; locality: string;
+    city: string; regionCode: string; country?: string; complement?: string;
+  } | null;
   referencia?: string;
 };
 
@@ -518,6 +525,13 @@ export type CriarCobrancaGatewayParams = {
   expiraEm?: string | null;
   payerEmail?: string | null;
   token?: string | null;
+  encryptedCard?: string | null;
+  authenticationId?: string | null;
+  boletoDueDate?: string | null;
+  customerAddress?: {
+    street: string; number: string; postalCode: string; locality: string;
+    city: string; regionCode: string; country?: string; complement?: string;
+  } | null;
   idempotencyKey: string;
   lancamento?: Row | null;
   venda?: Row | null;
@@ -570,6 +584,10 @@ export async function criarCobrancaGateway(
     expira_em: instanteIso(params.expiraEm), parcelas,
     payer_email: params.payerEmail ? String(params.payerEmail) : null,
     token: params.token ? String(params.token) : null,
+    encryptedCard: params.encryptedCard ? String(params.encryptedCard) : null,
+    authenticationId: params.authenticationId ? String(params.authenticationId) : null,
+    boletoDueDate: params.boletoDueDate ? String(params.boletoDueDate) : null,
+    customerAddress: params.customerAddress || null,
     referencia: idempotencyKey,
   };
   // Apenas o digest é persistido. Nenhum token, e-mail, cartão ou conteúdo
@@ -578,6 +596,7 @@ export async function criarCobrancaGateway(
     venda_id: venda ? Number(venda.id) : lancamento?.referencia_tipo === 'venda' ? Number(lancamento.referencia_id) : null,
     lancamento_id: lancamento ? Number(lancamento.id) : null, conta_id: params.contaId ?? null,
     descricao: input.descricao, vencimento: input.vencimento, expira_em: input.expira_em, payer_email: input.payer_email, token: input.token,
+    encryptedCard: input.encryptedCard, authenticationId: input.authenticationId, boletoDueDate: input.boletoDueDate, customerAddress: input.customerAddress,
   })).digest('hex');
   const { comTravaContabil } = await import('./financeiroPeriodos');
   const { listarTodos } = await import('./paginacaoCompleta');
@@ -640,6 +659,10 @@ export async function criarCobrancaGateway(
           payerDocumento: input.payer_documento,
           payerNome: input.payer_nome,
           token: input.token,
+          encryptedCard: input.encryptedCard,
+          authenticationId: input.authenticationId,
+          boletoDueDate: input.boletoDueDate,
+          customerAddress: input.customerAddress,
           idempotencyKey,
         })
       : await provider.criaCobranca(ctx, input);
@@ -727,6 +750,8 @@ export async function criarCobranca(req: Request, res: Response) {
         ? `venda-${venda.id}-${metodo}`
         : `avulsa-${createHash('sha1').update(JSON.stringify(body)).digest('hex').slice(0, 20)}`;
 
+  const customerAddress = body.customer_address && typeof body.customer_address === 'object' && !Array.isArray(body.customer_address)
+    ? body.customer_address as Record<string, unknown> : null;
   const criada = await criarCobrancaGateway(escopo, {
     provider: providerId,
     metodo,
@@ -738,6 +763,19 @@ export async function criarCobranca(req: Request, res: Response) {
     expiraEm: instanteIso(body.expira_em as string | null),
     payerEmail: body.payer_email ? String(body.payer_email) : null,
     token: body.token ? String(body.token) : null,
+    encryptedCard: body.encrypted_card ? String(body.encrypted_card) : null,
+    authenticationId: body.authentication_id ? String(body.authentication_id) : null,
+    boletoDueDate: body.boleto_due_date ? String(body.boleto_due_date) : null,
+    customerAddress: customerAddress ? {
+      street: String(customerAddress.street || ''),
+      number: String(customerAddress.number || ''),
+      postalCode: String(customerAddress.postal_code || ''),
+      locality: String(customerAddress.locality || ''),
+      city: String(customerAddress.city || ''),
+      regionCode: String(customerAddress.region_code || '').toUpperCase(),
+      country: customerAddress.country ? String(customerAddress.country) : 'BRA',
+      ...(customerAddress.complement ? { complement: String(customerAddress.complement) } : {}),
+    } : null,
     idempotencyKey,
     lancamento,
     venda,
