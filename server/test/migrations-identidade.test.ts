@@ -1,57 +1,39 @@
 // ============================================================================
-// ETAPA 01 — MIGRATION FORENSICS: regressão do critério de identidade/sequência.
-//
-// O runner (server/src/db.ts) identifica migration pelo NOME COMPLETO e ordena
-// lexicalmente. O gate final agora usa o MESMO modelo (scripts/migrations-
-// identidade.ts). Este teste trava:
-//   • a cadeia real do repositório passa sem P0 (a colisão 0121 é histórica,
-//     registrada com plano de reconciliação — nunca silenciada);
-//   • duplicidade NOVA de prefixo é P0 (o gate não foi afrouxado);
-//   • buraco na sequência de prefixos distintos é P0;
-//   • arquivo sem prefixo é P0;
-//   • a lista de colisões históricas casa EXATAMENTE com os arquivos em disco
-//     (se alguém renomear/adicionar arquivo no prefixo, o teste acusa).
+// MIGRATION FORENSICS — regressão do critério de identidade/sequência.
+// O runner identifica migration pelo NOME COMPLETO e ordena lexicalmente.
+// O prefixo deve ser único e contíguo; aliases históricos são reconciliados
+// por migration aditiva e não autorizam duplicidades no disco.
 // ============================================================================
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
-import { auditarSequenciaMigrations, COLISOES_HISTORICAS } from '../../scripts/migrations-identidade';
+import { auditarSequenciaMigrations, MIGRATION_ALIASES } from '../../scripts/migrations-identidade';
 
 process.env.NODE_ENV = 'test';
 delete process.env.DATABASE_URL;
 
 const reais = readdirSync(new URL('../../db/migrations', import.meta.url)).filter((f) => f.endsWith('.sql')).sort();
 
-test('cadeia real: nenhum P0; colisão 0121 reportada como histórica (P2), nunca silenciada', () => {
-  const achados = auditarSequenciaMigrations(reais);
-  const p0 = achados.filter((a) => a.severidade === 'P0');
-  assert.deepEqual(p0, [], `cadeia real não pode ter P0: ${JSON.stringify(p0)}`);
-  const historicas = achados.filter((a) => a.id === 'MIGRATION_COLISAO_HISTORICA');
-  assert.equal(historicas.length, 1, 'a colisão 0121 precisa aparecer no relatório');
-  assert.match(historicas[0].mensagem, /0121_operational_control_plane\.sql/);
-  assert.match(historicas[0].mensagem, /0121_perf_busca_trigram_e_listagens\.sql/);
-  assert.match(historicas[0].mensagem, /BLOQUEADO/);
+test('cadeia real: todos os prefixos são únicos e contíguos', () => {
+  assert.deepEqual(auditarSequenciaMigrations(reais), []);
 });
 
-test('registro de colisões históricas casa exatamente com os arquivos em disco', () => {
-  for (const [prefixo, arquivos] of Object.entries(COLISOES_HISTORICAS)) {
-    const noDisco = reais.filter((f) => f.startsWith(`${prefixo}_`)).sort();
-    assert.deepEqual(noDisco, [...arquivos].sort(), `prefixo ${prefixo}: registro histórico ≠ disco (rename sem atualizar o registro?)`);
-  }
+test('alias 0121→0144 está explícito; o arquivo antigo não permanece no disco', () => {
+  assert.deepEqual(MIGRATION_ALIASES, {
+    '0121_perf_busca_trigram_e_listagens.sql': '0144_perf_busca_trigram_e_listagens.sql',
+  });
+  assert.ok(reais.includes(MIGRATION_ALIASES['0121_perf_busca_trigram_e_listagens.sql']));
+  assert.ok(!reais.includes('0121_perf_busca_trigram_e_listagens.sql'));
 });
 
 test('duplicidade NOVA de prefixo continua P0 (gate não foi relaxado)', () => {
-  const nomes = [...reais, '0122_experimento_a.sql', '0122_experimento_b.sql'];
+  const nomes = [...reais, '0145_experimento_a.sql', '0145_experimento_b.sql'];
   const achados = auditarSequenciaMigrations(nomes);
-  const p0 = achados.filter((a) => a.severidade === 'P0');
-  assert.equal(p0.length, 1);
-  assert.equal(p0[0].id, 'MIGRATION_PREFIXO_DUPLICADO');
-  assert.match(p0[0].mensagem, /0122/);
+  assert.ok(achados.some((a) => a.id === 'MIGRATION_PREFIXO_DUPLICADO' && a.severidade === 'P0'));
+  assert.ok(achados.some((a) => a.mensagem.includes('0145')));
 });
 
-test('alterar o CONJUNTO de arquivos de um prefixo histórico sem atualizar o registro é P0', () => {
-  // Simula um terceiro arquivo 0121 (ou rename parcial): não pode passar como
-  // "colisão histórica" — o registro exige igualdade exata do conjunto.
+test('prefixo histórico antigo não recebe exceção após reconciliação', () => {
   const nomes = [...reais, '0121_terceiro_intruso.sql'];
   const achados = auditarSequenciaMigrations(nomes);
   assert.ok(achados.some((a) => a.id === 'MIGRATION_PREFIXO_DUPLICADO' && a.severidade === 'P0'));

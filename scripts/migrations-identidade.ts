@@ -1,72 +1,41 @@
 // ============================================================================
 // MIGRATIONS — IDENTIDADE E SEQUÊNCIA (fonte única de critério)
 // ----------------------------------------------------------------------------
-// ETAPA 01 / MIGRATION FORENSICS (2026-11-14). Este módulo existe porque o gate
-// final usava um critério DIFERENTE do runner real:
+// O runner (server/src/db.ts, aplicarMigrationsVersionadas) usa:
+//   • identidade = NOME COMPLETO do arquivo (PRIMARY KEY em schema_migrations);
+//   • ordem = lexical sobre o nome inteiro;
+//   • registro = INSERT transacional do nome completo.
 //
-//   • RUNNER (server/src/db.ts, aplicarMigrationsVersionadas):
-//       identidade = NOME COMPLETO do arquivo (PRIMARY KEY em schema_migrations);
-//       ordem      = lexical (.sort() sobre o nome inteiro);
-//       registro   = INSERT transacional do nome completo.
-//   • GATE antigo (final-go-live-audit.ts):
-//       exigia prefixo == posição + 1 — um modelo de "número único por arquivo"
-//       que o runner NÃO usa e que o histórico real já violou (0121 duplicado).
+// A colisão histórica de prefixo 0121 foi reconciliada com evidência READ-ONLY
+// do banco de produção em 2026-12-15:
+//   • 0121_operational_control_plane.sql estava aplicado;
+//   • 0121_perf_busca_trigram_e_listagens.sql também estava aplicado;
+//   • 0143_reconciliar_identidade_0121_perf.sql copia o aplicado_em antigo para
+//     0144_perf_busca_trigram_e_listagens.sql antes do runner chegar a 0144;
+//   • o arquivo de performance foi renomeado para 0144, sem reexecutar seu DDL.
 //
-// Evidência forense (PostgreSQL 16.14 real, bancos descartáveis — ver
-// docs/auditoria/etapa-01-migration-forensics.md e
-// server/test/pg/prod-db-04-identidade-migrations.test.ts):
-//   C1 banco novo: os DOIS arquivos 0121 aplicam, em ordem lexical estável;
-//   C2 reboot: nada reaplica (identidade = nome completo);
-//   C3 banco legado pré-perf: recebe SOMENTE o 0121_perf faltante;
-//   C4 renomear 0121_perf → 0122 SEM reconciliar schema_migrations REAPLICA a
-//      migration (o nome novo não está registrado). Renomear sem evidência do
-//      histórico de produção é, portanto, PROIBIDO.
-//
-// Critério coerente resultante (este módulo):
+// Critério:
 //   1. identidade continua sendo o nome completo — prefixo é ORDENAÇÃO, não chave;
-//   2. prefixos distintos formam sequência contígua a partir de 0001 (sem buraco);
-//   3. prefixo duplicado só é aceito se estiver na colisões-históricas abaixo
-//      (registradas com evidência). Qualquer NOVA duplicidade é P0;
-//   4. colisão histórica conhecida é reportada (P2) com o plano de reconciliação
-//      — nunca silenciada.
-//
-// A correção NÃO renomeia nenhum arquivo: o histórico de produção não está
-// acessível neste ambiente (BLOQUEADO — EVIDÊNCIA DE PRODUÇÃO INDISPONÍVEL) e a
-// regra da missão proíbe renomear sem comprovar o estado de aplicação.
+//   2. prefixos distintos formam sequência contígua a partir de 0001;
+//   3. QUALQUER prefixo duplicado é P0; não há exceções silenciosas;
+//   4. aliases históricos permanecem explícitos e cobertos por teste PG.
 // ============================================================================
 
 /**
- * Colisões de prefixo JÁ PRESENTES no histórico enviado ao repositório.
- * Cada entrada exige: arquivos exatos, motivo e plano de reconciliação.
+ * Alias de identidade de uma migration histórica renomeada após consulta
+ * READ-ONLY do schema_migrations do banco de produção.
  *
- * 0121: `0121_operational_control_plane.sql` (PR do Control Plane) e
- * `0121_perf_busca_trigram_e_listagens.sql` (PR #136, performance) foram
- * mesclados em paralelo a partir da mesma base. O runner identifica pelo nome
- * completo e aplica ambos em ordem lexical determinística
- * ('operational' < 'perf'), sem conflito de execução. A duplicidade viola a
- * convenção de numeração, não a integridade da cadeia.
- *
- * Reconciliação futura (exige evidência de produção + autorização do Diretor):
- *   a. consulta READ-ONLY em produção: SELECT id FROM schema_migrations WHERE id LIKE '0121%';
- *   b. se '0121_perf_busca_trigram_e_listagens.sql' estiver registrada:
- *      migration aditiva que faz INSERT ... SELECT do id novo ('0124_...')
- *      quando o id antigo existir (ON CONFLICT DO NOTHING), e SÓ ENTÃO o
- *      rename do arquivo na mesma release. Como 0122–0136 foram alocados
- *      posteriormente, a reconciliação futura deverá usar 0137;
- *   c. se NÃO estiver registrada: rename simples é seguro (nunca aplicou);
- *   d. remover a entrada desta lista junto com o rename.
- * Enquanto (a) não for possível, a colisão permanece registrada aqui.
+ * A migration 0143 preserva o timestamp antigo e registra o nome novo antes
+ * de o runner chegar ao arquivo 0144. O registro antigo é mantido para
+ * auditoria; o runner ignora entradas do ledger que não existem mais no disco.
  */
-export const COLISOES_HISTORICAS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  '0121': Object.freeze([
-    '0121_operational_control_plane.sql',
-    '0121_perf_busca_trigram_e_listagens.sql',
-  ]),
+export const MIGRATION_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  '0121_perf_busca_trigram_e_listagens.sql': '0144_perf_busca_trigram_e_listagens.sql',
 });
 
 export type AchadoSequencia = {
-  id: 'MIGRATION_NOME' | 'MIGRATION_SEQUENCIA' | 'MIGRATION_PREFIXO_DUPLICADO' | 'MIGRATION_COLISAO_HISTORICA';
-  severidade: 'P0' | 'P2';
+  id: 'MIGRATION_NOME' | 'MIGRATION_SEQUENCIA' | 'MIGRATION_PREFIXO_DUPLICADO';
+  severidade: 'P0';
   mensagem: string;
 };
 
@@ -98,8 +67,7 @@ export function auditarSequenciaMigrations(nomes: readonly string[]): AchadoSequ
     porPrefixo.set(prefixo, lista);
   }
 
-  // 3) Prefixos DISTINTOS precisam ser contíguos a partir de 0001. Buraco ou
-  //    início errado indica cadeia incompleta (P0) — independente de duplicidade.
+  // 3) Prefixos distintos precisam ser contíguos a partir de 0001.
   const prefixos = [...porPrefixo.keys()].sort();
   prefixos.forEach((prefixo, indice) => {
     const esperado = String(indice + 1).padStart(4, '0');
@@ -112,33 +80,17 @@ export function auditarSequenciaMigrations(nomes: readonly string[]): AchadoSequ
     }
   });
 
-  // 4) Duplicidade de prefixo: histórica registrada (P2, com plano) ou nova (P0).
+  // 4) Duplicidade de prefixo é sempre P0. Renames históricos usam alias
+  //    aditivo no ledger e devem resultar em prefixos únicos no disco.
   for (const [prefixo, arquivos] of porPrefixo) {
     if (arquivos.length < 2) continue;
-    const registrada = COLISOES_HISTORICAS[prefixo];
-    const exatamenteHistorica =
-      registrada !== undefined &&
-      registrada.length === arquivos.length &&
-      [...registrada].sort().every((a, i) => a === arquivos[i]);
-    if (exatamenteHistorica) {
-      achados.push({
-        id: 'MIGRATION_COLISAO_HISTORICA',
-        severidade: 'P2',
-        mensagem:
-          `Prefixo ${prefixo} duplicado no histórico enviado (${arquivos.join(', ')}). ` +
-          'Identidade do runner = nome completo: ambos aplicam uma única vez, em ordem lexical. ' +
-          'Rename BLOQUEADO até consulta read-only do schema_migrations de produção ' +
-          '(plano em scripts/migrations-identidade.ts e docs/auditoria/etapa-01-migration-forensics.md).',
-      });
-    } else {
-      achados.push({
-        id: 'MIGRATION_PREFIXO_DUPLICADO',
-        severidade: 'P0',
-        mensagem:
-          `Prefixo ${prefixo} duplicado por arquivos NÃO registrados como colisão histórica: ${arquivos.join(', ')}. ` +
-          'Escolha o próximo prefixo livre; nunca renomeie migration já enviada sem reconciliar schema_migrations.',
-      });
-    }
+    achados.push({
+      id: 'MIGRATION_PREFIXO_DUPLICADO',
+      severidade: 'P0',
+      mensagem:
+        `Prefixo ${prefixo} duplicado: ${arquivos.join(', ')}. ` +
+        'Escolha o próximo prefixo livre e reconcilie schema_migrations antes de renomear arquivo já enviado.',
+    });
   }
 
   return achados;

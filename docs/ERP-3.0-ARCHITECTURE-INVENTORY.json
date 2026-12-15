@@ -1,9 +1,9 @@
 {
-  "gerado_em": "2026-12-03T19:32:36.343Z",
+  "gerado_em": "2026-12-15T13:40:29.834Z",
   "fonte_de_verdade_do_schema": "db/schema.sql + db/migrations/*.sql (PostgreSQL); Prisma = bounded context do commerce",
   "migrations": {
-    "sql": 134,
-    "sql_com_conteudo": 134,
+    "sql": 144,
+    "sql_com_conteudo": 144,
     "prisma": 6
   },
   "tabelas": {
@@ -12,8 +12,8 @@
     "sem_empresa_id": 22,
     "fora_do_prisma": 232
   },
-  "indices": 686,
-  "constraints": 503,
+  "indices": 693,
+  "constraints": 533,
   "recursos": {
     "total": 199,
     "com_tabela": 199,
@@ -93,10 +93,10 @@
     "com_recurso": 112
   },
   "rotas": {
-    "total": 519,
+    "total": 520,
     "por_metodo": {
       "GET": 230,
-      "POST": 250,
+      "POST": 251,
       "PUT": 22,
       "DELETE": 14,
       "PATCH": 3
@@ -137,7 +137,7 @@
       {
         "modelo": "Usuario",
         "tabela": "usuarios",
-        "campos": 52,
+        "campos": 53,
         "temEmpresa": false,
         "temUsuarioTenancy": false
       },
@@ -215,17 +215,17 @@
   },
   "testes": {
     "server": {
-      "arquivos": 377,
-      "casos": 3010
+      "arquivos": 411,
+      "casos": 3162
     },
     "client": {
-      "arquivos": 133,
-      "casos": 1122
+      "arquivos": 136,
+      "casos": 1137
     },
-    "total": 4132
+    "total": 4299
   },
   "integracoes": {
-    "arquivos_modules": 129,
+    "arquivos_modules": 130,
     "arquivos_server_modules": 1
   },
   "achados": [
