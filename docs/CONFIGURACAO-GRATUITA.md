@@ -49,17 +49,42 @@ pg_restore --no-owner --no-privileges -d "postgresql://...neon.tech/neondb?sslmo
 Depois troque a `DATABASE_URL` na Render conforme o passo 4. A migração para as
 tabelas novas (cores, categorias, arquivos…) é automática.
 
-### Backup
+### Backup e recuperação
 
-O Neon mantém histórico (point-in-time restore) de **24 h** no plano gratuito.
-Para um backup mensal manual:
+**Não use o histórico PITR da Neon como única cópia.** A retenção depende do
+plano e da configuração do projeto. Na auditoria de produção de **04/12/2026**,
+o projeto BROBOND-ERP apresentou **6 horas** de retenção
+(`history_retention_seconds=21600`). Isso não cobre um backup mensal ou semanal.
+
+Mantenha um `pg_dump` **diário**, criptografado antes de sair do ambiente, em
+armazenamento externo à Neon. O banco de produção auditado usa PostgreSQL 18;
+use cliente `pg_dump` da mesma versão maior:
 
 ```bash
-pg_dump "$DATABASE_URL" -Fc -f brobond-$(date +%Y-%m-%d).dump
+ARQUIVO="brobond-$(date +%Y-%m-%d).dump"
+pg_dump "$DATABASE_URL" --format=custom --no-owner --no-acl --file "$ARQUIVO"
+gpg --symmetric --cipher-algo AES256 --output "$ARQUIVO.gpg" "$ARQUIVO"
+shred -u "$ARQUIVO"
 ```
 
-Guarde o arquivo no Google Drive / OneDrive. (Backup automático diário está
-previsto na Fase 6 do roteiro.)
+Guarde o arquivo `.dump.gpg` no Google Drive / OneDrive e mantenha a senha
+GPG separada do arquivo. Nunca envie dump em texto claro para armazenamento
+compartilhado. Faça um teste periódico de restauração em **banco separado**:
+
+```bash
+gpg --decrypt brobond-AAAA-MM-DD.dump.gpg > /tmp/brobond-restore.dump
+pg_restore --no-owner --no-acl --dbname="$RESTORE_DATABASE_URL" /tmp/brobond-restore.dump
+shred -u /tmp/brobond-restore.dump
+```
+
+O endpoint administrativo `GET /api/admin/backup` gera um backup SQL
+sanitizado para restauração funcional; ele não substitui o `pg_dump` completo,
+pois exclui credenciais, sessões, configurações livres e bytes das fotos.
+O endpoint está sendo ampliado para cobrir todas as tabelas de negócio e
+invalidar integrações/segredos no restore.
+
+**Importante:** nunca execute `pg_restore` apontando para o banco publicado
+como teste. Use uma base descartável e valide contagens, integridade e fluxos.
 
 ---
 
