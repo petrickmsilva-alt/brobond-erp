@@ -16,6 +16,7 @@ const endpoints: Record<string, string> = {
   atrasados: 'late-reviews',
   disputas: 'disputes',
   reconciliacao: 'reconciliation',
+  repasses: 'payouts',
   webhooks: 'webhooks',
 };
 const methods = [
@@ -65,6 +66,8 @@ const labels: Record<string, string> = {
   completed_at: 'Conclusão',
   failure_code: 'Falha',
   provider_transaction_id: 'Transação externa',
+  payout_reference: 'Referência do repasse',
+  settlement_date: 'Data de liquidação',
 };
 const moneyFields = [
   'amount',
@@ -85,6 +88,7 @@ const columns: Record<string, string[]> = {
   disputas: ['id', 'payment_intent_id', 'provider_reference', 'amount', 'status', 'created_at'],
   reconciliacao: ['id', 'payment_intent_id', 'provider', 'gross_amount', 'provider_fee', 'net_amount', 'status'],
   webhooks: ['id', 'provider', 'event_id', 'signature_ok', 'status', 'retry_count', 'received_at', 'processed_at'],
+  repasses: ['id', 'provider', 'payout_reference', 'settlement_date', 'net_amount', 'status'],
 };
 function value(key: string, v: unknown) {
   if (v == null) return '—';
@@ -228,6 +232,7 @@ export default function PaymentEnginePage() {
             ...f,
             environment: p.environment || 'teste',
             enabled: p.status !== 'DISABLED' && p.status !== 'NOT_CONFIGURED',
+            ...(code === 'PAGBANK' ? { debit_3ds_enabled: p.debit_3ds_enabled === true } : {}),
           }));
       }
     } catch (e) {
@@ -253,6 +258,11 @@ export default function PaymentEnginePage() {
         if (form.return_url) credentials.return_url = form.return_url;
         if (form.notification_url) credentials.notification_url = form.notification_url;
         if (form.capture_mode) credentials.capture_mode = form.capture_mode;
+        if (code === 'PAGBANK') {
+          if (form.edi_user) credentials.edi_user = form.edi_user;
+          if (form.edi_token) credentials.edi_token = form.edi_token;
+          credentials.debit_3ds_enabled = form.debit_3ds_enabled ? 'true' : 'false';
+        }
         await apiFetch(`/commerce/payments/providers/${code}`, {
           method: 'PUT',
           body: JSON.stringify({
@@ -391,7 +401,17 @@ export default function PaymentEnginePage() {
                           {select('capture_mode', 'Captura de cartão', ['automatic', 'manual'])}
                         </>
                       )}
-                      {code === 'PAGBANK' && input('notification_url', 'URL HTTPS de notificações')}
+                      {code === 'PAGBANK' && (
+                        <>
+                          {input('notification_url', 'URL HTTPS de notificações')}
+                          {checkbox('debit_3ds_enabled', 'Habilitar cartão de débito somente com autenticação 3DS')}
+                          {input('edi_user', 'EDI · ID do estabelecimento (deixe vazio para preservar)')}
+                          {input('edi_token', 'EDI · Token dedicado da API (deixe vazio para preservar)', 'password')}
+                          <p className="text-xs text-muted">
+                            O token EDI é diferente do Access Token PagBank e deve ser solicitado ao PagBank. O extrato EDI consulta dados financeiros reais, sem ambiente sandbox.
+                          </p>
+                        </>
+                      )}
                       <p className="text-xs text-muted">
                         Webhook: /api/gateway/webhooks/
                         {({ MERCADO_PAGO: 'mercadopago', PAGBANK: 'pagbank', STRIPE: 'stripe' } as Record<string, string>)[code || ''] ||
@@ -619,7 +639,7 @@ export default function PaymentEnginePage() {
               <RefreshCw size={16} />
               Atualizar
             </button>
-            {section === 'reconciliacao' && canManage && <Link className="btn-secondary" to="/commerce/pagamentos/repasses">Repasses e extrato</Link>}
+            {section === 'reconciliacao' && canManage && <><Link className="btn-secondary" to="/commerce/pagamentos/repasses">Repasses</Link><Link className="btn-secondary" to="/commerce/pagamentos/disputas">Disputas</Link></>}
             {section === 'regras' && canManage && (
               <Link className="btn-primary" to="/commerce/pagamentos/regras/novo">
                 Nova regra

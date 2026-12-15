@@ -1,6 +1,6 @@
 # DATA-INTEGRITY-REPORT — integridade e relacionamentos
 
-**Data:** 2026-11-07 · **Branch:** `architecture/fase-2-canonical-erp-data`
+**Snapshot revalidado:** 2026-12-15 · **Branch:** `architecture/fase-2-canonical-erp-data`
 **Método:** leitura de `db/schema.sql` + `db/migrations/*.sql` (cadeia lexica),
 cruzada com `server/src/resources.ts` e o inventário
 `docs/ERP-3.0-ARCHITECTURE-INVENTORY.json`.
@@ -11,14 +11,16 @@ cruzada com `server/src/resources.ts` e o inventário
 
 | Métrica | Valor | Fonte |
 |---|---|---|
-| Tabelas | 212 | inventário |
-| Tabelas com `empresa_id` | 192 | inventário |
-| Tabelas sem `empresa_id` (classificadas) | 20 | `tenant-tables.ts` |
-| Índices | 580 | inventário (após 0104) |
-| Constraints | 386 | inventário |
-| Migrations na cadeia | 104 | `db/migrations/*.sql` |
-| Recursos CRUD | 174 | inventário |
-| Cobertura de tenant | 89,7% | inventário |
+| Tabelas | 243 | inventário |
+| Tabelas com `empresa_id` | 221 | inventário |
+| Tabelas sem `empresa_id` (classificadas) | 22 | `tenant-tables.ts` |
+| Índices | 693 | inventário (após 0104) |
+| Constraints | 533 | inventário |
+| Migrations na cadeia | 144 | `db/migrations/*.sql` |
+| Recursos CRUD | 199 | inventário |
+| Cobertura de tenant | 89,9% | inventário |
+
+**Evidência atualizada:** docs/ERP-3.0-ARCHITECTURE-INVENTORY.json (gerado em 2026-12-15); 39 tabelas com empresa_id não possuem recurso CRUD genérico porque são operadas por endpoints especializados/infraestrutura, sem erro de coerência detectado.
 
 ## 2. Chaves e relacionamentos
 

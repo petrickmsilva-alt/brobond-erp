@@ -258,6 +258,8 @@ export default function FinanceiroPage() {
               <Coins className="h-4 w-4" />
               <span className="hidden sm:inline">Lançamentos</span>
             </Link>
+            <Link to="/financeiro/extrato" className="btn-secondary">Extrato</Link>
+            <Link to="/financeiro/periodos" className="btn-secondary">Períodos</Link>
             <Link to="/transferencias" className="btn-secondary" title="Mover dinheiro entre contas (Caixa → Banco Inter, Mercado Pago → Banco Inter)">
               <ArrowRightLeft className="h-4 w-4" />
               <span className="hidden sm:inline">Transferir</span>

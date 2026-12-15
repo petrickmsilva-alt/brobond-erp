@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import express from 'express';
 import request from 'supertest';
 process.env.NODE_ENV = 'test';
@@ -667,4 +668,329 @@ test('Stripe não captura nem cancela PaymentIntent de uma sessão com identidad
   await assert.rejects(() => stripe.capture(sc, 'cs-expected', 10000), (e: any) => e instanceof PaymentError && e.ambiguous);
   await assert.rejects(() => stripe.cancel(sc, 'cs-expected'), (e: any) => e instanceof PaymentError && e.ambiguous);
   assert.equal(writes, 0);
+});
+
+
+test('PagBank Payment Engine: advertises only configured methods and requires 3DS for debit', () => {
+  const provider = new PagBankProvider();
+  const base = {
+    empresaId: 1,
+    credentials: { access_token: 'pagbank-test-token', notification_url: 'https://hooks.example.test/pagbank', enabled_methods: 'PIX,CREDIT_CARD,DEBIT_CARD,BOLETO', debit_3ds_enabled: 'true' },
+    webhookSecret: 'webhook-secret',
+    environment: 'teste' as const,
+    operationKey: 'pagbank-method-test-001',
+  };
+  assert.deepEqual(provider.capabilities(base).map((c) => c.method).sort(), ['BOLETO', 'CREDIT_CARD', 'DEBIT_CARD', 'PIX']);
+  assert.equal(provider.capabilities({ ...base, credentials: { ...base.credentials, debit_3ds_enabled: 'false' } }).some((c) => c.method === 'DEBIT_CARD'), false);
+});
+
+test('PagBank Payment Engine: credit card uses PCI token and sends no raw card data', async () => {
+  const provider = new PagBankProvider();
+  const context = {
+    empresaId: 1,
+    credentials: { access_token: 'pagbank-test-token', notification_url: 'https://hooks.example.test/pagbank', enabled_methods: 'CREDIT_CARD' },
+    webhookSecret: 'webhook-secret', environment: 'teste' as const, operationKey: 'pagbank-card-test-001',
+  };
+  const originalFetch = globalThis.fetch;
+  let sent: Record<string, any> | null = null;
+  globalThis.fetch = (async (_url: any, init?: RequestInit) => {
+    sent = JSON.parse(String(init?.body || '{}'));
+    return new Response(JSON.stringify({ id: 'ORDE_CARD_TEST', charges: [{ id: 'CHAR_CARD_TEST', status: 'WAITING' }] }), { status: 201 });
+  }) as typeof fetch;
+  try {
+    const result = await provider.createPaymentIntent(context, {
+      amount: 10000, currency: 'BRL', method: 'CREDIT_CARD', reference: 'sale-card-001',
+      email: 'cliente@example.com', customerName: 'Cliente Teste', taxId: '12345678901',
+      installments: 3, token: 'CARD_tokenized_reference_123',
+    });
+    assert.equal(result.reference, 'ORDE_CARD_TEST');
+    assert.equal(result.status, 'PENDING');
+    assert.equal(sent?.charges?.[0]?.payment_method?.type, 'CREDIT_CARD');
+    assert.equal(sent?.charges?.[0]?.payment_method?.card?.id, 'CARD_tokenized_reference_123');
+    assert.equal(sent?.charges?.[0]?.payment_method?.installments, 3);
+    assert.equal(JSON.stringify(sent).includes('cvv'), false);
+    assert.equal(JSON.stringify(sent).includes('number'), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('PagBank Payment Engine: debit requires a 3DS authentication id and binds it to the charge', async () => {
+  const provider = new PagBankProvider();
+  const context = {
+    empresaId: 1,
+    credentials: { access_token: 'pagbank-test-token', notification_url: 'https://hooks.example.test/pagbank', enabled_methods: 'DEBIT_CARD', debit_3ds_enabled: 'true' },
+    webhookSecret: 'webhook-secret', environment: 'teste' as const, operationKey: 'pagbank-debit-test-001',
+  };
+  const base = {
+    amount: 5000, currency: 'BRL', method: 'DEBIT_CARD' as const, reference: 'sale-debit-001',
+    email: 'cliente@example.com', customerName: 'Cliente Teste', taxId: '12345678901',
+    installments: 1, token: 'CARD_debit_token_123',
+  };
+  await assert.rejects(() => provider.createPaymentIntent(context, base));
+  const originalFetch = globalThis.fetch;
+  let sent: Record<string, any> | null = null;
+  globalThis.fetch = (async (_url: any, init?: RequestInit) => {
+    sent = JSON.parse(String(init?.body || '{}'));
+    return new Response(JSON.stringify({ id: 'ORDE_DEBIT_TEST', charges: [{ id: 'CHAR_DEBIT_TEST', status: 'PAID' }] }), { status: 201 });
+  }) as typeof fetch;
+  try {
+    const result = await provider.createPaymentIntent(context, { ...base, authenticationId: 'AUTH_3DS_reference_123' });
+    assert.equal(result.status, 'PAID');
+    assert.equal(sent?.charges?.[0]?.payment_method?.type, 'DEBIT_CARD');
+    assert.equal(sent?.charges?.[0]?.payment_method?.authentication_method?.type, 'THREEDS');
+    assert.equal(sent?.charges?.[0]?.payment_method?.authentication_method?.id, 'AUTH_3DS_reference_123');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('PagBank Payment Engine: boleto sends holder address and returns official barcode/PDF URL', async () => {
+  const provider = new PagBankProvider();
+  const context = {
+    empresaId: 1,
+    credentials: { access_token: 'pagbank-test-token', notification_url: 'https://hooks.example.test/pagbank', enabled_methods: 'BOLETO' },
+    webhookSecret: 'webhook-secret', environment: 'teste' as const, operationKey: 'pagbank-boleto-test-001',
+  };
+  const dueDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+  const originalFetch = globalThis.fetch;
+  let sent: Record<string, any> | null = null;
+  globalThis.fetch = (async (_url: any, init?: RequestInit) => {
+    sent = JSON.parse(String(init?.body || '{}'));
+    return new Response(JSON.stringify({
+      id: 'ORDE_BOLETO_TEST',
+      charges: [{
+        id: 'CHAR_BOLETO_TEST', status: 'WAITING',
+        payment_method: { boleto: { id: 'BOL_TEST', formatted_barcode: '00190.00009 01234.567890 12345.678901 1 12340000010000', due_date: dueDate } },
+        links: [{ media: 'application/pdf', href: 'https://boleto.pagseguro.com.br/teste.pdf' }],
+      }],
+    }), { status: 201 });
+  }) as typeof fetch;
+  try {
+    const result = await provider.createPaymentIntent(context, {
+      amount: 10000, currency: 'BRL', method: 'BOLETO', reference: 'sale-boleto-001',
+      email: 'cliente@example.com', customerName: 'Cliente Teste', taxId: '12345678901',
+      installments: 1, boletoDueDate: dueDate,
+      customerAddress: { street: 'Rua Teste', number: '10', postalCode: '74000000', locality: 'Centro', city: 'Goiania', regionCode: 'GO', country: 'BRA' },
+    });
+    assert.equal(result.action?.type, 'BOLETO');
+    assert.equal(result.action?.code?.startsWith('00190.'), true);
+    assert.equal(result.action?.ticketUrl, 'https://boleto.pagseguro.com.br/teste.pdf');
+    assert.equal(sent?.charges?.[0]?.payment_method?.type, 'BOLETO');
+    assert.equal(sent?.charges?.[0]?.payment_method?.boleto?.holder?.address?.postal_code, '74000000');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('PagBank EDI: consumes all pages only with VALIDADO=true and Basic auth', async () => {
+  const { fetchPagBankEdiDay } = await import('../../modules/payments/application/pagbank-edi');
+  const context = {
+    empresaId: 1, credentials: { edi_user: '123456789', edi_token: 'edi-secret' },
+    webhookSecret: null, environment: 'producao' as const, operationKey: 'edi-test-001',
+  };
+  const calls: string[] = [];
+  const fetcher = (async (url: any, init?: RequestInit) => {
+    calls.push(String(url));
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Basic ' + Buffer.from('123456789:edi-secret').toString('base64'));
+    const pageNumber = new URL(String(url)).searchParams.get('pageNumber');
+    return new Response(JSON.stringify({
+      detalhes: [{ codigo: pageNumber }],
+      pagination: { totalPages: 2, totalElements: 2, page: Number(pageNumber) },
+    }), { status: 200, headers: { VALIDADO: 'TRUE', 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  const result = await fetchPagBankEdiDay(context, '2026-12-14', 'financial', fetcher);
+  assert.equal(result.validated, true);
+  assert.equal(result.details.length, 2);
+  assert.equal(calls.length, 2);
+  await assert.rejects(() => fetchPagBankEdiDay(context, '2026-12-14', 'financial', (async () =>
+    new Response(JSON.stringify({ detalhes: [], pagination: { totalPages: 1, totalElements: 0 } }), {
+      status: 200, headers: { VALIDADO: 'FALSE', 'content-type': 'application/json' },
+    })) as typeof fetch));
+});
+
+test('PagBank EDI: candidate builder groups cashout URs and rejects unsupported or unbalanced rows', async () => {
+  const { buildPagBankPayoutCandidates } = await import('../../modules/payments/application/pagbank-edi');
+  const financial = [
+    { codigo_ur: 'UR-1', tipo_evento: '01', codigo_transacao: 'TX-1', valor_original_transacao: 100, taxa_intermediacao: 5, tarifa_intermediacao: 1, taxa_parcela_vendedor: 0, taxa_antecipacao: 0, valor_liquido_transacao: 94 },
+    { codigo_ur: 'UR-2', tipo_evento: '1', codigo_transacao: 'TX-2', valor_original_transacao: 50, taxa_intermediacao: 2, tarifa_intermediacao: 1, taxa_parcela_vendedor: 0, taxa_antecipacao: 0, valor_liquido_transacao: 47 },
+  ];
+  const cashouts = [
+    { codigo_ur: 'UR-1', codigo_cashout: 'CASH-1', data_cashout: '2026-12-14', valor_cashout: 94 },
+    { codigo_ur: 'UR-2', codigo_cashout: 'CASH-1', data_cashout: '2026-12-14', valor_cashout: 47 },
+  ];
+  const reports = buildPagBankPayoutCandidates(financial, cashouts, '2026-12-14');
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].net_amount, 14100);
+  assert.equal((reports[0].transactions as any[]).length, 2);
+  assert.equal(buildPagBankPayoutCandidates([{ ...financial[0], taxa_antecipacao: 1 }], [cashouts[0]], '2026-12-14').length, 0);
+});
+
+test('PagBank Chargeback: validates PDF bounds and submits multipart evidence without persisting the document', async () => {
+  const provider = new PagBankProvider();
+  const context = {
+    empresaId: 1, credentials: { access_token: 'pagbank-test-token' },
+    webhookSecret: null, environment: 'teste' as const, operationKey: 'pagbank-chargeback-test-001',
+  };
+  const pdf = Buffer.from('%PDF-1.4\n/Type /Page\n%%EOF', 'latin1');
+  const originalFetch = globalThis.fetch;
+  let multipart = false;
+  globalThis.fetch = (async (_url: any, init?: RequestInit) => {
+    multipart = init?.body instanceof FormData;
+    return new Response(JSON.stringify({ id: 'CBK-1', status: 'SUBMITTED_ISSUER' }), { status: 201 });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(() => provider.submitChargebackEvidence(context, 'CBK-1', Buffer.from('not pdf')));
+    const result = await provider.submitChargebackEvidence(context, 'CBK-1', pdf);
+    assert.equal(multipart, true);
+    assert.equal(result.status, 'SUBMITTED_ISSUER');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test('PagBank 3DS bootstrap: creates a short-lived SDK session and card public key without exposing the seller token', async () => {
+  const provider = new PagBankProvider();
+  const context = {
+    empresaId: 1, credentials: { access_token: 'pagbank-test-token' },
+    webhookSecret: null, environment: 'teste' as const, operationKey: 'pagbank-3ds-bootstrap-001',
+  };
+  const originalFetch = globalThis.fetch;
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: any, init?: RequestInit) => {
+    urls.push(String(url));
+    if (String(url).includes('/checkout-sdk/sessions')) {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer pagbank-test-token');
+      return new Response(JSON.stringify({ id: 'SESSION_123456789', expires_in: 1800 }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ public_key: 'A'.repeat(128) }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const result = await provider.create3dsBootstrap(context);
+    assert.equal(result.session, 'SESSION_123456789');
+    assert.equal(result.publicKey.length, 128);
+    assert.equal(result.environment, 'SANDBOX');
+    assert.equal(result.expiresIn, 1800);
+    assert.equal(urls.length, 2);
+    assert.equal(urls.some((url) => url.includes('pagbank-test-token')), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test('PagBank Payment Engine: accepts only a public-key encrypted card cryptogram, never raw PAN/CVV', async () => {
+  const provider = new PagBankProvider();
+  const context = {
+    empresaId: 1,
+    credentials: { access_token: 'pagbank-test-token', notification_url: 'https://hooks.example.test/pagbank', enabled_methods: 'CREDIT_CARD' },
+    webhookSecret: 'webhook-secret', environment: 'teste' as const, operationKey: 'pagbank-encrypted-card-001',
+  };
+  const originalFetch = globalThis.fetch;
+  let sent: Record<string, any> | null = null;
+  globalThis.fetch = (async (_url: any, init?: RequestInit) => {
+    sent = JSON.parse(String(init?.body || '{}'));
+    return new Response(JSON.stringify({ id: 'ORDE_ENCRYPTED_TEST', charges: [{ id: 'CHAR_ENCRYPTED_TEST', status: 'WAITING', reference_id: 'sale-encrypted-001', payment_response: { reference: 'AUTHREF123' } }] }), { status: 201 });
+  }) as typeof fetch;
+  try {
+    const result = await provider.createPaymentIntent(context, {
+      amount: 10000, currency: 'BRL', method: 'CREDIT_CARD', reference: 'sale-encrypted-001',
+      email: 'cliente@example.com', customerName: 'Cliente Teste', taxId: '12345678901',
+      installments: 1, encryptedCard: 'A'.repeat(128),
+    });
+    assert.equal(sent?.charges?.[0]?.payment_method?.card?.encrypted, 'A'.repeat(128));
+    assert.equal(sent?.charges?.[0]?.payment_method?.card?.id, undefined);
+    assert.deepEqual(result.providerReferenceAliases, ['CHAR_ENCRYPTED_TEST', 'sale-encrypted-001', 'AUTHREF123']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('PagBank EDI references: candidate builder preserves alternate exact transaction identifiers for safe settlement matching', async () => {
+  const { buildPagBankPayoutCandidates } = await import('../../modules/payments/application/pagbank-edi');
+  const reports = buildPagBankPayoutCandidates([
+    { codigo_ur: 'UR-A', tipo_evento: '1', codigo_transacao: 'TX-A', tid: 'TID-A', nsu: 'NSU-A', valor_original_transacao: 100, taxa_intermediacao: 5, tarifa_intermediacao: 1, taxa_parcela_vendedor: 0, taxa_antecipacao: 0, valor_liquido_transacao: 94 },
+  ], [{ codigo_ur: 'UR-A', codigo_cashout: 'CASH-A', data_cashout: '2026-12-14', valor_cashout: 94 }], '2026-12-14');
+  assert.equal(reports.length, 1);
+  const line = (reports[0].transactions as any[])[0];
+  assert.deepEqual(line.provider_reference_candidates, ['TX-A', 'TID-A', 'NSU-A']);
+  const { normalizePayout } = await import('../../modules/payments/application/payouts');
+  const normalized = normalizePayout(reports[0]);
+  assert.deepEqual(normalized.report.transactions[0].provider_reference_candidates, ['TX-A', 'TID-A', 'NSU-A']);
+});
+
+
+test('Payout reconciliation: resolves EDI transaction aliases to exactly one tenant settlement', async () => {
+  const { settlementReferenceMap, resolveLineSettlement } = await import('../../modules/payments/application/payouts');
+  const settlements = [{
+    id: 41, provider_reference: 'ORDE_12345678',
+    evidence: { provider_reference_aliases: ['CHAR_12345678', 'TID-12345678', 'AUTH-12345678'] },
+  }] as any[];
+  const references = settlementReferenceMap(settlements);
+  const line = {
+    provider_reference: 'TX-12345678',
+    provider_reference_candidates: ['TX-12345678', 'TID-12345678', 'AUTH-12345678'],
+    gross_amount: 10000, provider_fee: 500, gateway_fee: 0, installment_fee: 0,
+    antifraud_fee: 0, refund_amount: 0, chargeback_amount: 0, net_amount: 9500,
+  };
+  assert.equal(resolveLineSettlement(line, references).id, 41);
+  const withUnrelatedCollision = settlementReferenceMap([
+    ...settlements,
+    { id: 42, provider_reference: 'ORDE_87654321', evidence: { provider_reference_aliases: ['TID-12345678'] } },
+  ] as any[]);
+  assert.equal(resolveLineSettlement({ ...line, provider_reference_candidates: ['AUTH-12345678'] }, withUnrelatedCollision).id, 41);
+  assert.throws(() => resolveLineSettlement({ ...line, provider_reference_candidates: ['TID-12345678'] }, withUnrelatedCollision));
+  assert.throws(() => resolveLineSettlement({ ...line, provider_reference_candidates: ['NO-MATCH-123'] }, references));
+});
+
+
+test('PagBank EDI: reconciles antecipated settlements with the explicit anticipation fee and net antecipation amount', async () => {
+  const { buildPagBankPayoutCandidates } = await import('../../modules/payments/application/pagbank-edi');
+  const reports = buildPagBankPayoutCandidates([
+    {
+      codigo_ur: 'UR-ANT', tipo_evento: '01', codigo_transacao: 'TX-ANT', tid: 'TID-ANT',
+      valor_original_transacao: 256, taxa_intermediacao: 12.77, tarifa_intermediacao: 0,
+      taxa_parcela_vendedor: 0, taxa_antecipacao: 9.70, valor_liquido_transacao: 243.23,
+      valor_liquido_antecipacao: 233.53,
+    },
+  ], [{ codigo_ur: 'UR-ANT', codigo_cashout: 'CASH-ANT', data_cashout: '2026-12-14', valor_cashout: 233.53 }], '2026-12-14');
+  assert.equal(reports.length, 1);
+  const { normalizePayout } = await import('../../modules/payments/application/payouts');
+  const normalized = normalizePayout(reports[0]);
+  const line = normalized.report.transactions[0];
+  assert.equal(line.anticipation_fee, 970);
+  assert.equal(line.net_amount, 23353);
+});
+
+
+test('PagBank Chargeback: rejects more than 18 pages even when page dictionaries are inside a FlateDecode object stream', async () => {
+  const provider = new PagBankProvider();
+  const context = {
+    empresaId: 1, credentials: { access_token: 'pagbank-test-token' },
+    webhookSecret: null, environment: 'teste' as const, operationKey: 'pagbank-pdf-pages-001',
+  };
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ id: 'CBK-2', status: 'SUBMITTED_ISSUER' }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const tooManyPages = Buffer.from('%PDF-1.4\n' + Array.from({ length: 19 }, () => '/Type /Page').join('\n') + '\n%%EOF', 'latin1');
+    await assert.rejects(() => provider.submitChargebackEvidence(context, 'CBK-2', tooManyPages));
+    const objects = Array.from({ length: 19 }, () => '<< /Type /Page /Parent 100 0 R >>');
+    let offset = 0;
+    const entries = objects.map((object, index) => { const entry = (index + 1) + ' ' + offset; offset += Buffer.byteLength(object + ' ', 'latin1'); return entry; });
+    const header = entries.join(' ') + ' ';
+    const body = objects.join(' ');
+    const compressed = deflateSync(Buffer.from(header + body, 'latin1'));
+    const prefix = Buffer.from('%PDF-1.7\n1 0 obj\n<< /Type /ObjStm /N 19 /First ' + Buffer.byteLength(header, 'latin1') + ' /Filter /FlateDecode /Length ' + compressed.length + ' >>\nstream\n', 'latin1');
+    const suffix = Buffer.from('\nendstream\nendobj\n%%EOF', 'latin1');
+    const tooManyCompressedPages = Buffer.concat([prefix, compressed, suffix]);
+    await assert.rejects(() => provider.submitChargebackEvidence(context, 'CBK-2', tooManyCompressedPages));
+    assert.equal(calls, 0, 'PDF com 19 páginas comprimidas é rejeitado antes da chamada externa');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

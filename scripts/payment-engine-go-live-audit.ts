@@ -105,7 +105,54 @@ probe(
     assert.ok(read('modules/payments/application/payouts.ts').includes('export async function importPayout'));
     assert.ok(read('db/migrations/0073_payment_payouts.sql').includes('payment_payout_bank_once_uq'));
   },
-  'Incremental refunds, persisted disputes and manual payout reports; automated provider ingestion remains absent'
+  'Incremental refunds, persisted disputes, provider-backed payout imports and tenant-scoped reconciliation'
+);
+probe(
+  'PagBank — card, debit 3DS and boleto',
+  () => {
+    const pagbank = read('modules/payments/providers/pagbank/index.ts');
+    assert.ok(pagbank.includes("'CREDIT_CARD'") && pagbank.includes("'DEBIT_CARD'") && pagbank.includes("'BOLETO'"));
+    assert.ok(pagbank.includes('create3dsBootstrap'));
+    assert.ok(pagbank.includes("authentication_method: { type: 'THREEDS'"));
+    assert.ok(pagbank.includes('encrypted: input.encryptedCard'));
+    assert.ok(pagbank.includes('formatted_barcode'));
+    assert.ok(api.includes("'/providers/PAGBANK/3ds/bootstrap'"));
+    const tests = read('server/test/payment-engine.test.ts');
+    for (const name of ['credit card uses PCI token', 'debit requires a 3DS authentication id', 'boleto sends holder address', 'public-key encrypted card cryptogram'])
+      assert.ok(tests.includes(name));
+  },
+  'PCI token/encrypted card, 3DS bootstrap and authenticated debit, boleto barcode/PDF and due-date validation'
+);
+probe(
+  'PagBank EDI — automatic payout ingestion',
+  () => {
+    const edi = read('modules/payments/application/pagbank-edi.ts');
+    const payouts = read('modules/payments/application/payouts.ts');
+    assert.ok(edi.includes("response.headers.get('VALIDADO')"));
+    assert.ok(edi.includes('buildPagBankPayoutCandidates'));
+    assert.ok(edi.includes('anticipation_fee'));
+    assert.ok(payouts.includes('settlementReferenceMap'));
+    assert.ok(payouts.includes('resolveLineSettlement'));
+    assert.ok(api.includes("'/providers/PAGBANK/edi/import'"));
+    assert.ok(read('client/src/pages/commerce/PaymentPayoutsPage.tsx').includes('Importar extrato EDI PagBank'));
+    assert.ok(read('server/test/payment-engine.test.ts').includes('reconciles antecipated settlements'));
+  },
+  'Paginated VALIDADO EDI, cashout grouping, fee breakdown, exact alternate-reference matching and idempotent import'
+);
+probe(
+  'PagBank chargeback evidence',
+  () => {
+    const pagbank = read('modules/payments/providers/pagbank/index.ts');
+    const disputes = read('modules/payments/application/disputes.ts');
+    assert.ok(pagbank.includes('submitChargebackEvidence'));
+    assert.ok(api.includes("'/disputes/:id/pagbank-submit'"));
+    assert.ok(api.includes("'/disputes/:id/pagbank-status'"));
+    assert.ok(api.includes('exigirReautenticacao(req)'));
+    assert.ok(disputes.includes('unresolvedSubmission'));
+    assert.ok(read('client/src/pages/commerce/PaymentDisputesPage.tsx').includes('Enviar defesa ao PagBank'));
+    assert.ok(read('server/test/payment-engine.test.ts').includes('validates PDF bounds'));
+  },
+  'Admin step-up, PDF limits, duplicate/ambiguous-send guard, provider status reconciliation and no document persistence'
 );
 probe(
   'ERP / Finance',
@@ -142,6 +189,8 @@ probe(
     assert.doesNotMatch(ui, /<(?:Dialog|Modal|Drawer|Sheet)\b/);
     assert.doesNotMatch(ui, /em breve|mock data|placeholder/i);
     assert.ok(read('client/src/App.tsx').includes('commerce/pagamentos/transacoes/:id'));
+    assert.ok(read('client/src/pages/commerce/PaymentPayoutsPage.tsx').includes('Importar extrato EDI PagBank'));
+    assert.ok(read('client/src/pages/commerce/PaymentDisputesPage.tsx').includes('Enviar defesa ao PagBank'));
   },
   'Dedicated routes, no business overlays, loading/error/empty states'
 );
@@ -153,6 +202,7 @@ probe(
       'server/test/pg/payment-engine.test.ts',
       'client/src/pages/commerce/PaymentEnginePage.test.tsx',
       'docs/architecture/payment-engine.md',
+      'modules/payments/application/pagbank-edi.ts',
     ])
       assert.ok(existsSync(f));
   },
@@ -183,7 +233,7 @@ console.log('PROVIDER_CONFIGURED: inspect enterprise account readiness via /api/
 console.log('EXTERNAL_HOMOLOGATION: NO — EXTERNAL CONFIGURATION PENDING');
 console.log('FULL_GO_LIVE: NO');
 console.log(
-  'SCOPE_GAPS: PagBank card/debit/boleto; automatic payout/fee statement ingestion; provider-specific dispute evidence submission.'
+  'SCOPE_GAPS: live PagBank credentials and external homologation; real card/3DS/boleto, EDI and chargeback end-to-end certification; database gate not executed in this run.'
 );
-console.log('Structural audit does not certify these unimplemented items or replace test/build/PG gates.');
+console.log('Structural audit does not certify live provider configuration, external homologation, production database readiness or replace full test/build/PG gates.');
 if (results.some((r) => r.status === 'FAIL')) process.exitCode = 1;

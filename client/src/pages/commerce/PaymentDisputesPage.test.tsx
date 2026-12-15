@@ -22,8 +22,22 @@ describe('Disputas de pagamentos — fluxos sem modal', () => {
     const { container } = page('/commerce/pagamentos/disputas');
     expect(await screen.findByText('trans-1')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Detalhes' })).toHaveAttribute('href', '/commerce/pagamentos/disputas/7');
-    expect(screen.getByText(/não envia evidências nem consulta/)).toBeInTheDocument();
+    expect(screen.getByText(/Para chargebacks PagBank, a defesa em PDF e a consulta do status externo estão disponíveis no detalhe da disputa/)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Integração de chargeback PagBank' })).not.toBeInTheDocument();
     expect(container.querySelector('[role="dialog"],dialog,[aria-modal]')).toBeNull();
+  });
+  it('exige confirmação explícita antes de registrar perda financeira consultada no PagBank', async () => {
+    api.mockImplementation(async (path, opts) => {
+      if (String(path).endsWith('/pagbank-status/confirm')) return { local_status: 'LOST' };
+      if (String(path).endsWith('/pagbank-status')) return { provider: 'PAGBANK', external_status: 'LOST', local_status: 'DISPUTE_OPENED', proposed_local_status: 'LOST', requires_financial_confirmation: true, financial_effect: 'CHARGEBACK_EXPENSE' };
+      return detail;
+    });
+    page('/commerce/pagamentos/disputas/7');
+    fireEvent.click(await screen.findByRole('button', { name: 'Consultar status no PagBank' }));
+    const confirm = await screen.findByRole('button', { name: 'Confirmar perda e lançar despesa' });
+    expect(confirm).toBeInTheDocument();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(api).toHaveBeenCalledWith('/commerce/payments/disputes/7/pagbank-status/confirm', { method: 'POST' }));
   });
   it('distingue valor desconhecido e valor legado não comprovado', async () => {
     api.mockResolvedValue({ ...detail, dispute: { ...d, amount: null, amount_source: 'UNKNOWN', origin: 'ENGINE' } });
@@ -54,6 +68,25 @@ describe('Disputas de pagamentos — fluxos sem modal', () => {
     expect(await screen.findByRole('heading', { name: 'Entrega confirmada' })).toBeInTheDocument();
     expect(screen.getByText('Comprovante interno')).toBeInTheDocument();
     expect(api.mock.calls.filter(([path, opts]) => path.startsWith('/commerce/payments/disputes/7?') && !opts?.method).length).toBeGreaterThanOrEqual(2);
+  });
+  it('reautentica antes do envio e transmite o PDF bruto, sem base64', async () => {
+    const providerDetail = { ...detail, dispute: { ...d, status: 'EVIDENCE_REQUIRED' }, provider_submission: 'EVIDENCE_REQUIRED' };
+    api.mockImplementation(async (path, opts) => {
+      if (path === '/auth/reautenticar') return { ok: true };
+      if (String(path).endsWith('/pagbank-submit')) return { ok: true };
+      return providerDetail;
+    });
+    page('/commerce/pagamentos/disputas/7');
+    fireEvent.change(await screen.findByLabelText('Confirme sua senha'), { target: { value: 'senha-forte' } });
+    const pdf = new File(['%PDF-1.4\\n%%EOF'], 'defesa.pdf', { type: 'application/pdf' });
+    fireEvent.change(screen.getByLabelText(/Defesa em PDF/), { target: { files: [pdf] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar defesa ao PagBank' }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith('/auth/reautenticar', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ senha: 'senha-forte' }),
+    })));
+    const upload = api.mock.calls.find(([path]) => String(path).endsWith('/pagbank-submit'));
+    expect(upload?.[1]?.headers).toMatchObject({ 'Content-Type': 'application/pdf' });
+    expect(upload?.[1]?.body).toBe(pdf);
   });
   it('exige confirmação explícita para desfecho externo declarado', async () => {
     api.mockImplementation(async (_path, opts) => opts?.method === 'POST' ? {} : detail);

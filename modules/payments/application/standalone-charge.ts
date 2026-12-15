@@ -78,6 +78,13 @@ export type CobrancaAvulsaParams = {
   payerDocumento?: string | null;
   payerNome?: string | null;
   token?: string | null;
+  encryptedCard?: string | null;
+  authenticationId?: string | null;
+  boletoDueDate?: string | null;
+  customerAddress?: {
+    street: string; number: string; postalCode: string; locality: string;
+    city: string; regionCode: string; country?: string; complement?: string;
+  } | null;
   idempotencyKey: string;
 };
 
@@ -109,6 +116,10 @@ export async function criarCobrancaAvulsaEngine(
     token: params.token || undefined,
     installments: params.parcelas || 1,
     expiresAt: params.expiraEm || undefined,
+    encryptedCard: params.encryptedCard || undefined,
+    authenticationId: params.authenticationId || undefined,
+    boletoDueDate: params.boletoDueDate || undefined,
+    customerAddress: params.customerAddress ? { ...params.customerAddress, country: params.customerAddress.country || 'BRA' } : undefined,
   });
 
   const reference = String(result.reference || '').trim();
@@ -121,7 +132,7 @@ export async function criarCobrancaAvulsaEngine(
     qr_code: pix?.code ?? null,
     copia_cola: pix?.code ?? null,
     qr_code_base64: pix?.qrCodeBase64 ?? null,
-    ticket_url: pix?.ticketUrl ?? null,
+    ticket_url: result.action?.ticketUrl ?? null,
     linha_digitavel: result.action?.type === 'BOLETO' ? result.action.code ?? null : null,
     nosso_numero: result.action?.nossoNumero ?? null,
     bruto: null,

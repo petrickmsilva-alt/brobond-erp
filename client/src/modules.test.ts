@@ -100,6 +100,11 @@ const ROTAS_CANONICAS_ESPERADAS: Record<string, string> = {
   campanhas: '/campanhas',
   config: '/config',
   ajuda: '/ajuda',
+  feriados: '/feriados',
+  'condicoes-pagamento': '/condicoes-pagamento',
+  'politica-descontos-cumulativos': '/politicas/descontos-cumulativos',
+  'politica-preco-minimo': '/politicas/preco-minimo',
+  'commerce-configuracoes': '/commerce/configuracoes',
 };
 
 describe('ERP-UX-03 — Árvore Master e preservação das funções/rotas', () => {
@@ -136,11 +141,13 @@ describe('ERP-UX-03 — Árvore Master e preservação das funções/rotas', () 
     // + 1 do OPERATIONAL CONTROL PLANE + REMOTE MCP — Controle Operacional
     //   (/operacional), página própria de solicitações/aprovações/execuções.
     // + 1 da Importação Universal para migração de dados (Administração → Governança).
-    expect(MODULES).toHaveLength(153);
+    // + 5 módulos incorporados à árvore canônica: calendário produtivo,
+    //   condições de pagamento, duas políticas comerciais e configuração da loja.
+    expect(MODULES).toHaveLength(158);
     const ids = MODULES.map((m) => m.id);
     const paths = MODULES.map((m) => m.path);
-    expect(new Set(ids).size).toBe(153);
-    expect(new Set(paths).size).toBe(153);
+    expect(new Set(ids).size).toBe(158);
+    expect(new Set(paths).size).toBe(158);
 
     for (const [id, pathEsperado] of Object.entries(ROTAS_CANONICAS_ESPERADAS)) {
       const mod = MODULES.find((m) => m.id === id);
@@ -169,10 +176,10 @@ describe('ERP-UX-03 — Árvore Master e preservação das funções/rotas', () 
     }
   });
 
-  it('separa ERP CORE (130), Commerce (17), Creators (4) e Utilidades Globais (2)', () => {
-    expect(MODULES.filter((m) => m.space === 'erp')).toHaveLength(130);
-    // 4 conectores de canal + 10 módulos do BROBOND COMMERCE OS
-    expect(MODULES.filter((m) => m.space === 'commerce')).toHaveLength(17);
+  it('separa ERP CORE (134), Commerce (18), Creators (4) e Utilidades Globais (2)', () => {
+    expect(MODULES.filter((m) => m.space === 'erp')).toHaveLength(134);
+    // 4 conectores de canal + 10 módulos do BROBOND COMMERCE OS + configuração da loja.
+    expect(MODULES.filter((m) => m.space === 'commerce')).toHaveLength(18);
     expect(MODULES.filter((m) => m.space === 'creators')).toHaveLength(4);
     expect(MODULES.filter((m) => m.space === 'utilidades')).toHaveLength(2);
   });
@@ -245,6 +252,8 @@ describe('ERP-UX-03 — Árvore Master e preservação das funções/rotas', () 
       'crm-origens',
       'crm-campanhas',
       'metas',
+      'politica-descontos-cumulativos',
+      'politica-preco-minimo',
       'pdv',
       'pdv-caixas',
       'expedicao',
@@ -303,6 +312,7 @@ describe('ERP-UX-03 — Árvore Master e preservação das funções/rotas', () 
       // PRODUÇÃO 3.0 — recursos produtivos e capacidade/MRP
       'producao-recursos',
       'producao-capacidade',
+      'feriados',
       'ordens',
       'terceiros-operacionais',
       'fichas',
@@ -334,6 +344,7 @@ describe('ERP-UX-03 — Árvore Master e preservação das funções/rotas', () 
       'categorias-financeiras',
       'centros-custo',
       'recorrencias-financeiras',
+      'condicoes-pagamento',
     ]);
     expect(porArea('Fiscal')).toEqual([
       'documentos-fiscais',
@@ -363,6 +374,7 @@ describe('ERP-UX-03 — Árvore Master e preservação das funções/rotas', () 
       'conector-mercadolivre',
       'conector-nuvemshop',
       'conector-instagram',
+      'commerce-configuracoes',
       'commerce-fila',
       'commerce-omnichannel',
       'commerce-notificacoes',
@@ -518,7 +530,7 @@ describe('visibleModules', () => {
     expect(porGrupo('Pedidos')).toEqual(['commerce-pedidos']);
     expect(porGrupo('Fulfillment')).toEqual(['commerce-delivery']);
     expect(porGrupo('Pagamentos')).toEqual(['commerce-pagamentos', 'commerce-providers', 'conector-mercadopago']);
-    expect(porGrupo('Canais')).toEqual(['conector-mercadolivre', 'conector-nuvemshop', 'conector-instagram']);
+    expect(porGrupo('Canais')).toEqual(['conector-mercadolivre', 'conector-nuvemshop', 'conector-instagram', 'commerce-configuracoes']);
     expect(porGrupo('Integrações')).toEqual(['commerce-fila', 'commerce-omnichannel', 'commerce-notificacoes']);
     expect(porGrupo('Inteligência')).toEqual(['commerce-trends']);
     // Mercado Pago saiu de Canais e vive em Pagamentos/Providers, com a rota preservada.
@@ -533,6 +545,7 @@ describe('visibleModules', () => {
       '/commerce/produtos', '/commerce/publicacoes', '/commerce/promocoes', '/commerce/cupons',
       '/commerce/pedidos', '/commerce/delivery', '/commerce/fila', '/commerce/trends',
       '/conectores/mercado-pago', '/conectores/mercado-livre', '/conectores/nuvemshop', '/conectores/instagram',
+      '/feriados', '/condicoes-pagamento', '/politicas/descontos-cumulativos', '/politicas/preco-minimo', '/commerce/configuracoes',
     ]) expect(caminhos, rota).toContain(rota);
     // Sem duplicata de caminho no menu Commerce e sem rota "Em breve".
     expect(new Set(commerce.map((m) => m.path)).size).toBe(commerce.length);

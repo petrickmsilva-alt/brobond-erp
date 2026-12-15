@@ -12,9 +12,10 @@ type Dispute = { id: number; payment_intent_id: number; provider_reference: stri
 type Evidence = { id: number; kind: string; description: string; content: string; created_at: string };
 type Event = { id: number; kind: string; from_status: string | null; to_status: string; note: string | null; external_reference: string | null; created_at: string };
 type Detail = { dispute: Dispute; evidence: Page<Evidence>; events: Page<Event>; provider_submission: string; source: string };
+type ProviderStatus = { external_status: string; local_status: string; proposed_local_status?: string; requires_financial_confirmation?: boolean; financial_effect?: string };
 const BASE = '/commerce/pagamentos/disputas';
 const disputeAmount = (row: Dispute) => row.amount == null ? 'não informado' : `${grana(Number(row.amount) / 100)}${row.amount_source === 'LEGACY_UNVERIFIED' ? ' (legado sem comprovação)' : row.amount_source === 'MANUAL_REPORTED' ? ' (informado manualmente)' : ''}`;
-const names: Record<string, string> = { DISPUTE_OPENED: 'Aberta', UNDER_REVIEW: 'Em análise', EVIDENCE_REQUIRED: 'Evidências solicitadas', EVIDENCE_SUBMITTED: 'Envio externo registrado', WON: 'Ganha', LOST: 'Perdida', CLOSED: 'Encerrada' };
+const names: Record<string, string> = { DISPUTE_OPENED: 'Aberta', UNDER_REVIEW: 'Em análise', EVIDENCE_REQUIRED: 'Evidências solicitadas', EVIDENCE_SUBMITTED: 'Envio externo registrado', SUBMISSION_PENDING: 'Envio ao PagBank pendente', SUBMISSION_UNCERTAIN: 'Confirmação externa incerta', WON: 'Ganha', LOST: 'Perdida', CLOSED: 'Encerrada' };
 const edges: Record<string, string[]> = {
   DISPUTE_OPENED: ['UNDER_REVIEW', 'EVIDENCE_REQUIRED', 'EVIDENCE_SUBMITTED', 'WON', 'LOST', 'CLOSED'],
   UNDER_REVIEW: ['EVIDENCE_REQUIRED', 'EVIDENCE_SUBMITTED', 'WON', 'LOST', 'CLOSED'],
@@ -36,6 +37,7 @@ export default function PaymentDisputesPage() {
   const [amount, setAmount] = useState(''); const [reason, setReason] = useState(''); const [due, setDue] = useState('');
   const [kind, setKind] = useState('NOTE'); const [description, setDescription] = useState(''); const [content, setContent] = useState('');
   const [target, setTarget] = useState(''); const [note, setNote] = useState(''); const [externalRef, setExternalRef] = useState(''); const [confirmed, setConfirmed] = useState(false);
+  const [providerPdf, setProviderPdf] = useState<File | null>(null); const [providerBusy, setProviderBusy] = useState(false); const [reauthPassword, setReauthPassword] = useState(''); const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
   const keyFor = useIdempotencyKey();
   useEffect(() => {
     if (!canManage || creating) return;
@@ -47,6 +49,50 @@ export default function PaymentDisputesPage() {
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [id, pathname, creating, canManage, listPage, evidencePage, eventsPage]);
+  async function refreshDispute() {
+    if (!id) return;
+    const fresh = await apiFetch<Detail>(`/commerce/payments/disputes/${id}?evidence_page=${evidencePage}&events_page=${eventsPage}`);
+    setDetail(fresh);
+  }
+  async function submitPagBankEvidence() {
+    if (!id || !providerPdf) return;
+    if ((providerPdf.type && providerPdf.type !== 'application/pdf' && !providerPdf.name.toLowerCase().endsWith('.pdf')) || providerPdf.size > 4 * 1024 * 1024) {
+      setError('Selecione um PDF válido de até 4 MB.');
+      return;
+    }
+    setProviderBusy(true); setError('');
+    try {
+      if (!reauthPassword) throw new Error('Confirme sua senha para autorizar o envio da defesa.');
+      await apiFetch('/auth/reautenticar', { method: 'POST', body: JSON.stringify({ senha: reauthPassword }) });
+      await apiFetch('/commerce/payments/disputes/' + id + '/pagbank-submit', {
+        method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID(), 'Content-Type': 'application/pdf' },
+        body: providerPdf,
+      });
+      setProviderPdf(null); setReauthPassword('');
+      await refreshDispute();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar a defesa ao PagBank.'); }
+    finally { setProviderBusy(false); }
+  }
+  async function syncPagBankStatus() {
+    if (!id) return;
+    setProviderBusy(true); setError('');
+    try {
+      const status = await apiFetch<ProviderStatus>('/commerce/payments/disputes/' + id + '/pagbank-status');
+      setProviderStatus(status);
+      await refreshDispute();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao consultar o PagBank.'); }
+    finally { setProviderBusy(false); }
+  }
+  async function confirmPagBankOutcome() {
+    if (!id || !providerStatus?.requires_financial_confirmation) return;
+    setProviderBusy(true); setError('');
+    try {
+      await apiFetch('/commerce/payments/disputes/' + id + '/pagbank-status/confirm', { method: 'POST' });
+      setProviderStatus(null);
+      await refreshDispute();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao confirmar o desfecho do PagBank.'); }
+    finally { setProviderBusy(false); }
+  }
   async function submit(event: FormEvent) {
     event.preventDefault(); setError(''); setBusy(true);
     try {
@@ -73,7 +119,7 @@ export default function PaymentDisputesPage() {
     <PageHeader title={creating ? 'Registrar disputa' : id ? `Disputa #${id}` : 'Disputas e chargebacks'} description="Registros internos vinculados a pagamentos existentes." />
     <PaymentNavigation />
     <Link className="text-sm text-blue-700 hover:underline" to={id && !detailView ? `${BASE}/${id}` : id || creating ? BASE : '/commerce/pagamentos'}>← Voltar</Link>
-    <Alert tone="blue">O sistema não envia evidências nem consulta o desfecho no provedor. Registros externos são declarações manuais; bloqueiam conciliação automática, mas não alteram pagamentos ou caixa.</Alert>
+    <Alert tone="blue">Para chargebacks PagBank, a defesa em PDF e a consulta do status externo estão disponíveis no detalhe da disputa. Outros provedores continuam com registro manual; nenhuma dessas ações movimenta caixa.</Alert>
     {error && <Alert tone="red">{error}</Alert>}
     {loading && !creating && <Spinner label="Carregando disputas…" />}
     {creating && <form className="space-y-4 rounded-xl border border-line bg-surface p-4" onSubmit={submit}>
@@ -102,6 +148,36 @@ export default function PaymentDisputesPage() {
         <p>Motivo: {detail.dispute.reason || 'não informado'}</p>
         {detailView && <div className="flex flex-wrap gap-2">{!terminal && <Link className="btn-primary" to={`${BASE}/${id}/evidencias/nova`}>Registrar evidência</Link>}{(edges[detail.dispute.status] || []).length > 0 && <Link className="btn-secondary" to={`${BASE}/${id}/alterar`}>Alterar situação</Link>}</div>}
       </section>
+      {detailView && detail.dispute.provider === 'PAGBANK' && user?.perfil === 'admin' && (
+        <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
+          <h2 className="font-semibold">Integração de chargeback PagBank</h2>
+          <p className="text-sm text-muted">Estado da integração: {detail.provider_submission}. O PDF é transmitido diretamente ao PagBank, sem ser armazenado no ERP. Se a resposta ficar incerta, consulte o estado externo antes de qualquer novo envio.</p>
+          <button type="button" className="btn-secondary" disabled={providerBusy} onClick={() => void syncPagBankStatus()}>
+            {providerBusy ? 'Consultando…' : 'Consultar status no PagBank'}
+          </button>
+          {providerStatus?.requires_financial_confirmation && (
+            <div role="status" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">
+              <p>O PagBank informou o desfecho <strong>{providerStatus.proposed_local_status}</strong>. {providerStatus.proposed_local_status === 'LOST' ? 'A confirmação lançará a despesa de chargeback e atualizará a conciliação financeira.' : 'A confirmação registrará a vitória e encerrará a revisão financeira.'}</p>
+              <button type="button" className="btn-primary" disabled={providerBusy} onClick={() => void confirmPagBankOutcome()}>
+                {providerBusy ? 'Confirmando…' : providerStatus.proposed_local_status === 'LOST' ? 'Confirmar perda e lançar despesa' : 'Confirmar vitória da disputa'}
+              </button>
+            </div>
+          )}
+          {['DISPUTE_OPENED', 'UNDER_REVIEW', 'EVIDENCE_REQUIRED'].includes(detail.dispute.status) && !['SUBMISSION_PENDING', 'SUBMISSION_UNCERTAIN'].includes(detail.provider_submission) && (
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="text-sm">Confirme sua senha
+                <input className="input mt-1 block" type="password" autoComplete="current-password" value={reauthPassword} onChange={(e) => setReauthPassword(e.target.value)} />
+              </label>
+              <label className="text-sm">Defesa em PDF (máximo 4 MB)
+                <input className="input mt-1 block" type="file" accept="application/pdf,.pdf" onChange={(e) => setProviderPdf(e.target.files?.[0] || null)} />
+              </label>
+              <button type="button" className="btn-primary" disabled={providerBusy || !providerPdf || !reauthPassword} onClick={() => void submitPagBankEvidence()}>
+                {providerBusy ? 'Enviando…' : 'Enviar defesa ao PagBank'}
+              </button>
+            </div>
+          )}
+        </section>
+      )}
       {addingEvidence && <form onSubmit={submit} className="space-y-4 rounded-xl border border-line bg-surface p-4">
         <h2 className="font-semibold">Registrar evidência interna</h2><p className="text-sm text-muted">Não inclua dados de cartão, senhas ou credenciais. Referência documental é um identificador; não envia nem hospeda arquivos.</p>
         <label className="block">Tipo<select className="input mt-1" value={kind} onChange={(e) => setKind(e.target.value)}><option value="NOTE">Nota textual</option><option value="DOCUMENT_REFERENCE">Referência de documento</option></select></label>

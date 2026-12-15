@@ -88,13 +88,17 @@ export async function disputeDetail(req: Request, res: Response) {
   const { empresaId } = actorOf(req);
   const s = getStore(); const disputeId = id(req.params.id);
   const row = await dispute(empresaId, disputeId);
-  const [evidence, events] = await Promise.all([
+  const [evidence, events, pendingSubmission, uncertainSubmission] = await Promise.all([
     s.list(R_DISPUTE_EVIDENCE, { page: page(req.query.evidence_page), pageSize: 25, filter: { empresa_id: empresaId, dispute_id: disputeId }, sort: 'id', dir: 'desc' }),
     s.list(R_DISPUTE_EVENTS, { page: page(req.query.events_page), pageSize: 25, filter: { empresa_id: empresaId, dispute_id: disputeId }, sort: 'id', dir: 'desc' }),
+    s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_PENDING' }),
+    s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_UNCERTAIN' }),
   ]);
+  const unresolvedSubmission = pendingSubmission || uncertainSubmission;
   noCache(res);
   res.json({ dispute: row, evidence: { ...evidence, rows: evidence.rows.map(clean) }, events: { ...events, rows: events.rows.map(clean) },
-    provider_submission: 'NAO_SUPORTADO', source: 'Registro interno; informações manuais não são verificadas no provedor.' });
+    provider_submission: row.provider === 'PAGBANK' ? String(unresolvedSubmission?.to_status || 'PAGBANK_API') : 'MANUAL_ONLY',
+    source: row.provider === 'PAGBANK' ? 'Consulta e envio de PDF disponíveis pela API PagBank.' : 'Registro interno; informações manuais não são verificadas no provedor.' });
 }
 
 export async function registerDispute(req: Request, res: Response) {
@@ -244,6 +248,15 @@ export async function transitionDispute(req: Request, res: Response) {
       const changed = await s.tryUpdateIf(R_DISPUTES, disputeId, { empresa_id: empresaId, status: row.status, version: row.version ?? null },
         { status: target, version: b.expected_version + 1, resolved_at: ['WON', 'LOST', 'CLOSED'].includes(target) ? now : null, updated_at: now }, tx);
       if (!changed) throw new HttpError(409, 'Disputa mudou durante a operação; atualize e tente novamente.');
+      if (['WON', 'LOST'].includes(target)) {
+        const [pendingEvents, uncertainEvents] = await Promise.all([
+          s.list(R_DISPUTE_EVENTS, { page: 1, pageSize: 100, filter: { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_PENDING' } }, tx),
+          s.list(R_DISPUTE_EVENTS, { page: 1, pageSize: 100, filter: { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_UNCERTAIN' } }, tx),
+        ]);
+        for (const event of [...pendingEvents.rows, ...uncertainEvents.rows]) await s.update(R_DISPUTE_EVENTS, Number(event.id), {
+          to_status: target, note: 'Desfecho financeiro confirmado; tentativa de envio externo encerrada.'
+        }, tx);
+      }
       await s.insert(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, kind: 'TRANSITION', from_status: row.status,
         to_status: target, note, external_reference: externalReference, idempotency_key: operationKey, request_hash: requestHash,
         created_by: actor.id, created_at: now }, tx);

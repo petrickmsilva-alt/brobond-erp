@@ -45,6 +45,13 @@ function acaoPersistivel(action: PaymentResult['action'] | undefined): Record<st
   const pix = normalizarInstrumentosPix(action);
   return { type: 'PIX', ...pix };
 }
+function referenciasAlternativasPersistiveis(values: unknown): string[] {
+  if (!Array.isArray(values)) return [];
+  return [...new Set(values.filter((value): value is string =>
+    typeof value === 'string' && value.trim().length >= 3 && value.trim().length <= 160 &&
+    !Array.from(value).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+  ).map((value) => value.trim()))].slice(0, 20);
+}
 const requireKey = (key: string) => {
   if (!/^[\w:.-]{8,120}$/.test(key)) throw new HttpError(400, 'Chave de idempotência inválida.');
   return key;
@@ -86,7 +93,10 @@ export class PaymentOrchestrator {
     if (!r) throw new HttpError(404, 'Pagamento não encontrado.');
     return r;
   }
-  async createForOrder(empresaId: number, orderId: number, method: PaymentMethod, key: string, customer: { taxId?: string } = {}) {
+  async createForOrder(empresaId: number, orderId: number, method: PaymentMethod, key: string, customer: {
+    taxId?: string; token?: string; encryptedCard?: string; authenticationId?: string;
+    installments?: number; boletoDueDate?: string; customerAddress?: PaymentInput['customerAddress'];
+  } = {}) {
     requireKey(key);
     if (!METHODS.includes(method)) throw new HttpError(400, 'Método inválido.');
     const s = getStore();
@@ -166,7 +176,7 @@ export class PaymentOrchestrator {
       currency: i.currency,
       country: 'BR',
       channel: i.channel,
-      installments: 1,
+      installments: method === 'CREDIT_CARD' ? Number(customer.installments || 1) : 1,
     });
     if (!routes.length) {
       await updatePendingIntent({ status: 'FAILED', updated_at: now() });
@@ -176,6 +186,22 @@ export class PaymentOrchestrator {
     for (let n = 0; n < routes.length; n++) {
       const route = routes[n];
       if (n > 0 && route.conditions.fallback !== true) break;
+      if (route.capability.requiredCustomerFields.includes('tax_id') && !customer.taxId) {
+        await updatePendingIntent({ status: 'FAILED', updated_at: now() });
+        throw new HttpError(400, 'CPF/CNPJ obrigatório para este provedor e método de pagamento.');
+      }
+      if (route.provider.code === 'PAGBANK' && method === 'CREDIT_CARD' && !customer.token && !customer.encryptedCard) {
+        await updatePendingIntent({ status: 'FAILED', updated_at: now() });
+        throw new HttpError(400, 'Cartão PagBank exige token PCI ou cartão criptografado pela chave pública.');
+      }
+      if (route.provider.code === 'PAGBANK' && method === 'DEBIT_CARD' && (!customer.authenticationId || (!customer.token && !customer.encryptedCard))) {
+        await updatePendingIntent({ status: 'FAILED', updated_at: now() });
+        throw new HttpError(400, 'Débito PagBank exige cartão tokenizado/criptografado e autenticação 3DS concluída.');
+      }
+      if (route.provider.code === 'PAGBANK' && method === 'BOLETO' && !customer.customerAddress) {
+        await updatePendingIntent({ status: 'FAILED', updated_at: now() });
+        throw new HttpError(400, 'Boleto PagBank exige endereço completo do pagador.');
+      }
       const operationKey = hash(`${empresaId}:create:${i.id}:${n}:${route.provider.code}`);
       const attempt = await s.insert(R_ATTEMPTS, {
         empresa_id: empresaId,
@@ -204,7 +230,12 @@ export class PaymentOrchestrator {
           // PIX via Orders API exige identification do pagador; o CPF já foi
           // validado e normalizado no servidor pelo checkout (nunca browser).
           taxId: route.capability.requiredCustomerFields.includes('tax_id') || method === 'PIX' ? customer.taxId : undefined,
-          installments: 1,
+          installments: method === 'CREDIT_CARD' ? Math.max(1, Math.min(12, Number(customer.installments || 1))) : 1,
+          token: customer.token,
+          encryptedCard: customer.encryptedCard,
+          authenticationId: customer.authenticationId,
+          boletoDueDate: customer.boletoDueDate,
+          customerAddress: customer.customerAddress,
           expiresAt: claim.order.expira_em ? new Date(claim.order.expira_em).toISOString() : undefined,
         };
         await s.update(R_ATTEMPTS, Number(attempt.id), { request_cifradas: cifrarSegredo(JSON.stringify(input)) });
@@ -220,7 +251,8 @@ export class PaymentOrchestrator {
           await s.update(R_ATTEMPTS, Number(attempt.id), {
             provider_transaction_id: returnedReference,
             status: 'PENDING',
-            safe_reference: { ...attempt.safe_reference, action: acaoPersistivel(result?.action) },
+            safe_reference: { ...attempt.safe_reference, action: acaoPersistivel(result?.action),
+              provider_reference_aliases: referenciasAlternativasPersistiveis(result?.providerReferenceAliases) },
           });
         // Validate the provider contract before bridging or returning success.
         // A PIX payment needs a provider reference and at least ONE valid
@@ -352,6 +384,12 @@ export class PaymentOrchestrator {
       );
       const a = attempts.rows[0];
       if (!a) throw new HttpError(409, 'Referência não pertence à intenção.');
+      const safeReference = a.safe_reference && typeof a.safe_reference === 'object' && !Array.isArray(a.safe_reference)
+        ? a.safe_reference as Record<string, unknown> : {};
+      const providerReferenceAliases = referenciasAlternativasPersistiveis([
+        ...(Array.isArray(safeReference.provider_reference_aliases) ? safeReference.provider_reference_aliases : []),
+        ...(Array.isArray(result.providerReferenceAliases) ? result.providerReferenceAliases : []),
+      ]);
       if ((result.amount != null && result.amount !== Number(i.amount)) || (result.currency && result.currency !== i.currency))
         throw new HttpError(409, 'Valor/moeda do provider diverge do pedido.');
       let status: PaymentStatus;
@@ -442,7 +480,7 @@ export class PaymentOrchestrator {
               chargeback_amount: 0, // nenhuma quantia de chargeback foi comprovada pelo status
               dispute_review_required: needsReview,
               status: needsReview ? 'DIVERGENT' : 'UNRECONCILED',
-              evidence: {},
+              evidence: { provider_reference_aliases: providerReferenceAliases },
               created_at: now(),
               updated_at: now(),
             },
@@ -452,11 +490,16 @@ export class PaymentOrchestrator {
           const chargedBack = Number(existing.chargeback_amount ?? 0);
           // Mesmo uma disputa sem débito confirmado impede conciliação automática.
           const reviewRequired = existing.dispute_review_required === true || needsReview;
-          const changed = refunded !== Number(existing.refund_amount || 0) || reviewRequired !== (existing.dispute_review_required === true);
-          if (changed) {
+          const existingEvidence = existing.evidence && typeof existing.evidence === 'object' && !Array.isArray(existing.evidence)
+            ? existing.evidence as Record<string, unknown> : {};
+          const existingAliases = referenciasAlternativasPersistiveis(existingEvidence.provider_reference_aliases);
+          const aliasesChanged = JSON.stringify([...existingAliases].sort()) !== JSON.stringify([...providerReferenceAliases].sort());
+          const financialChanged = refunded !== Number(existing.refund_amount || 0) ||
+            reviewRequired !== (existing.dispute_review_required === true);
+          if (financialChanged || aliasesChanged) {
             // A later refund/chargeback invalidates the imported reconciliation;
             // preserve the historical bank link, but never claim it is still matched.
-            if (existing.payout_id) {
+            if (financialChanged && existing.payout_id) {
               const payout = await s.findOneWhere(R_PAYOUTS, { empresa_id: empresaId, id: Number(existing.payout_id) }, tx);
               if (payout) {
                 // Sempre bloqueia/atualiza o repasse antes da liquidação, até se
@@ -469,7 +512,8 @@ export class PaymentOrchestrator {
             }
             await s.update(R_SETTLEMENTS, Number(existing.id), {
               refund_amount: refunded, chargeback_amount: chargedBack, dispute_review_required: reviewRequired,
-              status: existing.payout_id || reviewRequired ? 'DIVERGENT' : 'UNRECONCILED', updated_at: now(),
+              evidence: { ...existingEvidence, provider_reference_aliases: providerReferenceAliases },
+              status: financialChanged ? (existing.payout_id || reviewRequired ? 'DIVERGENT' : 'UNRECONCILED') : existing.status, updated_at: now(),
             }, tx);
           }
         }
@@ -803,7 +847,8 @@ export class PaymentOrchestrator {
       const replay = await ctx.provider.createPaymentIntent(ctx.context, input);
       await s.update(R_ATTEMPTS, Number(a.id), {
         provider_transaction_id: replay.reference,
-        safe_reference: { ...a.safe_reference, action: acaoPersistivel(replay.action) },
+        safe_reference: { ...a.safe_reference, action: acaoPersistivel(replay.action),
+          provider_reference_aliases: referenciasAlternativasPersistiveis(replay.providerReferenceAliases) },
       });
       await this.bridge(empresaId, i, a, ctx.provider.legacyId, replay);
       // Recuperação de create NÃO é exceção ao contrato do provedor: um Pix

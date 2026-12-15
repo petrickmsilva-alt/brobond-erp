@@ -7,10 +7,10 @@ import { PaymentNavigation } from './PaymentNavigation';
 import { useAuth } from '../../auth/AuthContext';
 import { dataHora, grana } from './shared';
 
-type Line = { provider_reference: string; gross_amount: string; provider_fee: string; gateway_fee: string; installment_fee: string; antifraud_fee: string; refund_amount: string; chargeback_amount: string; net_amount: string };
+type Line = { provider_reference: string; provider_reference_candidates?: string[]; gross_amount: string; provider_fee: string; gateway_fee: string; installment_fee: string; antifraud_fee: string; anticipation_fee: string; boleto_fee: string; issuer_fee: string; refund_amount: string; chargeback_amount: string; net_amount: string };
 type Payout = { id: number; provider: string; payout_reference: string; settlement_date: string; net_amount: number | string; status: string; bank_transaction_id: number | string | null; content_hash: string };
 type Settlement = { id: number; provider_reference: string; gross_amount: number | string; net_amount: number | string; status: string; evidence?: { provider_report?: { gross_amount: number | string } } };
-type ReportLine = { [K in keyof Line]: K extends 'provider_reference' ? string : number };
+type ReportLine = { provider_reference: string; provider_reference_candidates?: string[]; gross_amount: number; provider_fee: number; gateway_fee: number; installment_fee: number; antifraud_fee: number; anticipation_fee?: number; boleto_fee?: number; issuer_fee?: number; refund_amount: number; chargeback_amount: number; net_amount: number };
 type Report = { provider: string; payout_reference: string; settlement_date: string; currency: string; net_amount: number; transactions: ReportLine[] };
 type Revision = { id: number; revision: number; created_at: string; reason: string; content_hash: string };
 type Unlink = { id: number; bank_transaction_id: number; created_at: string; reason: string };
@@ -18,8 +18,10 @@ type Page<T> = { rows: T[]; total: number; pageSize: number };
 type Detail = { payout: Payout; settlements: Settlement[]; report: Report | null; revisions?: Page<Revision>; unlinks?: Page<Unlink> };
 type AutoConfig = { habilitado: boolean };
 type AutoResultado = { conciliados: number; ambiguos: number; sem_extrato: number; falhas: number };
-const emptyLine = (): Line => ({ provider_reference: '', gross_amount: '', provider_fee: '', gateway_fee: '', installment_fee: '', antifraud_fee: '', refund_amount: '', chargeback_amount: '', net_amount: '' });
-const fields: [keyof Line, string][] = [['provider_reference', 'Referência da transação'], ['gross_amount', 'Bruto (centavos)'], ['provider_fee', 'Taxa do provedor'], ['gateway_fee', 'Taxa de gateway'], ['installment_fee', 'Taxa de parcelas'], ['antifraud_fee', 'Taxa antifraude'], ['refund_amount', 'Reembolso'], ['chargeback_amount', 'Chargeback'], ['net_amount', 'Líquido (centavos)']];
+type EdiResult = { date: string; financial_records: number; cashout_records: number; cashout_groups: number; candidate_reports: number; failed_imports: number; ignored_unmapped_or_unsupported: number; imported: { payout_id?: number; idempotente?: boolean; error?: string }[] };
+const emptyLine = (): Line => ({ provider_reference: '', gross_amount: '', provider_fee: '', gateway_fee: '', installment_fee: '', antifraud_fee: '', anticipation_fee: '0', boleto_fee: '0', issuer_fee: '0', refund_amount: '', chargeback_amount: '', net_amount: '' });
+type EditableField = Exclude<keyof Line, 'provider_reference_candidates'>;
+const fields: [EditableField, string][] = [['provider_reference', 'Referência da transação'], ['gross_amount', 'Bruto (centavos)'], ['provider_fee', 'Taxa do provedor'], ['gateway_fee', 'Taxa de gateway'], ['installment_fee', 'Taxa de parcelas'], ['antifraud_fee', 'Taxa antifraude'], ['anticipation_fee', 'Taxa de antecipação'], ['boleto_fee', 'Tarifa de boleto'], ['issuer_fee', 'Taxa do emissor'], ['refund_amount', 'Reembolso'], ['chargeback_amount', 'Chargeback'], ['net_amount', 'Líquido (centavos)']];
 const base = '/commerce/pagamentos/repasses';
 export default function PaymentPayoutsPage() {
   const { id } = useParams(); const location = useLocation(); const navigate = useNavigate();
@@ -36,6 +38,8 @@ export default function PaymentPayoutsPage() {
   const [currency, setCurrency] = useState('');
   const [lines, setLines] = useState<Line[]>([emptyLine()]); const [bankId, setBankId] = useState(''); const [reason, setReason] = useState('');
   const [auto, setAuto] = useState<AutoConfig | null>(null); const [autoResultado, setAutoResultado] = useState<AutoResultado | null>(null); const [autoBusy, setAutoBusy] = useState(false);
+  const [ediDate, setEdiDate] = useState(() => new Date(Date.now() - 86400000).toISOString().slice(0, 10));
+  const [ediBusy, setEdiBusy] = useState(false); const [ediResult, setEdiResult] = useState<EdiResult | null>(null);
   const keyFor = useIdempotencyKey();
   useEffect(() => {
     if (novo || !canManage) return;
@@ -47,8 +51,10 @@ export default function PaymentPayoutsPage() {
         setPayout(data.payout); setSettlements(data.settlements || []); setCurrentReport(data.report || null); setRevisions(data.revisions || null); setUnlinks(data.unlinks || null);
         if (corrigir && data.report) {
           setProvider(data.report.provider); setCurrency(data.report.currency); setReference(data.report.payout_reference); setDate(data.report.settlement_date); setNet(String(data.report.net_amount));
-          setLines(data.report.transactions.map((line) =>
-            Object.fromEntries(fields.map(([key]) => [key, String(line[key] ?? (key === 'provider_reference' ? '' : 0))])) as Line));
+          setLines(data.report.transactions.map((line) => ({
+            ...Object.fromEntries(fields.map(([key]) => [key, String(line[key] ?? (key === 'provider_reference' ? '' : 0)) ])) as unknown as Line,
+            provider_reference_candidates: line.provider_reference_candidates,
+          })));
         }
       } else { const data = response as Page<Payout>; setRows(data.rows || []); setTotal(Number(data.total || 0)); }
     }).catch((e: unknown) => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Falha ao carregar repasses.'); })
@@ -74,12 +80,27 @@ export default function PaymentPayoutsPage() {
     try { setAutoResultado(await apiFetch<AutoResultado>('/commerce/payments/payouts-auto-reconcile/run', { method: 'POST' })); }
     catch (e) { setError(e instanceof Error ? e.message : 'Falha ao executar a conciliação automática.'); } finally { setAutoBusy(false); }
   }
+  async function importarEdiPagBank() {
+    setError(''); setEdiBusy(true); setEdiResult(null);
+    try {
+      const result = await apiFetch<EdiResult>('/commerce/payments/providers/PAGBANK/edi/import', {
+        method: 'POST', body: JSON.stringify({ date: ediDate }),
+      });
+      setEdiResult(result);
+      const refreshed = await apiFetch<Page<Payout>>(`/commerce/payments/payouts?page=${page}&pageSize=25`);
+      setRows(refreshed.rows || []); setTotal(Number(refreshed.total || 0));
+    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao importar extratos EDI PagBank.'); }
+    finally { setEdiBusy(false); }
+  }
   async function submit(e: FormEvent) {
     e.preventDefault(); setError(''); setBusy(true);
     try {
       if (novo || corrigir) {
         if (currency !== 'BRL' || !net.trim() || lines.some((line) => fields.some(([field]) => !line[field].trim()))) throw new Error('Informe a moeda e todos os valores conhecidos do relatório.');
-        const transactions = lines.map((line) => Object.fromEntries(Object.entries(line).map(([key, val]) => [key, key === 'provider_reference' ? val : Number(val)])));
+        const transactions = lines.map((line) => ({
+          ...Object.fromEntries(fields.map(([key, val]) => [key, key === 'provider_reference' ? line[key] : Number(line[key])])),
+          ...(line.provider_reference_candidates?.length ? { provider_reference_candidates: line.provider_reference_candidates } : {}),
+        }));
         const report = { provider, payout_reference: reference, settlement_date: date, currency, net_amount: Number(net), transactions };
         if (novo) {
           const result = await apiFetch<{ payout: Payout }>('/commerce/payments/payouts/import', { method: 'POST', body: JSON.stringify(report) });
@@ -104,7 +125,7 @@ export default function PaymentPayoutsPage() {
   if (!canManage) return <Alert tone="red">Acesso restrito a gerentes e administradores.</Alert>;
   const showReportForm = novo || (corrigir && payout && currentReport);
   return <div className="min-w-0 space-y-5">
-    <PageHeader title={novo ? 'Importar relatório de repasse' : id ? `Repasse #${id}` : 'Repasses do provedor'} description="Evidência manual sobre pagamentos e extrato existentes; não movimenta caixa." />
+    <PageHeader title={novo ? 'Importar relatório de repasse' : id ? `Repasse #${id}` : 'Repasses do provedor'} description="Importação EDI PagBank, conciliação de liquidações e evidências de repasse; não movimenta caixa." />
     <PaymentNavigation />
     <Link className="text-sm text-blue-700 hover:underline" to={id && !detailView ? `${base}/${id}` : novo || id ? base : '/commerce/pagamentos/reconciliacao'}>← Voltar</Link>
     {error && <Alert tone="red">{error}</Alert>}{loading && !novo && <Spinner label="Carregando repasses…" />}
@@ -135,6 +156,26 @@ export default function PaymentPayoutsPage() {
         {unlinks && <section className="space-y-2 rounded-xl border border-line p-4"><h2 className="font-semibold">Desvinculações</h2>{unlinks.rows.map((r) => <p key={r.id}>Extrato #{r.bank_transaction_id} · {dataHora(r.created_at)} · {r.reason}</p>)}{!unlinks.rows.length && <p>Nenhuma desvinculação registrada.</p>}<Pagination label="desvinculações" page={unlinksPage} total={unlinks.total} size={unlinks.pageSize} setPage={setUnlinksPage} /></section>}
       </>}
     </> : !novo && !loading ? <>
+      {user?.perfil === 'admin' && (
+        <section className="space-y-3 rounded-xl border border-line p-4">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-sm">Data do extrato EDI PagBank
+              <input className="input mt-1 block" type="date" max={new Date().toISOString().slice(0, 10)} value={ediDate} onChange={(e) => setEdiDate(e.target.value)} />
+            </label>
+            <button className="btn-primary" type="button" disabled={ediBusy || !ediDate} onClick={() => void importarEdiPagBank()}>
+              {ediBusy ? 'Consultando EDI…' : 'Importar extrato EDI PagBank'}
+            </button>
+          </div>
+          <p className="text-sm text-muted">Consulta os movimentos financeiros e cashouts diretamente no EDI. Só importa cashouts VALIDADO, com fechamento aritmético e referência correlacionada a uma liquidação desta empresa. Eventos sem correspondência ou ajustes não suportados são recusados sem alterar o financeiro.</p>
+          {ediResult && (
+            <div className="rounded-lg border border-line bg-surface p-3 text-sm">
+              <strong>EDI VALIDADO · {ediResult.date}</strong>
+              <p>{ediResult.financial_records} movimentos · {ediResult.cashout_records} linhas de cashout · {ediResult.cashout_groups} repasses agrupados · {ediResult.candidate_reports} candidatos.</p>
+              <p>{ediResult.imported.filter((item) => item.payout_id).length} importado(s) · {ediResult.failed_imports} recusado(s) por referência/consistência · {ediResult.ignored_unmapped_or_unsupported} grupo(s) ignorado(s).</p>
+            </div>
+          )}
+        </section>
+      )}
       <section className="space-y-3 rounded-xl border border-line p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

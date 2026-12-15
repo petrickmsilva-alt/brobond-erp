@@ -8,6 +8,7 @@ export const paymentSections = [
   ['reembolsos', 'Reembolsos'],
   ['atrasados', 'Pagamentos tardios'],
   ['disputas', 'Disputas'],
+  ['repasses', 'Repasses'],
   ['reconciliacao', 'Reconciliação'],
   ['webhooks', 'Webhooks'],
 ] as const;

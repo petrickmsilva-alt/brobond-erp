@@ -103,6 +103,7 @@ export async function candidates(input: RoutingContext, cache?: AccountCache): P
     return [];
   const out: Candidate[] = [];
   for (const p of providerRegistry.list()) {
+    if (input.channel === 'OWN_STORE' && p.code === 'PAGBANK' && input.method !== 'PIX') continue;
     const a = await accountOf(p.code);
     const cap = a.capabilities.find((c) => c.method === input.method);
     if (!cap) continue;
@@ -184,6 +185,7 @@ export async function readiness(empresaId: number) {
         environment: a.config?.ambiente || null,
         capabilities: a.capabilities,
         methods: a.capabilities.map((c) => c.method),
+        debit_3ds_enabled: a.context.credentials.debit_3ds_enabled === 'true',
         credential: configured ? '••••••••' : null,
         webhook: !!a.context.webhookSecret,
         health_checked_at: a.config?.health_checked_at || null,
