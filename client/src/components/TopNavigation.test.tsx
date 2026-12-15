@@ -272,14 +272,12 @@ describe('TopNavigation — Master Top Navigation (UX-05)', () => {
       .filter((a) => a !== '__mais__');
     expect(areasRenderizadas.sort()).toEqual([...MODULE_AREAS].sort());
     // Cada módulo da fonte única aparece exatamente uma vez no menu superior.
-    // 146 módulos existentes + painel Omnichannel (Fase 6) + Análise RFM (Fase 7)
-    // + Control Tower, Alertas e Regras de alerta (Fase 8)
-    // + Caixa de entrada do CRM (Fase 9.2)
-    // + Leiautes SPED/EFD (Fase 9.5)
-    // + Controle Operacional (Operational Control Plane + Remote MCP).
+    // 158 módulos atuais, incluindo os cinco módulos adicionados à árvore:
+    // calendário produtivo, condições de pagamento, duas políticas comerciais
+    // e configuração da loja Commerce. A lista completa é validada em modules.test.ts.
     // `modules.test.ts` trava o mesmo número e a lista canônica — aqui só se
     // confirma que o menu não perde nem duplica a fonte única.
-    expect(MODULES).toHaveLength(153);
+    expect(MODULES).toHaveLength(158);
     unmount();
   });
 
