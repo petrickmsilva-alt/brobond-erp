@@ -409,25 +409,29 @@ describe('MFA/TOTP obrigatório para administradores', () => {
     );
   });
 
-  test('código MFA errado é bloqueado por rate limit após 5 falhas', async () => {
+  test('limite MFA por conta bloqueia força-bruta distribuída entre IPs', async () => {
     const { login, loginMFA } = await import('../src/auth');
     const { hashPassword } = await import('../src/password');
     const adminRow = await criarUsuario({ perfil: 'admin' });
     await getStore().update(RESOURCES.usuarios, Number(adminRow.id), { senha_hash: await hashPassword('AdminMfa#2028') });
-    let r = mockRes();
-    await login(mockReq(null, { email: adminRow.email, password: 'AdminMfa#2028' }), r.res);
-    const ticket = r.payload().mfa_ticket;
-    let ultimo;
+    const inicio = mockRes();
+    await login(mockReq(null, { email: adminRow.email, password: 'AdminMfa#2028' }), inicio.res);
+    const ticket = inicio.payload().mfa_ticket;
+
+    // Cada falha vem de um IP distinto: somente o bucket global por conta pode
+    // atingir o limite neste cenário.
     for (let i = 0; i < 5; i++) {
-      ultimo = mockRes();
-      await loginMFA(mockReq(null, { mfa_ticket: ticket, codigo: '000000' }), ultimo.res);
-      assert.equal(ultimo.code(), 401);
+      const tentativa = mockRes();
+      await loginMFA(
+        mockReq(null, { mfa_ticket: ticket, codigo: '000000' }, {}, `198.51.100.${i + 1}`),
+        tentativa.res
+      );
+      assert.equal(tentativa.code(), 401);
     }
-    // 6ª tentativa → 429 (o rate limit lança HttpError, o wrap() devolve 429)
     await assert.rejects(
-      () => loginMFA(mockReq(null, { mfa_ticket: ticket, codigo: '000000' }), mockRes().res),
+      () => loginMFA(mockReq(null, { mfa_ticket: ticket, codigo: '000000' }, {}, '198.51.100.99'), mockRes().res),
       (e: any) => e.status === 429,
-      'rate limit de MFA bloqueia'
+      'bucket global por conta deve bloquear a sexta tentativa, mesmo de outro IP'
     );
   });
 
@@ -496,6 +500,51 @@ test('cadastro e ativação de MFA autogerenciado exigem reautenticação recent
   assert.ok(salvo?.mfa_ativado_em);
   assert.equal(ativacao.payload().codigos.length, 10);
   limparReautenticacao(Number(row.id));
+});
+
+describe('Reset administrativo do bootstrap', () => {
+  test('invalida sessões, tokens de reset/convite e versão de credenciais atomicamente', async () => {
+    const { aplicarResetCredencialAdmin } = await import('../src/auth');
+    const store = getStore();
+    const tokenReset = 'a'.repeat(64);
+    const tokenConvite = 'b'.repeat(64);
+    const row = await criarUsuario({
+      perfil: 'admin',
+      extras: {
+        token_versao: 7,
+        reset_token_hash: tokenReset,
+        reset_expira_em: new Date(Date.now() + 3600_000).toISOString(),
+        convite_token_hash: tokenConvite,
+        convite_expira_em: new Date(Date.now() + 3600_000).toISOString(),
+      },
+    });
+    const sid = 'bootstrap-reset-' + row.id;
+    await store.criarSessao({
+      id: sid,
+      usuario_id: Number(row.id),
+      expira_em: new Date(Date.now() + 3600_000).toISOString(),
+      ip: '203.0.113.10',
+      user_agent: 'auth-fluxo.test',
+    });
+
+    await aplicarResetCredencialAdmin(Number(row.id), {
+      senha_hash: 'hash-de-teste',
+      token_versao: 8,
+      reset_token_hash: null,
+      reset_expira_em: null,
+      convite_token_hash: null,
+      convite_expira_em: null,
+      senha_provisoria: false,
+    });
+
+    const atualizado = (await store.listUsuariosRaw()).find((u: any) => Number(u.id) === Number(row.id));
+    assert.equal(Number(atualizado.token_versao), 8);
+    assert.equal(atualizado.reset_token_hash, null);
+    assert.equal(atualizado.reset_expira_em, null);
+    assert.equal(atualizado.convite_token_hash, null);
+    assert.equal(atualizado.convite_expira_em, null);
+    assert.ok((await store.getSessao(sid))?.revogada_em, 'sessão anterior foi revogada');
+  });
 });
 
 // ---------- 6) Sessões / invalidação ----------

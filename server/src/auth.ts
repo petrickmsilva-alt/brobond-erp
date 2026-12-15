@@ -236,6 +236,19 @@ export function emergencyLoginPermitido(req: Request): boolean {
  *  - existe com senha → mantém (a senha pode ter sido trocada pela interface),
  *    a menos que ADMIN_FORCE_PASSWORD=true (útil para recuperar o acesso).
  */
+/** Aplica o reset de credencial do bootstrap e revoga as duas famílias de token atomicamente. */
+export async function aplicarResetCredencialAdmin(usuarioId: number, patch: Record<string, unknown>): Promise<void> {
+  const store = getStore();
+  const { RESOURCES } = await import('./resources');
+  await store.transaction(async (tx) => {
+    await store.update(RESOURCES.usuarios, usuarioId, patch, tx);
+    await revogarTodas(usuarioId, undefined, tx);
+    const { revogarTudoDoUsuario } = await import('../../modules/operational-control/oauth/tokens');
+    await revogarTudoDoUsuario(usuarioId, tx);
+  });
+  invalidateUserCache(usuarioId);
+}
+
 export async function ensureAdmin(): Promise<void> {
   const store = getStore();
   const { RESOURCES } = await import('./resources');
@@ -262,16 +275,27 @@ export async function ensureAdmin(): Promise<void> {
       return;
     }
     const patch: Record<string, unknown> = {};
-    if (!existing.senha_hash || process.env.ADMIN_FORCE_PASSWORD === 'true') {
+    const redefiniuCredencial = !existing.senha_hash || process.env.ADMIN_FORCE_PASSWORD === 'true';
+    if (redefiniuCredencial) {
       patch.senha_hash = await hashPassword(ADMIN_PASSWORD);
       patch.trocar_senha = true;
       patch.senha_definida_em = new Date().toISOString();
       patch.senha_provisoria = false;
+      patch.reset_token_hash = null;
+      patch.reset_expira_em = null;
+      patch.convite_token_hash = null;
+      patch.convite_expira_em = null;
+      patch.token_versao = Number(existing.token_versao || 0) + 1;
     }
     if (existing.perfil !== 'admin') patch.perfil = 'admin';
     if (existing.ativo === false) patch.ativo = true;
     if (Object.keys(patch).length) {
-      await store.update(r, Number(existing.id), patch);
+      if (redefiniuCredencial) {
+        await aplicarResetCredencialAdmin(Number(existing.id), patch);
+      } else {
+        await store.update(r, Number(existing.id), patch);
+        invalidateUserCache(Number(existing.id));
+      }
       console.log(`👤 Usuário administrador atualizado: ${ADMIN_EMAIL}`);
     }
   } catch (e: any) {
@@ -461,6 +485,10 @@ export async function loginMFA(req: Request, res: Response) {
   if (!payload) throw new HttpError(401, 'Sessão de verificação expirada. Entre novamente.');
   const ip = clientIp(req);
   const chaveMfa = `${payload.id}|${ip}`;
+  const chaveMfaConta = String(payload.id);
+  // Proteção em duas dimensões: IP para conter origem abusiva e conta para
+  // impedir força-bruta distribuída entre vários endereços.
+  await exigirRateLimit('mfa-account', chaveMfaConta);
   await exigirRateLimit('mfa', chaveMfa);
 
   const store = getStore();
@@ -491,6 +519,7 @@ export async function loginMFA(req: Request, res: Response) {
     const consumido = restantes === null ? null : { restantes };
     if (!consumido) {
       const restantes = await registrarFalha('mfa', chaveMfa);
+      await registrarFalha('mfa-account', chaveMfaConta);
       await store
         .audit({
           usuario_id: Number(row.id),
@@ -520,6 +549,7 @@ export async function loginMFA(req: Request, res: Response) {
       .catch(() => undefined);
   }
   await registrarSucesso('mfa', chaveMfa);
+  await registrarSucesso('mfa-account', chaveMfaConta);
 
   // Primeiro login de administrador: o código correto confirma o app autenticador
   // e emite os códigos de recuperação (exibição única, junto na resposta).
