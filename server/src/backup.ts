@@ -15,15 +15,16 @@ import { HttpError } from './errors';
 import { getStore } from './services';
 import { currentUser, type AuthUser } from './auth';
 import { escopoDoAtor, type EscopoEmpresa } from './empresa';
-import { RESOURCES } from './resources';
+import { RESOURCES, type Resource } from './resources';
+import type { Row, Store, Tx } from './store';
 
 /**
- * Backup SQL/XLSX é uma exportação integral do grupo, não um relatório da
- * empresa ativa. Exige administrador, identidade real (não emergência) e a
- * permissão + ativação explícita da visão consolidada na sessão.
+ * Backup SQL é uma exportação integral do grupo; XLSX é uma exportação paginada
+ * das entidades CRUD e não substitui o SQL completo. Ambos exigem administrador,
+ * identidade real (não emergência), permissão e visão consolidada ativada.
  *
  * Não basta ser admin de uma empresa: esse perfil é local ao tenant e não
- * autoriza baixar dados das demais empresas.
+ * autoriza exportar dados das demais empresas.
  */
 export function exigirBackupGlobal(actor: AuthUser): EscopoEmpresa {
   if (!actor || Number(actor.id) <= 0 || actor.perfil !== 'admin') {
@@ -55,8 +56,8 @@ export const TABELAS_EXCLUIDAS_BACKUP = new Set([
 /** Colunas com bytes de imagem ou material de autenticação que não é exportado. */
 const EXCLUIR_COLUNAS = new Set([
   'dados', 'thumb',
-  'senha_hash', 'senha_historico', 'mfa_secret', 'mfa_backup_hashes',
-  'convite_token_hash', 'reset_token_hash',
+  'senha_hash', 'senha_historico', 'mfa_secret', 'mfa_backup_hashes', 'mfa_ultimo_passo',
+  'convite_token_hash', 'convite_expira_em', 'reset_token_hash', 'reset_expira_em',
   'access_token', 'refresh_token', 'checkout_token', 'lease_token', 'lease_token_hash',
   'client_secret', 'secret_hash', 'state_hash', 'refresh_hash',
   'credenciais_cifradas', 'webhook_segredo_cifrado', 'segredo_cifrado',
@@ -79,6 +80,31 @@ export async function listarTabelasBackup(pool: any): Promise<string[]> {
   return rows
     .map((r: any) => String(r.tablename))
     .filter((t: string) => !TABELAS_EXCLUIDAS_BACKUP.has(t));
+}
+
+type CampoExportacaoXlsx = { name: string; label?: string; virtual?: boolean; type?: string };
+
+/** Campos do XLSX seguem a mesma política de minimização do backup SQL. */
+export function colunasSegurasParaXlsx(campos: CampoExportacaoXlsx[]): CampoExportacaoXlsx[] {
+  return campos.filter((campo) =>
+    !campo.virtual && campo.type !== 'images' && campo.type !== 'password' && !colunaSensivel(campo.name)
+  );
+}
+
+/** Pagina toda a entidade em ordem estável; nunca limita a exportação aos primeiros 10.000 registros. */
+export async function listarTodasAsLinhasParaXlsx(
+  store: Pick<Store, 'list'>,
+  resource: Resource,
+  tx?: Tx
+): Promise<Row[]> {
+  const pageSize = 1_000;
+  const linhas: Row[] = [];
+  for (let page = 1; page <= 10_000; page++) {
+    const resultado = await store.list(resource, { page, pageSize, sort: 'id', dir: 'asc' }, tx);
+    linhas.push(...resultado.rows);
+    if (!resultado.rows.length || linhas.length >= resultado.total) return linhas;
+  }
+  throw new HttpError(413, 'Exportação XLSX excede o limite seguro de paginação.');
 }
 
 async function colunasDaTabela(pool: any, tabela: string): Promise<string[]> {
@@ -246,6 +272,8 @@ export async function montarBackupSql(pool: any, tabelas: string[], usuario: str
     const rows = resQ.rows.map((row: any) => {
       const copia = { ...row };
       // Credenciais removidas exigem reconfiguração explícita após restore.
+      // Sem segredo TOTP e códigos de recuperação, o usuário deve refazer o MFA.
+      if (tabela === 'usuarios' && colunas.includes('mfa_ativado_em')) copia.mfa_ativado_em = null;
       if (tabela === 'connectors' && colunas.includes('status')) copia.status = 'DISCONNECTED';
       if (tabela === 'cron_job_locks') {
         if (colunas.includes('state')) copia.state = 'RELEASED';
@@ -352,7 +380,7 @@ export async function backupInfo(req: Request, res: Response) {
 }
 
 // ----------------------------------------------------------------------------
-// GET /api/admin/backup/xlsx — planilha completa (uma aba por tabela).
+// GET /api/admin/backup/xlsx — exportação XLSX paginada das entidades CRUD; não substitui o backup SQL integral.
 // Funciona também em modo demonstração (usa o store, não o SQL direto).
 // ----------------------------------------------------------------------------
 const PLANILHA_ORDENADA = [
@@ -407,34 +435,36 @@ export async function adminBackupXlsx(req: Request, res: Response) {
   });
 
   let linhasTotais = 0;
-  for (const key of chaves) {
-    const r = RESOURCES[key as keyof typeof RESOURCES];
-    // tabelas auxiliares (sub-recursos) entram sem os campos virtuais/secretos
-    const colunas = r.fields.filter((f) => !f.virtual && f.type !== 'images' && f.type !== 'password');
-    const resultado = await s.list(r, { page: 1, pageSize: 10000 });
-    if (!resultado.rows.length) continue;
-    const ws = wb.addWorksheet(r.table.slice(0, 28));
-    const cabecalho = ['id', ...colunas.map((c) => c.name)];
-    ws.columns = cabecalho.map((c) => {
-      const f = colunas.find((x) => x.name === c);
-      return { header: c === 'id' ? 'id' : `${c}${f?.label && f.label !== c ? ` (${f.label})` : ''}`, key: c, width: Math.max(12, Math.min(36, c.length + 6)) };
-    });
-    ws.getRow(1).font = { bold: true };
-    ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0F4FA' } };
-    for (const row of resultado.rows) {
-      const vals: Record<string, unknown> = {};
-      for (const c of cabecalho) {
-        const v = row[c];
-        vals[c] = v === null || v === undefined ? undefined : typeof v === 'object' && !(v instanceof Date) ? JSON.stringify(v) : v;
+  await s.transaction(async (tx) => {
+    for (const key of chaves) {
+      const r = RESOURCES[key as keyof typeof RESOURCES];
+      if (TABELAS_EXCLUIDAS_BACKUP.has(r.table)) continue;
+      const colunas = colunasSegurasParaXlsx(r.fields);
+      const resultado = await listarTodasAsLinhasParaXlsx(s, r, tx);
+      if (!resultado.length) continue;
+      const ws = wb.addWorksheet(r.table.slice(0, 28));
+      const cabecalho = ['id', ...colunas.map((c) => c.name)];
+      ws.columns = cabecalho.map((c) => {
+        const f = colunas.find((x) => x.name === c);
+        return { header: c === 'id' ? 'id' : `${c}${f?.label && f.label !== c ? ` (${f.label})` : ''}`, key: c, width: Math.max(12, Math.min(36, c.length + 6)) };
+      });
+      ws.getRow(1).font = { bold: true };
+      ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0F4FA' } };
+      for (const row of resultado) {
+        const vals: Record<string, unknown> = {};
+        for (const c of cabecalho) {
+          const v = row[c];
+          vals[c] = v === null || v === undefined ? undefined : typeof v === 'object' && !(v instanceof Date) ? JSON.stringify(v) : v;
+        }
+        ws.addRow(vals);
+        linhasTotais++;
       }
-      ws.addRow(vals);
-      linhasTotais++;
     }
-  }
+  }, { isolation: 'repeatable read' });
 
   const buf = Buffer.from(await wb.xlsx.writeBuffer());
   const data = new Date().toISOString().slice(0, 10);
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.setHeader('Content-Disposition', `attachment; filename="brobond-completo-${data}.xlsx"`);
+  res.setHeader('Content-Disposition', `attachment; filename="brobond-exportacao-crud-${data}.xlsx"`);
   res.end(buf);
 }

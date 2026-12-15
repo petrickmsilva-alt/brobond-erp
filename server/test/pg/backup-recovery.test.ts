@@ -22,6 +22,7 @@ test('PG backup: FK closure, nullable cycles, self references, text zeros, revok
       CREATE TABLE nodes (id serial PRIMARY KEY, parent_id int REFERENCES nodes(id));
       CREATE TABLE empty_rows (id serial PRIMARY KEY);
       CREATE TABLE fin_periodos_contabeis (id serial PRIMARY KEY, estado text);
+      CREATE TABLE usuarios (id serial PRIMARY KEY, nome text NOT NULL, senha_hash text, mfa_secret text, mfa_backup_hashes text, mfa_ativado_em timestamptz, mfa_ultimo_passo bigint, reset_token_hash text, reset_expira_em timestamptz, convite_token_hash text, convite_expira_em timestamptz);
       CREATE TABLE binary_files (id serial PRIMARY KEY, payload bytea NOT NULL);
       CREATE TABLE configuracoes (id serial PRIMARY KEY, chave text NOT NULL, valor text NOT NULL);
       CREATE TABLE connectors (id text PRIMARY KEY, status text NOT NULL, access_token text, refresh_token text, client_secret text);
@@ -42,6 +43,8 @@ test('PG backup: FK closure, nullable cycles, self references, text zeros, revok
       CREATE TRIGGER protect_period BEFORE INSERT OR UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION guard_period();
       INSERT INTO parents VALUES (9, 'Empresa A');
       INSERT INTO orders(id,parent_id,sku,token_hash,token,credenciais_cifradas,senha_hash) VALUES (17,9,'000123',$1,$1,$1,$1);
+      INSERT INTO usuarios(nome,senha_hash,mfa_secret,mfa_backup_hashes,mfa_ativado_em,mfa_ultimo_passo,reset_token_hash,reset_expira_em,convite_token_hash,convite_expira_em)
+        VALUES ('Operador A',$1,$1,$1,now(),123,$1,now() + interval '1 hour',$1,now() + interval '1 hour');
       INSERT INTO configuracoes(chave,valor) VALUES ('app.secret','must-not-survive-restore');
       INSERT INTO connectors VALUES ('shop-1','CONNECTED',$1,$1,$1);
       INSERT INTO gateway_configs(ativo,credenciais_cifradas) VALUES (true,$1);
@@ -61,7 +64,7 @@ test('PG backup: FK closure, nullable cycles, self references, text zeros, revok
     await client.query('INSERT INTO nodes VALUES (1,NULL); INSERT INTO nodes VALUES (2,NULL); UPDATE nodes SET parent_id=2 WHERE id=1');
     await client.query("INSERT INTO fin_periodos_contabeis VALUES (1,'fechado')");
     const sql = await montarBackupSql(client, [
-      'documents', 'orders', 'nodes', 'empty_rows', 'fin_periodos_contabeis',
+      'documents', 'orders', 'nodes', 'empty_rows', 'fin_periodos_contabeis', 'usuarios',
       'binary_files', 'configuracoes', 'connectors', 'gateway_configs', 'webhooks',
       'empresa_fiscal_config', 'oauth_clients', 'print_agents', 'print_pairing_codes',
       'cron_job_locks', 'cron_work_items',
@@ -87,6 +90,13 @@ test('PG backup: FK closure, nullable cycles, self references, text zeros, revok
     const next = (await client.query("INSERT INTO parents(nome) VALUES ('Empresa B') RETURNING id")).rows[0].id;
     assert.equal(next, 10, 'sequence must advance past restored identifiers');
     assert.equal((await client.query('SELECT count(*)::int n FROM documents')).rows[0].n, 1);
+    const usuarioRestaurado = (await client.query('SELECT mfa_secret, mfa_backup_hashes, mfa_ativado_em, mfa_ultimo_passo, reset_token_hash, convite_token_hash FROM usuarios WHERE id=1')).rows[0];
+    assert.equal(usuarioRestaurado.mfa_secret, null);
+    assert.equal(usuarioRestaurado.mfa_backup_hashes, null);
+    assert.equal(usuarioRestaurado.mfa_ativado_em, null, 'MFA precisa ser reconfigurado após restore');
+    assert.equal(usuarioRestaurado.mfa_ultimo_passo, null);
+    assert.equal(usuarioRestaurado.reset_token_hash, null);
+    assert.equal(usuarioRestaurado.convite_token_hash, null);
     assert.deepEqual((await client.query('SELECT payload FROM binary_files WHERE id=1')).rows[0].payload, arquivoBinario, 'bytea deve preservar bytes exatos via decode(hex)');
     assert.equal((await client.query("SELECT count(*)::int n FROM configuracoes WHERE chave='app.secret'")).rows[0].n, 0, 'configuração livre potencialmente secreta deve ser limpa');
     assert.equal((await client.query('SELECT status FROM connectors WHERE id=$1', ['shop-1'])).rows[0].status, 'DISCONNECTED');
