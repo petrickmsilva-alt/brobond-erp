@@ -15,8 +15,22 @@ export function avaliarPrismaDeploy(env = process.env) {
   if (String(env.ALLOW_PRISMA_MIGRATE_DEPLOY || '').trim() !== 'true') {
     return { permitido: false, motivo: 'Defina ALLOW_PRISMA_MIGRATE_DEPLOY=true somente em um banco descartável/isolado.' };
   }
-  if (!String(env.DATABASE_URL || '').trim()) {
+  const databaseUrl = String(env.DATABASE_URL || '').trim();
+  if (!databaseUrl) {
     return { permitido: false, motivo: 'DATABASE_URL é obrigatória para executar Prisma migrate deploy.' };
+  }
+  let hostname;
+  try {
+    hostname = new URL(databaseUrl).hostname.toLowerCase();
+  } catch {
+    return { permitido: false, motivo: 'DATABASE_URL precisa ser uma URL PostgreSQL válida.' };
+  }
+  // O projeto usa SQL-first em produção. Mesmo com opt-in, este atalho só pode
+  // atingir bancos locais/isolados; uma variável NODE_ENV manipulada não pode
+  // transformar um host remoto (ex.: Neon) em alvo permitido.
+  const hostsLocais = new Set(['localhost', '127.0.0.1', '[::1]', 'postgres', 'db', 'database', 'host.docker.internal']);
+  if (!hostsLocais.has(hostname)) {
+    return { permitido: false, motivo: 'Prisma migrate deploy só pode apontar para PostgreSQL local/isolado; hosts remotos são bloqueados.' };
   }
   return { permitido: true, motivo: '' };
 }

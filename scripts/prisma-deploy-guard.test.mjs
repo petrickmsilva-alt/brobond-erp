@@ -34,7 +34,17 @@ test('bloqueia execução sem DATABASE_URL', () => {
   assert.match(result.motivo, /DATABASE_URL/i);
 });
 
-test('permite somente ambiente não produtivo com opt-in e banco definido', () => {
+test('bloqueia host remoto mesmo quando NODE_ENV e opt-in tentam liberar', () => {
+  const result = avaliarPrismaDeploy({
+    NODE_ENV: 'test',
+    ALLOW_PRISMA_MIGRATE_DEPLOY: 'true',
+    DATABASE_URL: 'postgresql://user:pass@ep-production.neon.tech/neondb',
+  });
+  assert.equal(result.permitido, false);
+  assert.match(result.motivo, /hosts remotos são bloqueados/i);
+});
+
+test('permite somente PostgreSQL local/isolado com opt-in e banco definido', () => {
   const result = avaliarPrismaDeploy({
     NODE_ENV: 'test',
     ALLOW_PRISMA_MIGRATE_DEPLOY: 'true',
