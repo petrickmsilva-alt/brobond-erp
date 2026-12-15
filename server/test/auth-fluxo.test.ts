@@ -410,29 +410,41 @@ describe('MFA/TOTP obrigatório para administradores', () => {
   });
 
   test('limite MFA por conta bloqueia força-bruta distribuída entre IPs', async () => {
-    const { login, loginMFA } = await import('../src/auth');
+    const { login, loginMFA, mfaDesafio } = await import('../src/auth');
     const { hashPassword } = await import('../src/password');
+    const { passoTOTPValido } = await import('../src/totp');
+    const { MFA_USER_MAX_ATTEMPTS } = await import('../src/security');
+    assert.equal(MFA_USER_MAX_ATTEMPTS, 20);
     const adminRow = await criarUsuario({ perfil: 'admin' });
     await getStore().update(RESOURCES.usuarios, Number(adminRow.id), { senha_hash: await hashPassword('AdminMfa#2028') });
     const inicio = mockRes();
     await login(mockReq(null, { email: adminRow.email, password: 'AdminMfa#2028' }), inicio.res);
     const ticket = inicio.payload().mfa_ticket;
+    const desafio = mockRes();
+    await mfaDesafio(mockReq(null, { mfa_ticket: ticket }), desafio.res);
+    const segredo = desafio.payload().segredo;
+    let codigoInvalido = '000000';
+    while (passoTOTPValido(segredo, codigoInvalido) !== null) {
+      codigoInvalido = String((Number(codigoInvalido) + 1) % 1_000_000).padStart(6, '0');
+    }
 
-    // Cada falha vem de um IP distinto: somente o bucket global por conta pode
-    // atingir o limite neste cenário.
-    for (let i = 0; i < 5; i++) {
+    // Cada falha vem de um IP distinto: o teto persistente por conta não pode ser contornado por rotação de IP.
+    for (let i = 1; i <= MFA_USER_MAX_ATTEMPTS; i++) {
       const tentativa = mockRes();
       await loginMFA(
-        mockReq(null, { mfa_ticket: ticket, codigo: '000000' }, {}, `198.51.100.${i + 1}`),
+        mockReq(null, { mfa_ticket: ticket, codigo: codigoInvalido }, {}, `198.51.100.${i}`),
         tentativa.res
       );
       assert.equal(tentativa.code(), 401);
-      if (i === 3) assert.match(String(tentativa.payload()?.error), /Restam 1 tentativa/);
+      if (i === MFA_USER_MAX_ATTEMPTS - 1) assert.match(String(tentativa.payload()?.error), /Restam 1 tentativa/);
     }
     await assert.rejects(
-      () => loginMFA(mockReq(null, { mfa_ticket: ticket, codigo: '000000' }, {}, '198.51.100.99'), mockRes().res),
+      () => loginMFA(
+        mockReq(null, { mfa_ticket: ticket, codigo: codigoInvalido }, {}, '203.0.113.222'),
+        mockRes().res
+      ),
       (e: any) => e.status === 429,
-      'bucket global por conta deve bloquear a sexta tentativa, mesmo de outro IP'
+      'bucket global por conta deve bloquear a tentativa seguinte, mesmo de outro IP'
     );
   });
 
@@ -558,6 +570,7 @@ describe('Reset administrativo do bootstrap', () => {
     const oauth = await store.findOneWhere(RESOURCES.oauth_tokens, { jti: oauthJti });
     assert.ok(oauth?.revoked_at, 'access token OAuth anterior foi revogado');
   });
+
 });
 
 // ---------- 6) Sessões / invalidação ----------
