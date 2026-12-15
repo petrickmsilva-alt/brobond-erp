@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { avaliarPrismaDeploy } from './prisma-deploy-guard.mjs';
+
+const guardScript = fileURLToPath(new URL('./prisma-deploy-guard.mjs', import.meta.url));
 
 test('bloqueia Prisma migrate deploy em produção mesmo com opt-in', () => {
   const result = avaliarPrismaDeploy({
@@ -37,4 +41,18 @@ test('permite somente ambiente não produtivo com opt-in e banco definido', () =
     DATABASE_URL: 'postgres://localhost/test',
   });
   assert.equal(result.permitido, true);
+});
+
+test('atalho npm db:deploy termina antes de invocar Prisma em produção', () => {
+  const result = spawnSync(process.execPath, [guardScript], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      ALLOW_PRISMA_MIGRATE_DEPLOY: 'true',
+      DATABASE_URL: 'postgres://production.invalid/db',
+    },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /db:deploy bloqueado.*proibido em produção/i);
 });

@@ -75,6 +75,8 @@ jobs:
           npm --prefix server test
       - name: Testes client
         run: npm --prefix client test
+      - name: Teste da guarda de migrações
+        run: npm run test:guards
       - name: Smoke em memória (não substitui o gate PG)
         run: |
           export BROBOND_TEST_ADMIN_PASSWORD="$(node -e "process.stdout.write('A!' + require('crypto').randomBytes(24).toString('hex'))")"
