@@ -427,6 +427,7 @@ describe('MFA/TOTP obrigatório para administradores', () => {
         tentativa.res
       );
       assert.equal(tentativa.code(), 401);
+      if (i === 3) assert.match(String(tentativa.payload()?.error), /Restam 1 tentativa/);
     }
     await assert.rejects(
       () => loginMFA(mockReq(null, { mfa_ticket: ticket, codigo: '000000' }, {}, '198.51.100.99'), mockRes().res),
@@ -526,6 +527,16 @@ describe('Reset administrativo do bootstrap', () => {
       ip: '203.0.113.10',
       user_agent: 'auth-fluxo.test',
     });
+    const oauthJti = 'bootstrap-oauth-' + row.id;
+    await store.insert(RESOURCES.oauth_tokens, {
+      empresa_id: Number(row.empresa_id || 1),
+      jti: oauthJti,
+      client_id: 'auth-fluxo-test',
+      usuario_id: Number(row.id),
+      scope: 'read',
+      expires_at: new Date(Date.now() + 3600_000).toISOString(),
+      revoked_at: null,
+    });
 
     await aplicarResetCredencialAdmin(Number(row.id), {
       senha_hash: 'hash-de-teste',
@@ -544,6 +555,8 @@ describe('Reset administrativo do bootstrap', () => {
     assert.equal(atualizado.convite_token_hash, null);
     assert.equal(atualizado.convite_expira_em, null);
     assert.ok((await store.getSessao(sid))?.revogada_em, 'sessão anterior foi revogada');
+    const oauth = await store.findOneWhere(RESOURCES.oauth_tokens, { jti: oauthJti });
+    assert.ok(oauth?.revoked_at, 'access token OAuth anterior foi revogado');
   });
 });
 
