@@ -194,8 +194,11 @@ function erroRateLimitIndisponivel(): HttpError {
 
 const WINDOW_MS = Number(process.env.LOGIN_WINDOW_MS) || 15 * 60_000; // 15 min
 const MAX_ATTEMPTS = Number(process.env.LOGIN_MAX_ATTEMPTS) || 5;
-/** Teto adicional de tentativas MFA por conta, independente do IP de origem. */
-export const MFA_USER_MAX_ATTEMPTS = Math.max(1, Math.floor(Number(process.env.MFA_USER_MAX_ATTEMPTS) || 20));
+const MFA_USER_MAX_ATTEMPTS_CONFIG = Number(process.env.MFA_USER_MAX_ATTEMPTS);
+/** Teto adicional account-wide; configuração inválida usa 20 e nunca excede 1.000. */
+export const MFA_USER_MAX_ATTEMPTS = Number.isInteger(MFA_USER_MAX_ATTEMPTS_CONFIG) && MFA_USER_MAX_ATTEMPTS_CONFIG >= 1
+  ? Math.min(MFA_USER_MAX_ATTEMPTS_CONFIG, 1_000)
+  : 20;
 
 /**
  * IP do cliente para rate limit e registro de decisão.
