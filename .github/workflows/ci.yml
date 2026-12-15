@@ -148,6 +148,11 @@ jobs:
           console.log('NPM_AUDIT_AFTER_COMPAT_FIX', JSON.stringify(report.metadata?.vulnerabilities ?? {}));
           NODE
 
+      - name: Anexar inventário arquitetural regenerado à evidência
+        if: always()
+        run: |
+          mkdir -p /tmp/dependency-proposal
+          cp docs/ERP-3.0-ARCHITECTURE-INVENTORY.json /tmp/dependency-proposal/architecture-inventory.json
       - name: Publicar proposta de lockfile para revisão
         if: always()
         uses: actions/upload-artifact@v4
