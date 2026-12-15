@@ -68,6 +68,28 @@ test('avulsa: a criação é executada pelo adaptador do Payment Engine, não pe
   assert.equal(cobranca!.status, 'pendente');
 });
 
+test('PagBank: resolve CPF/CNPJ do cliente ligado à venda referenciada no título financeiro', async (t) => {
+  const { cifrarSegredo } = await import('../src/segredos');
+  await s.insert(gateway.R_GATEWAY_CONFIGS, { empresa_id: 1, provider: 'pagbank', ativo: true, ambiente: 'teste',
+    credenciais_cifradas: cifrarSegredo(JSON.stringify({ access_token: 'pagbank-test-token', enabled_methods: 'PIX', notification_url: 'https://hooks.example.test/pagbank' })),
+    webhook_segredo_cifrado: cifrarSegredo('pagbank-webhook-secret') });
+  const customer = await s.insert(RESOURCES.clientes, { empresa_id: 1, nome: 'Cliente PJ/PF PagBank', cnpj_cpf: '12345678901', email: 'pagador@example.test' });
+  const sale = await s.insert(RESOURCES.vendas, { empresa_id: 1, cliente_id: Number(customer.id), status: 'confirmada', data: hoje });
+  const title = await novoLancamento('Título vinculado à venda PagBank', 84);
+  await s.update(RESOURCES.lancamentos_financeiros, Number(title.id), { referencia_tipo: 'venda', referencia_id: Number(sale.id) });
+  const adapter = providerRegistry.get('PAGBANK');
+  let received: any = null;
+  t.mock.method(adapter, 'createPaymentIntent', async (_ctx: any, input: any) => {
+    received = input;
+    return { reference: 'ORDE_PAGBANK_PAYER_TEST', status: 'PENDING' as const, action: { type: 'PIX', code: '000201payer' } };
+  });
+  const result = await chamar(gateway.criarCobranca, reqDe({ provider: 'pagbank', metodo: 'pix', lancamento_id: title.id }), 201);
+  assert.equal(received?.customerName, 'Cliente PJ/PF PagBank');
+  assert.equal(received?.taxId, '12345678901');
+  assert.equal(received?.email, 'pagador@example.test');
+  assert.equal(Number(result.cobranca.lancamento_id), Number(title.id));
+});
+
 test('avulsa: reenvio idempotente devolve a MESMA cobrança sem segunda chamada ao Engine', async (t) => {
   const adapter = providerRegistry.get('ACQUIRER_GENERIC');
   let chamadas = 0;
