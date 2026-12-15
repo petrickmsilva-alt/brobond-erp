@@ -558,6 +558,47 @@ describe('Reset administrativo do bootstrap', () => {
     const oauth = await store.findOneWhere(RESOURCES.oauth_tokens, { jti: oauthJti });
     assert.ok(oauth?.revoked_at, 'access token OAuth anterior foi revogado');
   });
+
+  test('limite MFA por conta bloqueia força-bruta distribuída após 20 tentativas em IPs distintos', async () => {
+    const { login, loginMFA, mfaDesafio } = await import('../src/auth');
+    const { hashPassword } = await import('../src/password');
+    const { passoTOTPValido } = await import('../src/totp');
+    const { MFA_USER_MAX_ATTEMPTS } = await import('../src/security');
+    assert.equal(MFA_USER_MAX_ATTEMPTS, 20);
+    const row = await criarUsuario({ perfil: 'admin' });
+    await getStore().update(RESOURCES.usuarios, Number(row.id), { senha_hash: await hashPassword('MfaGlobalAccount#2026') });
+
+    const primeiro = mockRes();
+    await login(mockReq(null, { email: row.email, password: 'MfaGlobalAccount#2026' }), primeiro.res);
+    const ticket = primeiro.payload().mfa_ticket;
+    assert.ok(ticket);
+
+    const desafio = mockRes();
+    await mfaDesafio(mockReq(null, { mfa_ticket: ticket }), desafio.res);
+    const segredo = desafio.payload().segredo;
+    let codigoInvalido = '000000';
+    while (passoTOTPValido(segredo, codigoInvalido) !== null) {
+      codigoInvalido = String((Number(codigoInvalido) + 1) % 1_000_000).padStart(6, '0');
+    }
+
+    for (let i = 1; i <= MFA_USER_MAX_ATTEMPTS; i++) {
+      const tentativa = mockRes();
+      await loginMFA(
+        mockReq(null, { mfa_ticket: ticket, codigo: codigoInvalido }, {}, `198.51.100.${i}`),
+        tentativa.res
+      );
+      assert.equal(tentativa.code(), 401, `tentativa ${i} deve ser processada antes do teto global`);
+    }
+
+    await assert.rejects(
+      () => loginMFA(
+        mockReq(null, { mfa_ticket: ticket, codigo: codigoInvalido }, {}, '203.0.113.222'),
+        mockRes().res
+      ),
+      (e: any) => e.status === 429,
+      'o limite por conta deve bloquear a tentativa seguinte mesmo com novo IP'
+    );
+  });
 });
 
 // ---------- 6) Sessões / invalidação ----------

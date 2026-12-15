@@ -194,6 +194,8 @@ function erroRateLimitIndisponivel(): HttpError {
 
 const WINDOW_MS = Number(process.env.LOGIN_WINDOW_MS) || 15 * 60_000; // 15 min
 const MAX_ATTEMPTS = Number(process.env.LOGIN_MAX_ATTEMPTS) || 5;
+/** Teto adicional de tentativas MFA por conta, independente do IP de origem. */
+export const MFA_USER_MAX_ATTEMPTS = Math.max(1, Math.floor(Number(process.env.MFA_USER_MAX_ATTEMPTS) || 20));
 
 /**
  * IP do cliente para rate limit e registro de decisão.
@@ -245,10 +247,12 @@ export async function exigirRateLimit(
 export async function registrarFalha(
   bucket: RateBucket,
   chave: string,
-  backend: RateLimitBackend = getStore()
+  backend: RateLimitBackend = getStore(),
+  maxAttempts: number = MAX_ATTEMPTS
 ): Promise<number> {
   try {
-    const { restantes } = await backend.rateLimitHit(rateKey(bucket, chave), WINDOW_MS, MAX_ATTEMPTS);
+    const limite = Number.isFinite(maxAttempts) ? Math.max(1, Math.floor(maxAttempts)) : MAX_ATTEMPTS;
+    const { restantes } = await backend.rateLimitHit(rateKey(bucket, chave), WINDOW_MS, limite);
     return restantes;
   } catch (e) {
     console.error('⚠️  Não foi possível persistir falha de autenticação; operação bloqueada:', e instanceof Error ? e.name : 'erro desconhecido');
