@@ -82,7 +82,21 @@ for (const m of MODULES) {
 
 // Uma rota absoluta que não é de módulo só é alcançável por link direto — não é
 // erro (login, convite, portal, catálogo público), mas fica registrado.
-const ROTAS_DE_TOPO_ESPERADAS = new Set(['/', '/login', '/esqueci', '/dev/componentes', '/config/impressao']);
+const ROTAS_DE_TOPO_ESPERADAS = new Set(['/', '/login', '/esqueci', '/dev/componentes', '/config/impressao', '/representante/portal']);
+const ROTAS_COM_LINK_CONTEXTUAL = new Map<string, string>([
+  ['/commerce/promocoes/simulador', 'Ação de simulação em PromocoesPage.tsx.'],
+  ['/commerce/ofertas', 'Acesso contextual em PromocoesPage.tsx; a oferta tem lista/detalhe próprios.'],
+  ['/matches/parcerias', 'Link explícito em CreatorMatchesPage.tsx.'],
+  ['/commerce/pagamentos/repasses', 'Ação de conciliação em PaymentEnginePage.tsx.'],
+  ['/commerce/pagamentos/disputas', 'Ação de gestão de disputas em PaymentEnginePage.tsx.'],
+  ['/commerce/reservas', 'Atalho operacional em PedidosPage.tsx.'],
+  ['/commerce/fulfillment', 'Atalho operacional em PedidosPage.tsx.'],
+  ['/commerce/devolucoes', 'Atalho operacional em PedidosPage.tsx.'],
+  ['/commerce/eventos', 'Atalho de observabilidade em FilaPage.tsx.'],
+  ['/commerce/erros', 'Atalho de falhas em FilaPage.tsx.'],
+  ['/financeiro/extrato', 'Atalho no cabeçalho de FinanceiroPage.tsx.'],
+  ['/financeiro/periodos', 'Atalho no cabeçalho de FinanceiroPage.tsx.'],
+]);
 
 /**
  * Rotas de FORMULÁRIO do padrão ZERO MODAL (`/clientes/novo`, `/cores/:id/editar`...).
@@ -92,7 +106,7 @@ const ROTAS_DE_TOPO_ESPERADAS = new Set(['/', '/login', '/esqueci', '/dev/compon
  * existir e o módulo pai precisa existir (checado em MENU_ROTA acima).
  */
 const rotaDeFormularioDoModulo = (rota: string) =>
-  /\/(novo|editar)$/.test(rota) || /^\/[^/]+\/:id\/editar$/.test(rota);
+  /\/(novo|nova|editar)$/.test(rota) || /^\/[^/]+\/:id\/editar$/.test(rota);
 
 /**
  * ALIASES (<Route path="/providers" element={<Navigate to="..." replace />} />):
@@ -109,7 +123,7 @@ for (const [alias, destino] of aliases) {
 }
 
 for (const rota of rotasExplicitas) {
-  if (/:|\*/.test(rota) || ROTAS_DE_TOPO_ESPERADAS.has(rota)) continue;
+  if (/:|\*/.test(rota) || ROTAS_DE_TOPO_ESPERADAS.has(rota) || ROTAS_COM_LINK_CONTEXTUAL.has(rota)) continue;
   if (rotaDeFormularioDoModulo(rota)) continue;
   if (aliases.has(rota)) continue;
   if (!MODULES.some((m) => m.path === rota)) {
@@ -263,6 +277,10 @@ if (linhaAuth < 0) {
   const permitidas = [
     /^\/api\/(health|auth|convites|files|portal|publico)(\/|$)/,
     /^\/api\/print\/agent(\/|$)/,
+    // Cron externo: cada handler valida CRON_SECRET em tempo constante e falha fechado.
+    /^\/api\/admin\/scheduled\/cron(?:\/|$)/,
+    // Webhook retry: CRON_SECRET próprio; sem ele faz next('route') e cai na rota sob JWT + requireRole(admin).
+    /^\/api\/admin\/financeiro\/gateway\/webhooks\/processar$/,
     // Vitrine B2C do Commerce OS (/loja) — storefront público no MESMO padrão
     // do portal: só leitura de catálogo, preview, criação de checkout (que
     // valida tudo no servidor) e acompanhamento por token aleatório de 256 bits.
@@ -317,6 +335,10 @@ const SEM_TELA_PROPRIA = new Set([
   // detalhe do ticket e do Customer 360 (mesmo padrão de envio_eventos). Não é
   // uma tela própria — o documento é o ticket.
   'service_ticket_interacoes',
+  // Pricing by condition is generated/versioned by the commercial-policy import and is consumed within product pricing.
+  'produto_precos_condicao',
+  // Append-only explanation of the applied price; displayed as history/evidence inside the sale/product context.
+  'precificacao_memoria',
 ]);
 const recursosNavegaveis = new Set<string>();
 for (const r of Object.values(RESOURCES)) {

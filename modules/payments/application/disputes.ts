@@ -88,13 +88,13 @@ export async function disputeDetail(req: Request, res: Response) {
   const { empresaId } = actorOf(req);
   const s = getStore(); const disputeId = id(req.params.id);
   const row = await dispute(empresaId, disputeId);
-  const [evidence, events] = await Promise.all([
+  const [evidence, events, pendingSubmission, uncertainSubmission] = await Promise.all([
     s.list(R_DISPUTE_EVIDENCE, { page: page(req.query.evidence_page), pageSize: 25, filter: { empresa_id: empresaId, dispute_id: disputeId }, sort: 'id', dir: 'desc' }),
     s.list(R_DISPUTE_EVENTS, { page: page(req.query.events_page), pageSize: 25, filter: { empresa_id: empresaId, dispute_id: disputeId }, sort: 'id', dir: 'desc' }),
+    s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_PENDING' }),
+    s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_UNCERTAIN' }),
   ]);
-  const unresolvedSubmission = events.rows.find((event) =>
-    ['SUBMISSION_PENDING', 'SUBMISSION_UNCERTAIN'].includes(String(event.to_status))
-  );
+  const unresolvedSubmission = pendingSubmission || uncertainSubmission;
   noCache(res);
   res.json({ dispute: row, evidence: { ...evidence, rows: evidence.rows.map(clean) }, events: { ...events, rows: events.rows.map(clean) },
     provider_submission: row.provider === 'PAGBANK' ? String(unresolvedSubmission?.to_status || 'PAGBANK_API') : 'MANUAL_ONLY',

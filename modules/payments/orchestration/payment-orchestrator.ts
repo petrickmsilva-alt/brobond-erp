@@ -494,12 +494,12 @@ export class PaymentOrchestrator {
             ? existing.evidence as Record<string, unknown> : {};
           const existingAliases = referenciasAlternativasPersistiveis(existingEvidence.provider_reference_aliases);
           const aliasesChanged = JSON.stringify([...existingAliases].sort()) !== JSON.stringify([...providerReferenceAliases].sort());
-          const changed = refunded !== Number(existing.refund_amount || 0) ||
-            reviewRequired !== (existing.dispute_review_required === true) || aliasesChanged;
-          if (changed) {
+          const financialChanged = refunded !== Number(existing.refund_amount || 0) ||
+            reviewRequired !== (existing.dispute_review_required === true);
+          if (financialChanged || aliasesChanged) {
             // A later refund/chargeback invalidates the imported reconciliation;
             // preserve the historical bank link, but never claim it is still matched.
-            if (existing.payout_id) {
+            if (financialChanged && existing.payout_id) {
               const payout = await s.findOneWhere(R_PAYOUTS, { empresa_id: empresaId, id: Number(existing.payout_id) }, tx);
               if (payout) {
                 // Sempre bloqueia/atualiza o repasse antes da liquidação, até se
@@ -513,7 +513,7 @@ export class PaymentOrchestrator {
             await s.update(R_SETTLEMENTS, Number(existing.id), {
               refund_amount: refunded, chargeback_amount: chargedBack, dispute_review_required: reviewRequired,
               evidence: { ...existingEvidence, provider_reference_aliases: providerReferenceAliases },
-              status: existing.payout_id || reviewRequired ? 'DIVERGENT' : 'UNRECONCILED', updated_at: now(),
+              status: financialChanged ? (existing.payout_id || reviewRequired ? 'DIVERGENT' : 'UNRECONCILED') : existing.status, updated_at: now(),
             }, tx);
           }
         }

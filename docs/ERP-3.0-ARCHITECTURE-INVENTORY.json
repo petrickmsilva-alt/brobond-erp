@@ -1,5 +1,5 @@
 {
-  "gerado_em": "2026-12-15T15:22:29.290Z",
+  "gerado_em": "2026-12-15T20:26:20.021Z",
   "fonte_de_verdade_do_schema": "db/schema.sql + db/migrations/*.sql (PostgreSQL); Prisma = bounded context do commerce",
   "migrations": {
     "sql": 144,
@@ -85,12 +85,12 @@
     }
   ],
   "modulos": {
-    "total": 153,
-    "navegaveis": 153,
+    "total": 158,
+    "navegaveis": 158,
     "planejados": 0,
     "areas": 11,
     "grupos": 34,
-    "com_recurso": 112
+    "com_recurso": 117
   },
   "rotas": {
     "total": 520,
@@ -216,16 +216,16 @@
   "testes": {
     "server": {
       "arquivos": 411,
-      "casos": 3164
+      "casos": 3177
     },
     "client": {
       "arquivos": 136,
-      "casos": 1137
+      "casos": 1138
     },
-    "total": 4301
+    "total": 4315
   },
   "integracoes": {
-    "arquivos_modules": 130,
+    "arquivos_modules": 131,
     "arquivos_server_modules": 1
   },
   "achados": [

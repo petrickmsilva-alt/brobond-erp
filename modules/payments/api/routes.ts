@@ -47,7 +47,7 @@ paymentsRouter.post('/payouts/import', wrap(importPayout));
 paymentsRouter.post('/providers/PAGBANK/3ds/bootstrap', wrap(async (req, res) => {
   const { empresaId } = authorize(req);
   const configured = await account(empresaId, 'PAGBANK');
-  if (configured.provider.code !== 'PAGBANK') throw new HttpError(409, 'Adaptador PagBank indisponível.');
+  if (configured.provider.code !== 'PAGBANK' || configured.config?.ativo !== true) throw new HttpError(409, 'Ative a integração PagBank antes de iniciar uma sessão 3DS.');
   const bootstrap = await (configured.provider as PagBankProvider).create3dsBootstrap(configured.context);
   res.setHeader('Cache-Control', 'private, no-store');
   res.json({ session: bootstrap.session, public_key: bootstrap.publicKey, env: bootstrap.environment, expires_in: bootstrap.expiresIn });
@@ -59,7 +59,7 @@ paymentsRouter.post('/providers/PAGBANK/edi/import', wrap(async (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > new Date().toISOString().slice(0, 10))
     throw new HttpError(400, 'Informe uma data EDI válida, não futura.');
   const configured = await account(empresaId, 'PAGBANK');
-  if (configured.provider.code !== 'PAGBANK') throw new HttpError(409, 'PagBank não está configurado para esta empresa.');
+  if (configured.provider.code !== 'PAGBANK' || configured.config?.ativo !== true) throw new HttpError(409, 'Ative a integração PagBank antes de importar extratos EDI.');
   const [financial, cashouts] = await Promise.all([
     fetchPagBankEdiDay(configured.context, date, 'financial'),
     fetchPagBankEdiDay(configured.context, date, 'cashouts'),
@@ -129,7 +129,7 @@ paymentsRouter.get('/disputes', wrap(listDisputes));
 paymentsRouter.get('/disputes/:id', wrap(disputeDetail));
 paymentsRouter.post('/disputes', wrap(registerDispute));
 paymentsRouter.post('/disputes/:id/evidence', wrap(addDisputeEvidence));
-paymentsRouter.post('/disputes/:id/pagbank-submit', wrap(async (req, res) => {
+paymentsRouter.post('/disputes/:id/pagbank-submit', express.raw({ type: 'application/pdf', limit: '4mb' }), wrap(async (req, res) => {
   const { empresaId, actor } = authorize(req, true);
   if (actor.perfil !== 'admin') throw new HttpError(403, 'Somente administradores podem enviar defesa ao PagBank.');
   exigirReautenticacao(req);
@@ -137,11 +137,17 @@ paymentsRouter.post('/disputes/:id/pagbank-submit', wrap(async (req, res) => {
   if (!Number.isSafeInteger(disputeId) || disputeId <= 0) throw invalid();
   const operationKey = String(req.get('Idempotency-Key') || '');
   if (!/^[A-Za-z0-9._:-]{8,160}$/.test(operationKey)) throw new HttpError(400, 'Informe Idempotency-Key válida.');
-  const encoded = req.body?.pdf_base64;
-  if (typeof encoded !== 'string' || encoded.length > 5_600_000 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))
-    throw new HttpError(400, 'Envie o PDF em base64 válido (máximo de 4 MB).');
-  const pdf = Buffer.from(encoded, 'base64');
-  if (pdf.length > 4 * 1024 * 1024 || pdf.toString('base64') !== encoded) throw new HttpError(400, 'PDF excede 4 MB ou base64 inválido.');
+  let pdf: Buffer;
+  if (Buffer.isBuffer(req.body)) pdf = req.body;
+  else {
+    const encoded = req.body?.pdf_base64;
+    if (typeof encoded !== 'string' || encoded.length > 5_600_000 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))
+      throw new HttpError(400, 'Envie um PDF válido de até 4 MB.');
+    pdf = Buffer.from(encoded, 'base64');
+    if (pdf.toString('base64') !== encoded) throw new HttpError(400, 'PDF base64 inválido.');
+  }
+  if (pdf.length < 8 || pdf.length > 4 * 1024 * 1024 || pdf.subarray(0, 5).toString('ascii') !== '%PDF-')
+    throw new HttpError(400, 'Envie um arquivo PDF válido de até 4 MB.');
   const requestHash = createHash('sha256').update(pdf).digest('hex');
   const eventKey = `pagbank-submit:${disputeId}:${createHash('sha256').update(operationKey).digest('hex')}`;
   const configured = await account(empresaId, 'PAGBANK');
@@ -159,8 +165,11 @@ paymentsRouter.post('/disputes/:id/pagbank-submit', wrap(async (req, res) => {
       if (previous.request_hash !== requestHash) throw new HttpError(409, 'Idempotency-Key já usada com outro PDF.');
       throw new HttpError(409, 'Envio anterior registrado; consulte o status do chargeback antes de qualquer nova tentativa.');
     }
-    const unresolved = await s.list(R_DISPUTE_EVENTS, { page: 1, pageSize: 10, filter: { empresa_id: empresaId, dispute_id: disputeId } }, tx);
-    if (unresolved.rows.some((e) => ['SUBMISSION_PENDING', 'SUBMISSION_UNCERTAIN'].includes(String(e.to_status))))
+    const unresolved = await Promise.all([
+      s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_PENDING' }, tx),
+      s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_UNCERTAIN' }, tx),
+    ]);
+    if (unresolved.some(Boolean))
       throw new HttpError(409, 'Há um envio externo pendente ou incerto; consulte o PagBank antes de reenviar.');
     const changed = await s.tryUpdateIf(R_DISPUTES, disputeId,
       { empresa_id: empresaId, status: row.status, version: row.version ?? null },
@@ -175,6 +184,7 @@ paymentsRouter.post('/disputes/:id/pagbank-submit', wrap(async (req, res) => {
     return { row: changed, event };
   }, 'read committed');
   const ctx = { ...configured.context, operationKey: `chargeback:${disputeId}:${operationKey}` };
+  let uploadStarted = false;
   try {
     const chargeback = await provider.getChargeback(ctx, String(pending.row.external_dispute_id));
     if (chargeback.status !== 'AWAITING_EVIDENCE') {
@@ -189,6 +199,7 @@ paymentsRouter.post('/disputes/:id/pagbank-submit', wrap(async (req, res) => {
       });
       throw new HttpError(409, `PagBank informou o estado ${String(chargeback.status)}; o PDF não foi enviado.`);
     }
+    uploadStarted = true;
     const result = await provider.submitChargebackEvidence(ctx, String(pending.row.external_dispute_id), pdf);
     await locked(empresaId, `dispute-submit:${disputeId}`, async (tx) => {
       const changed = await s.tryUpdateIf(R_DISPUTES, disputeId,
@@ -205,10 +216,13 @@ paymentsRouter.post('/disputes/:id/pagbank-submit', wrap(async (req, res) => {
     res.json({ ok: true, status: 'EVIDENCE_SUBMITTED', provider: 'PAGBANK' });
   } catch (error) {
     if (!(error instanceof HttpError && error.status === 409 && String(error.message).startsWith('PagBank informou'))) {
-      await locked(empresaId, `dispute-submit:${disputeId}`, async (tx) => {
+      const { PaymentError } = await import('../domain/payment');
+      const uncertain = uploadStarted && (!(error instanceof PaymentError) || error.ambiguous);
+      await locked(empresaId, 'dispute-submit:' + disputeId, async (tx) => {
         await s.update(R_DISPUTE_EVENTS, Number(pending.event.id), {
-          kind: 'TRANSITION', to_status: 'SUBMISSION_UNCERTAIN',
-          note: 'Resultado externo incerto; consultar PagBank antes de reenviar.',
+          kind: uncertain ? 'TRANSITION' : 'NOTE',
+          to_status: uncertain ? 'SUBMISSION_UNCERTAIN' : pending.row.status,
+          note: uncertain ? 'Resultado externo incerto; consultar PagBank antes de reenviar.' : 'Pré-validação falhou antes do upload; nenhum envio externo foi iniciado.',
         }, tx);
       }, 'read committed');
     }
@@ -233,44 +247,74 @@ paymentsRouter.get('/disputes/:id/pagbank-status', wrap(async (req, res) => {
     chargeback.status === 'WON' ? 'WON' :
     chargeback.status === 'LOST' ? 'LOST' :
     ['CLOSED', 'EXPIRED'].includes(String(chargeback.status)) ? 'CLOSED' : null;
-  const unresolvedEvents = await s.list(R_DISPUTE_EVENTS, {
-    page: 1, pageSize: 1000, filter: { empresa_id: empresaId, dispute_id: disputeId },
-  });
-  const hasUnresolvedSubmission = unresolvedEvents.rows.some((event) =>
-    ['SUBMISSION_PENDING', 'SUBMISSION_UNCERTAIN'].includes(String(event.to_status))
-  );
+  const [pendingEvent, uncertainEvent] = await Promise.all([
+    s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_PENDING' }),
+    s.findOneWhere(R_DISPUTE_EVENTS, { empresa_id: empresaId, dispute_id: disputeId, to_status: 'SUBMISSION_UNCERTAIN' }),
+  ]);
+  const hasUnresolvedSubmission = !!(pendingEvent || uncertainEvent);
+  const pendingAgeMs = pendingEvent?.created_at ? Date.now() - new Date(String(pendingEvent.created_at)).getTime() : Number.POSITIVE_INFINITY;
+  if (pendingEvent && pendingAgeMs >= 0 && pendingAgeMs < 5 * 60_000 && chargeback.status === 'AWAITING_EVIDENCE') {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ provider: 'PAGBANK', external_status: chargeback.status, local_status: row.status, submission_in_progress: true });
+    return;
+  }
+  if (mapped && ['WON', 'LOST'].includes(mapped) && mapped !== row.status) {
+    // Reuse the canonical transition so LOST posts the chargeback expense and both outcomes update settlement/payout accounting atomically.
+    const previousBody = req.body;
+    const previousKey = req.headers['idempotency-key'];
+    req.body = {
+      status: mapped,
+      note: 'Desfecho confirmado diretamente pela consulta ao PagBank.',
+      external_reference: String(chargeback.id || row.external_dispute_id),
+      confirm_external: true,
+      expected_version: Number(row.version || 0),
+    };
+    req.headers['idempotency-key'] = 'pagbank-status:' + disputeId + ':' + Number(row.version || 0) + ':' + mapped;
+    const internalResponse = { setHeader() { return this; }, json() { return this; } } as unknown as Response;
+    try { await transitionDispute(req, internalResponse); }
+    finally {
+      req.body = previousBody;
+      if (previousKey === undefined) delete req.headers['idempotency-key'];
+      else req.headers['idempotency-key'] = previousKey;
+    }
+    const current = await s.findOneWhere(R_DISPUTES, { empresa_id: empresaId, id: disputeId });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ provider: 'PAGBANK', external_status: chargeback.status, local_status: current?.status || row.status, financial_transition: true });
+    return;
+  }
+  let localStatus = row.status;
   if (mapped && (mapped !== row.status || hasUnresolvedSubmission)) {
-    await locked(empresaId, `dispute-submit:${disputeId}`, async (tx) => {
+    const persisted = await locked(empresaId, 'dispute-submit:' + disputeId, async (tx) => {
       const changed = await s.tryUpdateIf(R_DISPUTES, disputeId,
         { empresa_id: empresaId, status: row.status, version: row.version ?? null },
         { status: mapped, version: Number(row.version || 0) + 1, updated_at: new Date().toISOString() }, tx);
-      if (changed) {
-        const previousEvents = await s.list(R_DISPUTE_EVENTS, {
-          page: 1, pageSize: 1000, filter: { empresa_id: empresaId, dispute_id: disputeId },
+      if (!changed) return false;
+      for (const previousEvent of [pendingEvent, uncertainEvent].filter(Boolean)) {
+        await s.update(R_DISPUTE_EVENTS, Number(previousEvent!.id), {
+          to_status: mapped, note: 'Resultado de envio reconciliado pela consulta direta ao PagBank.',
         }, tx);
-        for (const previousEvent of previousEvents.rows) {
-          if (['SUBMISSION_PENDING', 'SUBMISSION_UNCERTAIN'].includes(String(previousEvent.to_status))) {
-            await s.update(R_DISPUTE_EVENTS, Number(previousEvent.id), {
-              to_status: mapped, note: 'Resultado de envio reconciliado pela consulta direta ao PagBank.',
-            }, tx);
-          }
-        }
-        await s.insert(R_DISPUTE_EVENTS, {
-          empresa_id: empresaId, dispute_id: disputeId, kind: 'TRANSITION',
-          from_status: row.status, to_status: mapped, external_reference: String(row.external_dispute_id),
-          note: 'Status consultado diretamente no PagBank.',
-          idempotency_key: `pagbank-status:${disputeId}:${Number(row.version || 0)}:${mapped}`.slice(0, 160),
-          request_hash: createHash('sha256').update(`${disputeId}:${row.version || 0}:${mapped}`).digest('hex'),
-          created_by: actor.id, created_at: new Date().toISOString(),
-        }, tx);
-        await s.audit({ empresa_id: empresaId, usuario_id: actor.id, usuario: actor.name, acao: 'ajuste',
-          recurso: 'payment_disputes', registro_id: disputeId, descricao: 'Status de chargeback sincronizado com PagBank',
-          dados: { from_status: row.status, to_status: mapped } }, tx);
       }
+      await s.insert(R_DISPUTE_EVENTS, {
+        empresa_id: empresaId, dispute_id: disputeId, kind: 'TRANSITION',
+        from_status: row.status, to_status: mapped, external_reference: String(row.external_dispute_id),
+        note: 'Status consultado diretamente no PagBank.',
+        idempotency_key: ('pagbank-status:' + disputeId + ':' + Number(row.version || 0) + ':' + mapped).slice(0, 160),
+        request_hash: createHash('sha256').update(disputeId + ':' + (row.version || 0) + ':' + mapped).digest('hex'),
+        created_by: actor.id, created_at: new Date().toISOString(),
+      }, tx);
+      await s.audit({ empresa_id: empresaId, usuario_id: actor.id, usuario: actor.name, acao: 'ajuste',
+        recurso: 'payment_disputes', registro_id: disputeId, descricao: 'Status de chargeback sincronizado com PagBank',
+        dados: { from_status: row.status, to_status: mapped } }, tx);
+      return true;
     }, 'read committed');
+    if (persisted) localStatus = mapped;
+    else {
+      const current = await s.findOneWhere(R_DISPUTES, { empresa_id: empresaId, id: disputeId });
+      localStatus = current?.status || row.status;
+    }
   }
   res.setHeader('Cache-Control', 'private, no-store');
-  res.json({ provider: 'PAGBANK', external_status: chargeback.status, local_status: mapped || row.status });
+  res.json({ provider: 'PAGBANK', external_status: chargeback.status, local_status: localStatus });
 }));
 paymentsRouter.post('/disputes/:id/transition', wrap(transitionDispute));
 function authorize(req: Request, manage = false) {
@@ -334,7 +378,7 @@ paymentsRouter.put(
     if (credentials?.debit_3ds_enabled && !['true', 'false'].includes(credentials.debit_3ds_enabled)) throw invalid();
     if (credentials?.enabled_methods && credentials.enabled_methods.split(',').some((m: string) => !['PIX', 'CREDIT_CARD', 'DEBIT_CARD', 'BOLETO'].includes(m.trim().toUpperCase())))
       throw invalid();
-    if ((credentials?.edi_user && !/^\\d{5,20}$/.test(credentials.edi_user)) || (credentials?.edi_token && credentials.edi_token.length > 512))
+    if ((credentials?.edi_user && !/^\d{5,20}$/.test(credentials.edi_user)) || (credentials?.edi_token && credentials.edi_token.length > 512))
       throw invalid();
     if (credentials?.return_url && !/^https:\/\//.test(credentials.return_url)) throw invalid();
     if (credentials?.notification_url && !/^https:\/\//.test(credentials.notification_url)) throw invalid();

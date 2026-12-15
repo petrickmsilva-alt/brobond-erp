@@ -3,7 +3,7 @@
 > **DOCUMENTO HISTÓRICO — NÃO É O ESTADO ATUAL.** Este arquivo preserva a auditoria da Fase 0 e os números observados até 14/11/2026. O inventário estrutural mais recente disponível no repositório foi gerado em 03/12/2026: [`../ERP-3.0-ARCHITECTURE-INVENTORY.json`](../ERP-3.0-ARCHITECTURE-INVENTORY.json). Naquela geração, o inventário registrou 134 migrations SQL, 243 tabelas, 686 índices, 503 constraints, 199 recursos e 519 rotas. Não use os números, conclusões ou gaps do corpo deste arquivo como descrição da `main` atual; regenere com `npm run architecture:audit` para obter um novo snapshot.
 >
 > Correção factual preservada: o cliente é **Vite 6 + React 18.3.1**; a linha "React 19" abaixo era imprecisa (`client/package.json`).
-**Data:** 2026-11-07 · **Branch:** `architecture/fase-0-blueprint` · **Base:** `main`
+**Snapshot revalidado:** 2026-12-15 · **Branch:** `architecture/fase-0-blueprint` · **Base:** `main`
 **Método:** leitura direta do código + execução dos gates do repositório.
 **Fonte dos números:** `npm run architecture:audit`, `npm run audit:menu`,
 `npm run audit:ux`, suítes de teste e inspeção de `db/`, `server/src/`,
@@ -40,29 +40,20 @@ Saída de `npm run architecture:audit` nesta baseline:
 
 | Dimensão | Valor |
 |---|---:|
-| Migrations SQL (`db/migrations/*.sql`) | **104** |
-| Migrations Prisma (`prisma/migrations/`) | **7** |
-| Tabelas no SQL do ERP | **212** (com `empresa_id`: **192**) |
-| Índices nomeados | **580** |
-| Constraints nomeadas | **386** |
-| Recursos de API (`RESOURCES`) | **174** (multiempresa: **156**) |
-| Cobertura de tenant | **89,7%** dos recursos com tabela |
-| Recursos com RBAC restrito | **80** |
-| Módulos de navegação (`MODULES`) | **144** (áreas: 11, grupos: 35) |
-| Rotas HTTP | **474** |
+| Migrations SQL (`db/migrations/*.sql`) | **144** |
+| Migrations Prisma (`prisma/migrations/`) | **6** |
+| Tabelas no SQL do ERP | **243** (com `empresa_id`: **192**) |
+| Índices nomeados | **693** |
+| Constraints nomeadas | **533** |
+| Recursos de API (`RESOURCES`) | **199** (multiempresa: **156**) |
+| Cobertura de tenant | **89,9%** dos recursos com tabela |
+| Recursos com RBAC restrito | **94** |
+| Módulos de navegação (`MODULES`) | **158** (áreas: 11, grupos: 35) |
+| Rotas HTTP | **520** |
 | Modelos Prisma | **11** (com `empresaId`: 5) |
-| Casos de teste declarados | **3.578** em 427 arquivos |
+| Casos de teste declarados | **4.315** em 547 arquivos |
 
-> **Reconciliação numérica (Fases 0–2).** A baseline da Fase 0 reportava
-> 103 migrations, 184 tabelas com `empresa_id`, 570 índices e 3.533 casos de
-> teste. As diferenças são todas explicadas: a Fase 1 **corrigiu um defeito do
-> parser de DDL** que perdia colunas *inline* (8 tabelas `payment_*` apareciam
-> sem `empresa_id` — falso positivo), elevando a cobertura real para **192/212**;
-> a Fase 2 adicionou a migration aditiva `0104_crm_integridade_multempresa.sql`
-> (104 migrations, +10 índices) e 3 arquivos de teste. **Recursos = 174** em
-> ambas as fases (nenhum recurso foi criado ou removido). O número **176** que
-> já circulou em revisões é o total de linhas da tabela do `RBAC-MATRIX.md`
-> (174 recursos + cabeçalho + separador) — não é a contagem de recursos.
+> **Reconciliação do snapshot 2026-12-15.** Os números desta tabela foram regenerados diretamente dos arquivos SQL, resources.ts, modules.ts, rotas HTTP e arquivos de teste. O inventário completo está em docs/ERP-3.0-ARCHITECTURE-INVENTORY.json. A auditoria encontrou 39 tabelas sem recurso CRUD genérico; são operadas por endpoints especializados, filas, projeções ou infraestrutura. Não foram reportados erros de coerência entre recursos, tabelas, tenant e Prisma.
 
 Código (linhas): `server/src` + `modules` + `packages` ≈ **254 mil linhas**
 de TypeScript; `client/src` com **344** arquivos `.ts/.tsx`; `server/src` com

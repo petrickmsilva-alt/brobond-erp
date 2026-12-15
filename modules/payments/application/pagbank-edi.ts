@@ -110,16 +110,21 @@ export function buildPagBankPayoutCandidates(
     group.urs.add(ur);
     groups.set(payoutReference, group);
   }
+  const financialByUr = new Map<string, Record<string, unknown>[]>();
+  for (const row of financial) {
+    const ur = String(row.codigo_ur || '').trim(); if (!ur) continue;
+    const bucket = financialByUr.get(ur) || []; bucket.push(row); financialByUr.set(ur, bucket);
+  }
   const candidates: Record<string, unknown>[] = [];
   for (const [payoutReference, group] of groups) {
     if (group.invalid) continue;
-    const rows = financial.filter((row) => group.urs.has(String(row.codigo_ur || '').trim()) &&
-      String(row.tipo_evento || '').trim().padStart(2, '0') === '01');
+    const rows = [...group.urs].flatMap((ur) => financialByUr.get(ur) || []);
     if (!rows.length) continue;
     const seen = new Set<string>();
     const transactions: Record<string, unknown>[] = [];
     let unsupported = false;
     for (const row of rows) {
+      if (String(row.tipo_evento || '').trim().padStart(2, '0') !== '01') { unsupported = true; break; }
       const reference = String(row.codigo_transacao || '').trim();
       const candidates = [...new Set([
         row.codigo_transacao, row.tid, row.nsu, row.tx_id, row.codigo_autorizacao,

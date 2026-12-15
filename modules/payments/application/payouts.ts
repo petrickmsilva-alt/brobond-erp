@@ -74,7 +74,7 @@ export function normalizePayout(raw: unknown) {
     const net = integer(l.net_amount, 'Líquido');
     if (gross_amount - provider_fee - gateway_fee - installment_fee - antifraud_fee - anticipation_fee - boleto_fee - issuer_fee - refund_amount - chargeback_amount !== net)
       throw new HttpError(400, `Valores da transação ${provider_reference} não fecham.`);
-    return { provider_reference, ...(provider_reference_candidates.length > 1 ? { provider_reference_candidates } : {}), gross_amount, provider_fee, gateway_fee, installment_fee, antifraud_fee, anticipation_fee, boleto_fee, issuer_fee, refund_amount, chargeback_amount, net_amount: net };
+    return { provider_reference, ...(provider_reference_candidates.length > 1 ? { provider_reference_candidates } : {}), gross_amount, provider_fee, gateway_fee, installment_fee, antifraud_fee, ...(l.anticipation_fee !== undefined ? { anticipation_fee } : {}), ...(l.boleto_fee !== undefined ? { boleto_fee } : {}), ...(l.issuer_fee !== undefined ? { issuer_fee } : {}), refund_amount, chargeback_amount, net_amount: net };
   }).sort((a, b) => a.provider_reference < b.provider_reference ? -1 : a.provider_reference > b.provider_reference ? 1 : 0);
   const sum = transactions.reduce((n, l) => n + l.net_amount, 0);
   if (!Number.isSafeInteger(sum) || sum !== net_amount) throw new HttpError(400, 'A soma dos líquidos não confere com o repasse.');
@@ -95,8 +95,8 @@ function page(v: unknown, fallback: number, max: number) {
   return n;
 }
 function id(v: unknown) { const n = Number(v); if (!Number.isSafeInteger(n) || n < 1) throw new HttpError(400, 'Identificador inválido.'); return n; }
-export function settlementReferenceMap(rows: Row[]): Map<string, Row> {
-  const map = new Map<string, Row>();
+export function settlementReferenceMap(rows: Row[]): Map<string, Row | null> {
+  const map = new Map<string, Row | null>();
   for (const row of rows) {
     const evidence = row.evidence && typeof row.evidence === 'object' && !Array.isArray(row.evidence)
       ? row.evidence as Record<string, unknown> : {};
@@ -106,26 +106,36 @@ export function settlementReferenceMap(rows: Row[]): Map<string, Row> {
       .map((value) => value.trim());
     for (const reference of new Set(references)) {
       const existing = map.get(reference);
-      if (existing && Number(existing.id) !== Number(row.id))
-        throw new HttpError(409, 'Referência externa ambígua entre liquidações; conciliação automática bloqueada.');
-      map.set(reference, row);
+      if (map.has(reference) && (!existing || Number(existing.id) !== Number(row.id))) map.set(reference, null);
+      else if (!map.has(reference)) map.set(reference, row);
     }
   }
   return map;
 }
-export function resolveLineSettlement(line: Line, references: Map<string, Row>): Row {
-  const candidates = line.provider_reference_candidates?.length
-    ? line.provider_reference_candidates : [line.provider_reference];
-  const matches = new Map<number, Row>();
+export function resolveLineSettlement(line: Line, references: Map<string, Row | null>): Row {
+  const candidates = line.provider_reference_candidates?.length ? line.provider_reference_candidates : [line.provider_reference];
+  const matches = new Map<number, Row>(); let ambiguous = false;
   for (const reference of candidates) {
+    if (!references.has(reference)) continue;
     const settlement = references.get(reference);
-    if (settlement) matches.set(Number(settlement.id), settlement);
+    if (!settlement) { ambiguous = true; continue; }
+    matches.set(Number(settlement.id), settlement);
   }
-  if (matches.size !== 1)
-    throw new HttpError(matches.size ? 409 : 422, matches.size
-      ? 'Referências alternativas apontam para liquidações diferentes; importação bloqueada.'
-      : `Transação ${line.provider_reference} não existe no Payment Engine desta empresa.`);
-  return [...matches.values()][0];
+  if (ambiguous) throw new HttpError(409, 'Referência externa ambígua entre liquidações; esta transação exige revisão manual.');
+  if (matches.size === 1) return [...matches.values()][0];
+  if (matches.size > 1) throw new HttpError(409, 'Referências alternativas apontam para liquidações diferentes; importação bloqueada.');
+  throw new HttpError(422, 'Transação ' + line.provider_reference + ' não existe no Payment Engine desta empresa.');
+}
+function mapReportLinesToSettlements(report: { transactions: Line[] }, settlements: Row[]): Map<number, Line> {
+  const references = settlementReferenceMap(settlements);
+  const result = new Map<number, Line>();
+  for (const line of report.transactions) {
+    const settlement = resolveLineSettlement(line, references);
+    const settlementId = Number(settlement.id);
+    if (result.has(settlementId)) throw new HttpError(409, 'Duas linhas do relatório apontam para a mesma liquidação; conciliação bloqueada.');
+    result.set(settlementId, line);
+  }
+  return result;
 }
 
 export async function listPayouts(req: Request, res: Response) {
@@ -219,9 +229,9 @@ export async function conciliarRepasse(
     const currentBank = await s.findOneWhere(R_EXTRATO, { empresa_id: empresaId, id: bankId }, tx);
     const currentSettlements = await s.list(R_SETTLEMENTS, { page: 1, pageSize: 1000, filter: { empresa_id: empresaId, payout_id: payoutId } }, tx);
     const currentReport = reportFromSettlements(payout, currentSettlements.rows);
-    const lines = new Map(currentReport?.transactions.map((line) => [line.provider_reference, line]) || []);
+    const lines = currentReport ? mapReportLinesToSettlements(currentReport, currentSettlements.rows) : new Map<number, Line>();
     if (!bankMatches(currentBank, Number(payout.net_amount)) || !currentReport || currentSettlements.total !== currentSettlements.rows.length ||
-        currentSettlements.rows.some((row) => row.status !== 'MATCHED' || !lines.has(String(row.provider_reference)) || mismatch(row, lines.get(String(row.provider_reference))!)))
+        currentSettlements.rows.some((row) => row.status !== 'MATCHED' || !lines.has(Number(row.id)) || mismatch(row, lines.get(Number(row.id))!)))
       throw new HttpError(409, 'Conciliação anterior não corresponde mais às evidências atuais.');
     for (const settlement of currentSettlements.rows) await aplicarTaxasSettlement(empresaId, settlement, currentBank!, tx);
     return { payout, idempotente: true };
@@ -234,9 +244,9 @@ export async function conciliarRepasse(
   if (await s.findOneWhere(R_PAYOUTS, { empresa_id: empresaId, bank_transaction_id: bankId }, tx)) throw new HttpError(409, 'Transação de extrato já vinculada a outro repasse.');
   const settlements = await s.list(R_SETTLEMENTS, { page: 1, pageSize: 1000, filter: { empresa_id: empresaId, payout_id: payoutId } }, tx);
   const statement = reportFromSettlements(payout, settlements.rows);
-  const statementLines = new Map(statement?.transactions.map((line) => [line.provider_reference, line]) || []);
+  const statementLines = statement ? mapReportLinesToSettlements(statement, settlements.rows) : new Map<number, Line>();
   if (settlements.total !== settlements.rows.length || !statement || settlements.rows.some((r) => r.status === 'DIVERGENT' ||
-      !statementLines.has(String(r.provider_reference)) || mismatch(r, statementLines.get(String(r.provider_reference))!)))
+      !statementLines.has(Number(r.id)) || mismatch(r, statementLines.get(Number(r.id))!)))
     throw new HttpError(409, 'Liquidações incompletas ou divergentes; nenhuma conciliação foi aplicada.');
   const updated = await s.tryUpdateIf(R_PAYOUTS, payoutId, { empresa_id: empresaId, status: 'IMPORTED', bank_transaction_id: null }, { bank_transaction_id: bankId, status: 'MATCHED', updated_at: new Date().toISOString() }, tx);
   if (!updated) throw new HttpError(409, 'Repasse mudou durante a conciliação; atualize e tente novamente.');
@@ -334,6 +344,8 @@ export async function correctPayout(req: Request, res: Response) {
       if (await s.findOneWhere(R_PAYOUT_REVISIONS, { empresa_id: empresaId, payout_id: payoutId, content_hash: hash }, tx))
         throw new HttpError(409, 'Esta versão já existiu; não é possível reaplicá-la silenciosamente.');
       const targets = report.transactions.map((line) => { const settlement = resolveLineSettlement(line, byRef); return { line, settlement, divergent: mismatch(settlement, line) }; });
+      if (new Set(targets.map((target) => Number(target.settlement.id))).size !== settlements.rows.length)
+        throw new HttpError(409, 'A correção deve apontar cada liquidação exatamente uma vez, sem aliases duplicados.');
       const bank = payout.bank_transaction_id ? await s.findOneWhere(R_EXTRATO, { empresa_id: empresaId, id: payout.bank_transaction_id }, tx) : null;
       const invalidBank = !!payout.bank_transaction_id && !bankMatches(bank, report.net_amount);
       const anyDivergence = targets.some((t) => t.divergent) || invalidBank;

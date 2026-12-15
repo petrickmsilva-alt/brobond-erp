@@ -36,7 +36,7 @@ export default function PaymentDisputesPage() {
   const [amount, setAmount] = useState(''); const [reason, setReason] = useState(''); const [due, setDue] = useState('');
   const [kind, setKind] = useState('NOTE'); const [description, setDescription] = useState(''); const [content, setContent] = useState('');
   const [target, setTarget] = useState(''); const [note, setNote] = useState(''); const [externalRef, setExternalRef] = useState(''); const [confirmed, setConfirmed] = useState(false);
-  const [providerPdf, setProviderPdf] = useState<File | null>(null); const [providerBusy, setProviderBusy] = useState(false);
+  const [providerPdf, setProviderPdf] = useState<File | null>(null); const [providerBusy, setProviderBusy] = useState(false); const [reauthPassword, setReauthPassword] = useState('');
   const keyFor = useIdempotencyKey();
   useEffect(() => {
     if (!canManage || creating) return;
@@ -61,15 +61,13 @@ export default function PaymentDisputesPage() {
     }
     setProviderBusy(true); setError('');
     try {
-      const bytes = new Uint8Array(await providerPdf.arrayBuffer());
-      let binary = '';
-      for (let offset = 0; offset < bytes.length; offset += 0x8000)
-        binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
-      await apiFetch(`/commerce/payments/disputes/${id}/pagbank-submit`, {
-        method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() },
-        body: JSON.stringify({ pdf_base64: btoa(binary) }),
+      if (!reauthPassword) throw new Error('Confirme sua senha para autorizar o envio da defesa.');
+      await apiFetch('/auth/reautenticar', { method: 'POST', body: JSON.stringify({ senha: reauthPassword }) });
+      await apiFetch('/commerce/payments/disputes/' + id + '/pagbank-submit', {
+        method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID(), 'Content-Type': 'application/pdf' },
+        body: providerPdf,
       });
-      setProviderPdf(null);
+      setProviderPdf(null); setReauthPassword('');
       await refreshDispute();
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar a defesa ao PagBank.'); }
     finally { setProviderBusy(false); }
@@ -147,10 +145,13 @@ export default function PaymentDisputesPage() {
           </button>
           {['DISPUTE_OPENED', 'UNDER_REVIEW', 'EVIDENCE_REQUIRED'].includes(detail.dispute.status) && !['SUBMISSION_PENDING', 'SUBMISSION_UNCERTAIN'].includes(detail.provider_submission) && (
             <div className="flex flex-wrap items-end gap-3">
+              <label className="text-sm">Confirme sua senha
+                <input className="input mt-1 block" type="password" autoComplete="current-password" value={reauthPassword} onChange={(e) => setReauthPassword(e.target.value)} />
+              </label>
               <label className="text-sm">Defesa em PDF (máximo 4 MB)
                 <input className="input mt-1 block" type="file" accept="application/pdf,.pdf" onChange={(e) => setProviderPdf(e.target.files?.[0] || null)} />
               </label>
-              <button type="button" className="btn-primary" disabled={providerBusy || !providerPdf} onClick={() => void submitPagBankEvidence()}>
+              <button type="button" className="btn-primary" disabled={providerBusy || !providerPdf || !reauthPassword} onClick={() => void submitPagBankEvidence()}>
                 {providerBusy ? 'Enviando…' : 'Enviar defesa ao PagBank'}
               </button>
             </div>

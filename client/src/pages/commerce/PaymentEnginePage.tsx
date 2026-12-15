@@ -232,6 +232,7 @@ export default function PaymentEnginePage() {
             ...f,
             environment: p.environment || 'teste',
             enabled: p.status !== 'DISABLED' && p.status !== 'NOT_CONFIGURED',
+            ...(code === 'PAGBANK' ? { debit_3ds_enabled: p.debit_3ds_enabled === true } : {}),
           }));
       }
     } catch (e) {
@@ -638,7 +639,7 @@ export default function PaymentEnginePage() {
               <RefreshCw size={16} />
               Atualizar
             </button>
-            {section === 'reconciliacao' && canManage && <Link className="btn-secondary" to="/commerce/pagamentos/repasses">Repasses</Link>}
+            {section === 'reconciliacao' && canManage && <><Link className="btn-secondary" to="/commerce/pagamentos/repasses">Repasses</Link><Link className="btn-secondary" to="/commerce/pagamentos/disputas">Disputas</Link></>}
             {section === 'regras' && canManage && (
               <Link className="btn-primary" to="/commerce/pagamentos/regras/novo">
                 Nova regra

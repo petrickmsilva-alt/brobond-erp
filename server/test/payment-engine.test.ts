@@ -934,10 +934,12 @@ test('Payout reconciliation: resolves EDI transaction aliases to exactly one ten
     antifraud_fee: 0, refund_amount: 0, chargeback_amount: 0, net_amount: 9500,
   };
   assert.equal(resolveLineSettlement(line, references).id, 41);
-  assert.throws(() => settlementReferenceMap([
+  const withUnrelatedCollision = settlementReferenceMap([
     ...settlements,
     { id: 42, provider_reference: 'ORDE_87654321', evidence: { provider_reference_aliases: ['TID-12345678'] } },
-  ] as any[]));
+  ] as any[]);
+  assert.equal(resolveLineSettlement({ ...line, provider_reference_candidates: ['AUTH-12345678'] }, withUnrelatedCollision).id, 41);
+  assert.throws(() => resolveLineSettlement({ ...line, provider_reference_candidates: ['TID-12345678'] }, withUnrelatedCollision));
   assert.throws(() => resolveLineSettlement({ ...line, provider_reference_candidates: ['NO-MATCH-123'] }, references));
 });
 

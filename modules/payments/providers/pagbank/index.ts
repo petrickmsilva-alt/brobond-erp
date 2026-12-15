@@ -27,11 +27,11 @@ export class PagBankProvider extends GenericPaymentProvider {
     const out = [];
     if (enabled.has('PIX')) out.push(capability('PIX', { refund: true, partialRefund: true, requiredCustomerFields: [...requiredCustomerFields] }));
     if (enabled.has('CREDIT_CARD')) out.push(capability('CREDIT_CARD', {
-      cancel: true, refund: true, partialRefund: true, tokenization: true, maxInstallments: 12,
+      cancel: false, refund: true, partialRefund: true, tokenization: true, maxInstallments: 12,
       requiredCustomerFields: [...requiredCustomerFields],
     }));
     if (enabled.has('DEBIT_CARD') && ctx.credentials.debit_3ds_enabled === 'true') out.push(capability('DEBIT_CARD', {
-      cancel: true, refund: true, partialRefund: true, tokenization: true, threeDS: true,
+      cancel: false, refund: true, partialRefund: true, tokenization: true, threeDS: true,
       requiredCustomerFields: [...requiredCustomerFields],
     }));
     if (enabled.has('BOLETO')) out.push(capability('BOLETO', {
@@ -222,10 +222,12 @@ export class PagBankProvider extends GenericPaymentProvider {
     const bytes = Buffer.from(pdf);
     if (bytes.subarray(0, 5).toString('ascii') !== '%PDF-') throw new PaymentError('INVALID_REQUEST');
     const source = bytes.toString('latin1');
-    const pages = (source.match(/\/Type\s*\/Page(?!s)\b/g) || []).length;
-    const declaredPages = [...source.matchAll(/\/Type\s*\/Pages\b[\s\S]{0,512}?\/Count\s+(\d+)/g)]
+    // Count structural page objects only; PDF content streams can contain the literal text "/Type /Page".
+    const structuralSource = source.replace(/stream(?:\r\n|\n|\r)[\s\S]*?(?:\r\n|\n|\r)endstream/g, '');
+    const structuralPages = (structuralSource.match(/\/Type\s*\/Page(?!s)\b/g) || []).length;
+    const declaredPages = [...structuralSource.matchAll(/\/Type\s*\/Pages\b[\s\S]{0,512}?\/Count\s+(\d+)/g)]
       .map((match) => Number(match[1])).filter(Number.isSafeInteger);
-    if (pages > 18 || declaredPages.some((count) => count > 18) || !source.includes('%%EOF'))
+    if (structuralPages > 18 || declaredPages.some((count) => count > 18) || !source.includes('%%EOF'))
       throw new PaymentError('INVALID_REQUEST');
     if (!ctx.credentials.access_token) throw new PaymentError('PROVIDER_UNAVAILABLE');
     const base = ctx.environment === 'teste' ? 'https://sandbox.api.pagseguro.com' : 'https://api.pagseguro.com';
