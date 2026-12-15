@@ -22,6 +22,7 @@ test('PG backup: FK closure, nullable cycles, self references, text zeros, revok
       CREATE TABLE nodes (id serial PRIMARY KEY, parent_id int REFERENCES nodes(id));
       CREATE TABLE empty_rows (id serial PRIMARY KEY);
       CREATE TABLE fin_periodos_contabeis (id serial PRIMARY KEY, estado text);
+      CREATE TABLE fin_periodos_travas_empresa (empresa_id int PRIMARY KEY REFERENCES parents(id), versao bigint NOT NULL);
       CREATE TABLE usuarios (id serial PRIMARY KEY, nome text NOT NULL, senha_hash text, mfa_secret text, mfa_backup_hashes text, mfa_ativado_em timestamptz, mfa_ultimo_passo bigint, reset_token_hash text, reset_expira_em timestamptz, convite_token_hash text, convite_expira_em timestamptz);
       CREATE TABLE binary_files (id serial PRIMARY KEY, payload bytea NOT NULL);
       CREATE TABLE configuracoes (id serial PRIMARY KEY, chave text NOT NULL, valor text NOT NULL);
@@ -41,6 +42,12 @@ test('PG backup: FK closure, nullable cycles, self references, text zeros, revok
         RETURN NEW;
       END $$;
       CREATE TRIGGER protect_period BEFORE INSERT OR UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION guard_period();
+      CREATE FUNCTION travar_empresa() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        INSERT INTO fin_periodos_travas_empresa(empresa_id,versao) VALUES(NEW.parent_id,1)
+        ON CONFLICT (empresa_id) DO UPDATE SET versao=fin_periodos_travas_empresa.versao+1;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER lock_order_company AFTER INSERT ON orders FOR EACH ROW EXECUTE FUNCTION travar_empresa();
       INSERT INTO parents VALUES (9, 'Empresa A');
       INSERT INTO orders(id,parent_id,sku,token_hash,token,credenciais_cifradas,senha_hash) VALUES (17,9,'000123',$1,$1,$1,$1);
       INSERT INTO usuarios(nome,senha_hash,mfa_secret,mfa_backup_hashes,mfa_ativado_em,mfa_ultimo_passo,reset_token_hash,reset_expira_em,convite_token_hash,convite_expira_em)
@@ -63,14 +70,16 @@ test('PG backup: FK closure, nullable cycles, self references, text zeros, revok
     // pode depender da ordem acidental do heap para satisfazer uma auto-FK.
     await client.query('INSERT INTO nodes VALUES (1,NULL); INSERT INTO nodes VALUES (2,NULL); UPDATE nodes SET parent_id=2 WHERE id=1');
     await client.query("INSERT INTO fin_periodos_contabeis VALUES (1,'fechado')");
+    await client.query('UPDATE fin_periodos_travas_empresa SET versao=7 WHERE empresa_id=9');
     const sql = await montarBackupSql(client, [
-      'documents', 'orders', 'nodes', 'empty_rows', 'fin_periodos_contabeis', 'usuarios',
+      'documents', 'orders', 'nodes', 'empty_rows', 'fin_periodos_contabeis', 'fin_periodos_travas_empresa', 'usuarios',
       'binary_files', 'configuracoes', 'connectors', 'gateway_configs', 'webhooks',
       'empresa_fiscal_config', 'oauth_clients', 'print_agents', 'print_pairing_codes',
       'cron_job_locks', 'cron_work_items',
     ], 'regression\nSELECT forbidden;');
     assert.equal(sql.includes('\nSELECT forbidden;'), false, 'actor must not inject executable SQL through a comment');
     assert.equal(sql.includes(sensitive), false, 'backup exported authentication material');
+    assert.match(sql, /ON CONFLICT \("empresa_id"\) DO UPDATE SET "versao" = GREATEST\("fin_periodos_travas_empresa"\."versao", EXCLUDED\."versao"\)/);
     assert.ok(sql.includes('INSERT INTO "parents"'), 'FK parent missing from resource inventory must be included');
     await client.query('INSERT INTO empty_rows VALUES (99)');
     await client.query(sql);
@@ -79,6 +88,7 @@ test('PG backup: FK closure, nullable cycles, self references, text zeros, revok
     const order = (await client.query('SELECT * FROM orders WHERE id=17')).rows[0];
     assert.equal(order.sku, '000123');
     assert.equal((await client.query('SELECT estado FROM fin_periodos_contabeis WHERE id=1')).rows[0].estado, 'fechado');
+    assert.ok(Number((await client.query('SELECT versao FROM fin_periodos_travas_empresa WHERE empresa_id=9')).rows[0].versao) >= 7, 'restore não pode regredir o fencing token de fechamento financeiro');
     assert.equal(order.document_id, 20);
     assert.equal(order.parent_id, 9);
     assert.equal(order.credenciais_cifradas, null);

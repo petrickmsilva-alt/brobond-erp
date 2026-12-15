@@ -337,7 +337,16 @@ export async function montarBackupSql(pool: any, tabelas: string[], usuario: str
         if (row.id == null) throw new HttpError(409, 'Backup: restauração de ciclo exige chave id.');
         atualizacoes.push(`UPDATE "${tabela}" SET ${pendentes.map((c) => `"${c}" = ${literalSql(row[c])}`).join(', ')} WHERE "id" = ${literalSql(row.id)};`);
       }
-      const insert = `INSERT INTO "${tabela}" (${colunas.map((c) => `"${c}"`).join(', ')}) VALUES (${valores.join(', ')});`;
+      let conflito = '';
+      if (tabela === 'fin_periodos_travas_empresa') {
+        if (!colunas.includes('empresa_id') || !colunas.includes('versao')) {
+          throw new HttpError(409, 'Backup: fin_periodos_travas_empresa não possui a chave/versão esperada.');
+        }
+        // Triggers financeiros podem criar a linha durante a restauração de
+        // movimentos. A versão é um fencing token: nunca pode regredir.
+        conflito = ' ON CONFLICT ("empresa_id") DO UPDATE SET "versao" = GREATEST("fin_periodos_travas_empresa"."versao", EXCLUDED."versao")';
+      }
+      const insert = `INSERT INTO "${tabela}" (${colunas.map((c) => `"${c}"`).join(', ')}) VALUES (${valores.join(', ')})${conflito};`;
       // Reconstituir o histórico antes dos fechamentos: os guards canônicos
       // continuam ativos; nenhum período é reaberto nem trigger desabilitado.
       if (tabela === 'fin_periodos_contabeis') fechamentos.push(insert);
