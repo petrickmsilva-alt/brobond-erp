@@ -16,7 +16,7 @@ import { randomInt } from 'node:crypto';
 import { HttpError } from './errors';
 import { empresaDoAtorAudit, empresaExplicitaAudit, escopoDoAtor, podeAcessarEmpresa } from './empresa';
 import { limparToken } from './validate';
-import { currentUser, exigirReautenticacao, hashPassword, hashResetToken, gerarResetToken, validarSenhaNova, invalidateUserCache, clientIp, contaBloqueada, sidAtual } from './auth';
+import { currentUser, exigirReautenticacao, hashPassword, hashResetToken, gerarResetToken, invalidateUserCache, clientIp, contaBloqueada, sidAtual } from './auth';
 import { filtrarUsuariosNoEscopo, getStore } from './services';
 import { empresasDoUsuarioEstrito } from './empresasAcesso';
 import { RESOURCES } from './resources';

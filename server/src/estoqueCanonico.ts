@@ -102,7 +102,7 @@ export type SaldoVendavel = {
 
 const LIMITE_CELULAS = 20_000;
 
-export function normalizarTamanho(valor: unknown): number | null {
+export function parseTamanhoId(valor: unknown): number | null {
   if (valor === null || valor === undefined || valor === '') return null;
   const n = Number(valor);
   return Number.isFinite(n) ? n : null;
@@ -235,7 +235,7 @@ export async function reservasAtivasPorCelula(
     const qtd = quantidade(r.quantidade);
     if (!(qtd > 0)) continue;
     const produtoId = Number(r.produto_id);
-    const tamanhoId = normalizarTamanho(r.tamanho_id);
+    const tamanhoId = parseTamanhoId(r.tamanho_id);
     const localId = r.local_id === null || r.local_id === undefined || r.local_id === '' ? null : Number(r.local_id);
     const tipoBruto = String(r.tipo ?? 'reserva');
     const tipo: TipoReservaEstoque = tipos.includes(tipoBruto as TipoReservaEstoque)
@@ -460,7 +460,7 @@ export async function saldoDisponivelCelula(
   localId: number,
   tx?: Tx
 ): Promise<{ fisico: number; reservado: number; disponivel: number }> {
-  const alvo = normalizarTamanho(tamanhoId);
+  const alvo = parseTamanhoId(tamanhoId);
   const fisico = await saldoCelula(escopo, produtoId, alvo, localId, tx);
   const reservas = await reservasAtivasPorCelula(escopo, { produtoId }, tx);
   const reservado = reservadoDaCelula(reservas, produtoId, alvo, localId);
@@ -496,7 +496,7 @@ function canonicalizar(saldos: Row[], locais: LocaisDaEmpresa): CelulaCanonica[]
   const vistas = new Map<string, CelulaCanonica>();
   for (const row of saldos) {
     const produtoId = Number(row.produto_id);
-    const tamanhoId = normalizarTamanho(row.tamanho_id);
+    const tamanhoId = parseTamanhoId(row.tamanho_id);
     const texto = String(row.local ?? '').trim();
     const bruto = row.local_id === null || row.local_id === undefined || row.local_id === '' ? null : Number(row.local_id);
     let localId: number | null = null;
@@ -588,7 +588,7 @@ export async function saldoCelula(
   localId: number,
   tx?: Tx
 ): Promise<number> {
-  const alvo = normalizarTamanho(tamanhoId);
+  const alvo = parseTamanhoId(tamanhoId);
   const local = await localDaEmpresa(escopo, localId, tx);
   const celulas = await celulasDoProduto(escopo, produtoId, tx);
   return celulas
@@ -644,7 +644,7 @@ export async function saldoVendavel(
   localPreferidoId: number | null | undefined,
   tx?: Tx
 ): Promise<SaldoVendavel> {
-  const alvo = normalizarTamanho(tamanhoId);
+  const alvo = parseTamanhoId(tamanhoId);
   const [{ candidatos }] = await Promise.all([locaisDeSaida(escopo, localPreferidoId, tx)]);
   const celulas = await celulasDoProduto(escopo, produtoId, tx);
   const reservas = await reservasAtivasPorCelula(escopo, { produtoId }, tx);

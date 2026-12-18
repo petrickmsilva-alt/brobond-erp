@@ -15,7 +15,7 @@ import { HttpError } from '../errors';
 import { query } from '../db';
 import { getStore, checkAccess, checkFluxo } from '../services';
 import { currentUser } from '../auth';
-import { escopoDoAtor, escopoDeSistema, empresaDoRegistroAudit, type EscopoEmpresa } from '../empresa';
+import { escopoDoAtor, escopoDeSistema, empresaDoRegistroAudit } from '../empresa';
 import { getResource } from '../resources';
 import { converterOrdemMarketplaceEmVenda } from '../marketplaceOperacional';
 import { setOnVendaConvertendo, type ConversaoContexto } from '../conversion-hooks';

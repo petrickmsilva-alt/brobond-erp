@@ -13,7 +13,7 @@ import { currentUser } from '../auth';
 import { escopoDoAtor } from '../empresa';
 import { getResource } from '../resources';
 import type { Row } from '../store';
-import { mediaOuZero, razao, round2, tendenciaLinear, type CanalPedido } from './regras';
+import { mediaOuZero, razao, round2, tendenciaLinear } from './regras';
 import { itensDeVendas } from './projecao';
 
 const R_SALES = () => getResource('sales')!;

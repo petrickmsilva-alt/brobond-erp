@@ -23,7 +23,7 @@ for (const k of Object.keys(process.env)) if (k.startsWith('WOOCOMMERCE_')) dele
 
 const { getStore } = await import('../src/services');
 const { publicWoocommerceWebhookRouter } = await import('../src/commerce/woocommerce/webhookRouter');
-const { assinarCorpo, limparRateLimit } = await import('../src/commerce/woocommerce/webhookSeguranca');
+const { assinarCorpoBase64, limparRateLimit } = await import('../src/commerce/woocommerce/webhookSeguranca');
 const { listarEntregas } = await import('../src/commerce/woocommerce/webhookInbox');
 
 const SEGREDO_RETAIL = 'whsec_rota_retail_nao_real';
@@ -82,7 +82,7 @@ describe('WR-1 — rota pública de webhook: assinatura sobre os bytes crus', ()
     const empresaId = novaEmpresa();
     configurarLojas(empresaId);
     const corpo = corpoCru(8801);
-    const assinatura = assinarCorpo(corpo, SEGREDO_RETAIL);
+    const assinatura = assinarCorpoBase64(corpo, SEGREDO_RETAIL);
     const r = await request(app())
       .post('/api/commerce/woocommerce/webhooks/RETAIL')
       .set('Content-Type', 'application/json')
@@ -102,7 +102,7 @@ describe('WR-1 — rota pública de webhook: assinatura sobre os bytes crus', ()
     const empresaId = novaEmpresa();
     configurarLojas(empresaId);
     const corpo = corpoCru(8802);
-    const assinatura = assinarCorpo(corpo, SEGREDO_RETAIL);
+    const assinatura = assinarCorpoBase64(corpo, SEGREDO_RETAIL);
     // Envia um corpo DIFERENTE (espaços) com a assinatura do corpo original.
     const r = await request(app())
       .post('/api/commerce/woocommerce/webhooks/RETAIL')
@@ -119,7 +119,7 @@ describe('WR-1 — rota pública de webhook: assinatura sobre os bytes crus', ()
     const empresaId = novaEmpresa();
     configurarLojas(empresaId);
     const corpo = corpoCru(8803);
-    const assinaturaRetail = assinarCorpo(corpo, SEGREDO_RETAIL);
+    const assinaturaRetail = assinarCorpoBase64(corpo, SEGREDO_RETAIL);
     const r = await request(app())
       .post('/api/commerce/woocommerce/webhooks/WHOLESALE')
       .set('Content-Type', 'application/json')
@@ -136,7 +136,7 @@ describe('WR-1 — rota pública de webhook: assinatura sobre os bytes crus', ()
     const r = await request(app())
       .post('/api/commerce/woocommerce/webhooks/RETAIL')
       .set('Content-Type', 'application/json')
-      .set('X-WC-Webhook-Signature', assinarCorpo(corpo, 'qualquer-coisa'))
+      .set('X-WC-Webhook-Signature', assinarCorpoBase64(corpo, 'qualquer-coisa'))
       .set('X-WC-Webhook-Topic', 'order.created')
       .send(corpo);
     assert.equal(r.status, 401, `esperado 401 (falha fechada); recebido ${r.status}`);
@@ -181,7 +181,7 @@ describe('WR-2 — idempotência e limites pela rota', () => {
     const empresaId = novaEmpresa();
     configurarLojas(empresaId);
     const corpo = corpoCru(8807);
-    const assinatura = assinarCorpo(corpo, SEGREDO_RETAIL);
+    const assinatura = assinarCorpoBase64(corpo, SEGREDO_RETAIL);
     const enviar = () =>
       request(app())
         .post('/api/commerce/woocommerce/webhooks/RETAIL')
@@ -207,7 +207,7 @@ describe('WR-2 — idempotência e limites pela rota', () => {
     const r = await request(app())
       .post('/api/commerce/woocommerce/webhooks/RETAIL')
       .set('Content-Type', 'application/json')
-      .set('X-WC-Webhook-Signature', assinarCorpo(grande, SEGREDO_RETAIL))
+      .set('X-WC-Webhook-Signature', assinarCorpoBase64(grande, SEGREDO_RETAIL))
       .set('X-WC-Webhook-Topic', 'order.created')
       .send(grande);
     assert.equal(r.status, 413, `esperado 413; recebido ${r.status}`);
@@ -221,7 +221,7 @@ describe('WR-2 — idempotência e limites pela rota', () => {
     const r = await request(app())
       .post('/api/commerce/woocommerce/webhooks/RETAIL')
       .set('Content-Type', 'application/json')
-      .set('X-WC-Webhook-Signature', assinarCorpo(corpo, SEGREDO_RETAIL))
+      .set('X-WC-Webhook-Signature', assinarCorpoBase64(corpo, SEGREDO_RETAIL))
       .set('X-WC-Webhook-Topic', 'order.created')
       .send(corpo);
     assert.equal(r.status, 400, `esperado 400; recebido ${r.status}`);
@@ -235,7 +235,7 @@ describe('WR-2 — idempotência e limites pela rota', () => {
     const r = await request(app())
       .post('/api/commerce/woocommerce/webhooks/RETAIL')
       .set('Content-Type', 'application/json')
-      .set('X-WC-Webhook-Signature', assinarCorpo(corpo, SEGREDO_RETAIL))
+      .set('X-WC-Webhook-Signature', assinarCorpoBase64(corpo, SEGREDO_RETAIL))
       .set('X-WC-Webhook-Topic', 'order.created')
       .send(corpo);
     assert.equal(r.status, 503, `esperado 503; recebido ${r.status}`);
@@ -250,7 +250,7 @@ describe('WR-2 — idempotência e limites pela rota', () => {
     const r = await request(app())
       .post('/api/commerce/woocommerce/webhooks/RETAIL')
       .set('Content-Type', 'application/json')
-      .set('X-WC-Webhook-Signature', assinarCorpo(corpo, SEGREDO_RETAIL))
+      .set('X-WC-Webhook-Signature', assinarCorpoBase64(corpo, SEGREDO_RETAIL))
       .set('X-WC-Webhook-Topic', 'order.created')
       .set('X-WC-Webhook-Delivery-Time', antigo)
       .send(corpo);
@@ -265,7 +265,7 @@ describe('WR-2 — idempotência e limites pela rota', () => {
     const r = await request(app())
       .post('/api/commerce/woocommerce/webhooks/RETAIL')
       .set('Content-Type', 'application/json')
-      .set('X-WC-Webhook-Signature', assinarCorpo(corpo, SEGREDO_RETAIL))
+      .set('X-WC-Webhook-Signature', assinarCorpoBase64(corpo, SEGREDO_RETAIL))
       .set('X-WC-Webhook-Topic', 'order.created')
       .send(corpo);
     const texto = JSON.stringify(r.body) + r.text;
@@ -279,7 +279,7 @@ describe('WR-3 — assinatura HMAC conferida byte a byte (prova do algoritmo)', 
   test('a assinatura é base64 do HMAC-SHA256 do corpo cru com o segredo da loja', () => {
     const corpo = corpoCru(8812);
     const esperado = createHmac('sha256', SEGREDO_WHOLESALE).update(Buffer.from(corpo, 'utf8')).digest('base64');
-    assert.equal(assinarCorpo(corpo, SEGREDO_WHOLESALE), esperado);
+    assert.equal(assinarCorpoBase64(corpo, SEGREDO_WHOLESALE), esperado);
   });
 
   test('store em memória: nenhuma entrega de outra empresa aparece na listagem', async () => {
@@ -289,7 +289,7 @@ describe('WR-3 — assinatura HMAC conferida byte a byte (prova do algoritmo)', 
     await request(app())
       .post('/api/commerce/woocommerce/webhooks/WHOLESALE')
       .set('Content-Type', 'application/json')
-      .set('X-WC-Webhook-Signature', assinarCorpo(corpo, SEGREDO_WHOLESALE))
+      .set('X-WC-Webhook-Signature', assinarCorpoBase64(corpo, SEGREDO_WHOLESALE))
       .set('X-WC-Webhook-Topic', 'order.created')
       .set('X-WC-Webhook-Delivery-ID', `del-${empresaA}-iso`)
       .send(corpo);

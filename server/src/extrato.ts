@@ -16,7 +16,7 @@ import type { Resource } from './resources';
 import { getResource } from './resources';
 import { checkAccess, getStore, toHttpError } from './services';
 import { currentUser, type AuthUser } from './auth';
-import { aplicarFiltroEmpresa, assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, escopoDoAtor, empresaDoRegistroAudit } from './empresa';
+import { aplicarFiltroEmpresa, assertRegistroDaEmpresaParaEscrita, escopoDoAtor, empresaDoRegistroAudit } from './empresa';
 import { round2, diaISO } from './utils';
 import { efetuarBaixa, pareceOFX, parseLinhasExtrato } from './financeiro';
 import type { Row, Tx } from './store';

@@ -19,7 +19,7 @@ import { HttpError } from '../errors';
 import type { Request, Response } from 'express';
 import { getResource } from '../resources';
 import { escopoDeSistema } from '../empresa';
-import { MAX_TENTATIVAS, backoffMs, notificacaoSuperseded } from './regras';
+import { MAX_TENTATIVAS, backoffOutbox, notificacaoSuperseded } from './regras';
 import { randomUUID } from 'node:crypto';
 import { log } from '../log';
 import type { Row, Tx } from '../store';
@@ -159,7 +159,7 @@ async function processarEntrada(row: Row): Promise<Desfecho> {
         const { processarEventoStore } = await import('./woocommerce/outboxStore');
         const r = await processarEventoStore(payload, empresaId);
         if (r === 'ignorado') return { status: 'erro', erro: 'Loja desconhecida ou desabilitada para este evento.' };
-        console.log(`[commerce:outbox] estoque multi-loja processado (${String(payload.store_key)})`);
+        log.info('commerce:outbox — estoque multi-loja processado', { store_key: String(payload.store_key), empresa_id: empresaId });
         return { status: 'processado' };
       }
       const { enviarEstoqueLojaInterno, configLoja, empresaVinculadaWoo } = await import('../loja');
@@ -169,9 +169,10 @@ async function processarEntrada(row: Row): Promise<Desfecho> {
       if (empresaVinculadaWoo() !== empresaId) return { status: 'erro', erro: 'WooCommerce não vinculado à empresa do evento.' };
       const saida = await enviarEstoqueLojaInterno(escopoDeSistema(empresaId), { id: null, name: 'Commerce outbox' });
       if (saida.nao_encontrados.length) return { status: 'erro', erro: `${saida.nao_encontrados.length} SKU(s) sem correspondência na loja; revise o cadastro.` };
-      console.log(
-        `[commerce:outbox] estoque woo enviado (${saida.total_atualizados} SKUs, ${saida.nao_encontrados.length} sem correspondência)`
-      );
+      log.info('commerce:outbox — estoque woo enviado', {
+        total_atualizados: saida.total_atualizados,
+        sem_correspondencia: saida.nao_encontrados.length,
+      });
       return { status: 'processado' };
     }
     if (acao === 'woo-pedidos' || acao === 'woo-publicacao') {
@@ -347,8 +348,8 @@ async function processarLinhaOutbox(s: ReturnType<typeof getStore>, row: Row, jo
           tentativas,
           ultimo_erro: esgotou
             ? `Tentativas esgotadas (${MAX_TENTATIVAS}): ${motivo}`
-            : `Tentativa ${tentativas} falhou (${motivo}); próxima em ${Math.round(backoffMs(tentativas) / 1000)}s.`,
-          proxima_tentativa_em: esgotou ? null : new Date(Date.now() + backoffMs(tentativas)).toISOString(),
+            : `Tentativa ${tentativas} falhou (${motivo}); próxima em ${Math.round(backoffOutbox(tentativas) / 1000)}s.`,
+          proxima_tentativa_em: esgotou ? null : new Date(Date.now() + backoffOutbox(tentativas)).toISOString(),
           atualizado_em: new Date().toISOString(),
         });
         return esgotou && falha ? 'erro' : 'outro';
@@ -360,7 +361,7 @@ async function processarLinhaOutbox(s: ReturnType<typeof getStore>, row: Row, jo
         estado: esgotou ? 'ERRO' : 'PENDENTE',
         tentativas,
         ultimo_erro: mensagem,
-        proxima_tentativa_em: esgotou ? null : new Date(Date.now() + backoffMs(tentativas)).toISOString(),
+        proxima_tentativa_em: esgotou ? null : new Date(Date.now() + backoffOutbox(tentativas)).toISOString(),
         atualizado_em: new Date().toISOString(),
       });
       if (esgotou && falha) {

@@ -28,7 +28,6 @@ const R_LOTE = () => getResource('lotes')!;
 const R_MOV = () => getResource('movimentacoes')!;
 const R_MOV_INSUMO = () => getResource('movimentacoes_insumos')!;
 const R_PRODUTO = () => getResource('produtos')!;
-const R_INSUMO = () => getResource('insumos')!;
 const R_RECEBIMENTO = () => getResource('compra_recebimentos')!;
 const R_DEV = () => getResource('devolucoes_fornecedor')!;
 const R_COMPRA = () => getResource('compras')!;
@@ -135,7 +134,6 @@ export async function lotePorCodigo(req: Request, res: Response) {
   const actor = currentUser(req);
   checkAccess(R_LOTE(), actor, 'read');
   const escopo = escopoDe(actor);
-  const s = getStore();
   const codigo = String(req.query.codigo ?? '').trim();
   if (!codigo) throw new HttpError(400, 'Informe o código do lote.');
   const produtoId = req.query.produto_id ? Number(req.query.produto_id) : null;
@@ -279,7 +277,6 @@ export async function painelRastreabilidade(req: Request, res: Response) {
   const actor = currentUser(req);
   checkAccess(R_LOTE(), actor, 'read');
   const escopo = escopoDe(actor);
-  const s = getStore();
 
   const lotes = await listarTodos(R_LOTE(), { empresa_id: escopo.empresaId }, undefined, { sort: 'id', dir: 'desc' });
   const movs = await listarTodos(R_MOV(), { empresa_id: escopo.empresaId }, undefined, { sort: 'id', dir: 'desc' });

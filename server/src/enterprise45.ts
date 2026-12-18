@@ -18,7 +18,6 @@ import { escopoDoAtor } from './empresa';
 import { HttpError } from './errors';
 import { getResource } from './resources';
 import { checkAccess, checkFluxoEscrita, getStore } from './services';
-import { domainLock } from './domainLock';
 import { round2 } from './utils';
 import type { Row, Tx } from './store';
 
@@ -455,18 +454,10 @@ export async function reconstruirBi(req: Request, res: Response) {
   const s = getStore();
   const linhas = await s.transaction(async (tx) => {
     const vendas = (await listarTudo(s, 'vendas', escopo.empresaId, {}, tx)).filter((v) => periodoDe(v.faturada_em || v.data) === periodo);
-    const itens = await listarTudo(s, 'itens_venda', escopo.empresaId, {}, tx);
     const clientes = await listarTudo(s, 'clientes', escopo.empresaId, {}, tx);
-    const produtos = await listarTudo(s, 'produtos', escopo.empresaId, {}, tx);
-    const custoPorProduto = new Map(produtos.map((p) => [Number(p.id), Number(p.custo || 0)]));
     const pedidos = (await listarTudo(s, 'commerce_pedidos', escopo.empresaId, {}, tx)).filter((p) => periodoDe(p.convertido_em || p.criado_em) === periodo);
     const receita = round2(vendas.filter((v) => ['faturada', 'entregue'].includes(String(v.status))).reduce((a, v) => a + Number(v.total || 0), 0));
     const pedidosCount = vendas.filter((v) => ['faturada', 'entregue'].includes(String(v.status))).length;
-    // CMV usa o custo unitário canônico do produto (não há custo por item de venda).
-    const cmv = round2(itens.reduce((a, it) => {
-      const v = vendas.find((x) => Number(x.id) === Number(it.venda_id));
-      return v ? a + Number(it.quantidade || 0) * (custoPorProduto.get(Number(it.produto_id)) ?? 0) : a;
-    }, 0));
     const dados: Array<{ origem: string; dimensao: string; dimensao_valor: string | null; metrica: string; valor: number }> = [
       { origem: 'vendas', dimensao: 'total', dimensao_valor: null, metrica: 'receita', valor: receita },
       { origem: 'vendas', dimensao: 'total', dimensao_valor: null, metrica: 'pedidos', valor: pedidosCount },
@@ -640,7 +631,6 @@ export async function gerarForecastDemanda(req: Request, res: Response) {
     const vendas = await listarTudo(s, 'vendas', escopo.empresaId, {}, tx);
     const vendaPorId = new Map(vendas.map((v) => [Number(v.id), v]));
     // Histórico por produto × período (quantidade real vendida).
-    const hist = new Map<string, number>();
     const porProdutoPeriodo = new Map<number, Map<string, number>>();
     for (const it of itens) {
       const v = vendaPorId.get(Number(it.venda_id));

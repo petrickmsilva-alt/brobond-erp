@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { createHash, randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import { HttpError } from './errors';
+import { log } from './log';
 import { empresaDoAtorAudit, empresaExplicitaAudit, escopoDoAtor } from './empresa';
 import { limparToken } from './validate';
 import { avisarOrigemIndefinida, linkPublicoAsync, urlAbsoluta } from './urlPublica';
@@ -22,7 +23,7 @@ export { hashPassword, verifyPassword };
 
 const SECRET = segredoJwt();
 if (!process.env.JWT_SECRET && process.env.NODE_ENV !== 'production') {
-  console.warn('⚠️  JWT_SECRET ausente — usando segredo efêmero do processo (não use em produção).');
+  log.warn('JWT_SECRET ausente — usando segredo efêmero do processo (não use em produção).');
 }
 const TOKEN_TTL = process.env.JWT_TTL || '8h';
 export const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@brobond.com.br').trim().toLowerCase();
@@ -255,7 +256,7 @@ export async function ensureAdmin(): Promise<void> {
   const r = RESOURCES.usuarios;
   // Sem senha efetiva (produção sem ADMIN_PASSWORD forte), nunca cria administrador com senha vazia.
   if (!ADMIN_PASSWORD) {
-    console.error('❌ Administrador não provisionado: ADMIN_PASSWORD ausente ou fraca.');
+    log.error('Administrador não provisionado: ADMIN_PASSWORD ausente ou fraca.');
     return;
   }
   try {
@@ -270,8 +271,8 @@ export async function ensureAdmin(): Promise<void> {
         trocar_senha: true,
         senha_definida_em: new Date().toISOString(),
       });
-      console.log(`👤 Usuário administrador criado: ${ADMIN_EMAIL} (id ${created.id})`);
-      console.log('🔑 Troque a senha padrão no primeiro acesso (o sistema vai pedir) e ative o MFA (obrigatório para administradores).');
+      log.info(`Usuário administrador criado: ${ADMIN_EMAIL} (id ${created.id})`);
+      log.info('Troque a senha padrão no primeiro acesso (o sistema vai pedir) e ative o MFA (obrigatório para administradores).');
       return;
     }
     const patch: Record<string, unknown> = {};
@@ -296,10 +297,10 @@ export async function ensureAdmin(): Promise<void> {
         await store.update(r, Number(existing.id), patch);
         invalidateUserCache(Number(existing.id));
       }
-      console.log(`👤 Usuário administrador atualizado: ${ADMIN_EMAIL}`);
+      log.info(`Usuário administrador atualizado: ${ADMIN_EMAIL}`);
     }
   } catch (e: any) {
-    console.warn('⚠️  Não foi possível garantir o usuário administrador:', e?.message || e);
+    log.warn('Não foi possível garantir o usuário administrador.', { erro: e?.message || e });
   }
 }
 
@@ -329,7 +330,7 @@ export async function login(req: Request, res: Response) {
     row = await store.findUserByEmail(email);
   } catch (e: any) {
     lookupFailed = true;
-    console.warn('⚠️  Falha ao consultar usuários:', e?.message || e);
+    log.warn('Falha ao consultar usuários.', { erro: e?.message || e });
   }
 
   if (row && store) {
@@ -410,7 +411,7 @@ export async function login(req: Request, res: Response) {
             })
             .catch(() => undefined);
         } catch (e: any) {
-          console.warn('⚠️  Não foi possível migrar o hash para Argon2id agora:', e?.message || e);
+          log.warn('Não foi possível migrar o hash para Argon2id agora.', { erro: e?.message || e });
         }
       }
 
@@ -448,7 +449,7 @@ export async function login(req: Request, res: Response) {
   // ADMIN_PASSWORD é normalizada na configuração; trim restrito ao fallback emergencial.
   if (lookupFailed && emergencyLoginPermitido(req) && ADMIN_PASSWORD && email === ADMIN_EMAIL && senhasIguais(password.trim(), ADMIN_PASSWORD)) {
     const user: AuthUser = { id: 0, name: 'Administrador', email, perfil: 'admin' };
-    console.warn('⚠️  Login de emergência do administrador (banco indisponível).');
+    log.warn('Login de emergência do administrador (banco indisponível).');
     return res.json({ token: signToken(user, { expiresIn: '1h' }), user });
   }
   // Sem o acesso de emergência, banco indisponível é indisponibilidade — não
@@ -650,7 +651,7 @@ async function loginFailed(req: Request, res: Response, row: Row | null) {
         .catch(() => undefined);
     }
   } catch (e: any) {
-    console.warn('⚠️  Não foi possível registrar a falha de login na auditoria:', e?.message || e);
+    log.warn('Não foi possível registrar a falha de login na auditoria.', { erro: e?.message || e });
   }
   const hint = left > 0 && left <= 2 ? ` Restam ${left} tentativa${left === 1 ? '' : 's'}.` : '';
   return res.status(401).json({ error: `E-mail ou senha incorretos.${hint}` });
@@ -1165,7 +1166,7 @@ export async function forgotPassword(req: Request, res: Response) {
       }
     }
   } catch {
-    console.warn('⚠️  Falha ao processar solicitação de recuperação de senha.');
+    log.warn('Falha ao processar solicitação de recuperação de senha.');
   }
   // Resposta idêntica existindo ou não o e-mail (evita descoberta de contas).
   res.json({ ok: true });
@@ -1271,10 +1272,10 @@ export async function migrarSenhasLegadas(): Promise<number> {
         migrados++;
       }
     }
-    if (migrados) console.warn(`🔒 ${migrados} usuário(s) com senha em texto puro foram marcados para troca obrigatória.`);
+    if (migrados) log.info(`${migrados} usuário(s) com senha em texto puro foram marcados para troca obrigatória.`);
     return migrados;
   } catch (e: any) {
-    console.warn('⚠️  Verificação de senhas legadas falhou:', e?.message || e);
+    log.warn('Verificação de senhas legadas falhou.', { erro: e?.message || e });
     return 0;
   }
 }

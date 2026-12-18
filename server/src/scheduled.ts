@@ -30,6 +30,7 @@ import { aplicarFiltroEmpresa, escopoDoAtor, type EscopoEmpresa } from './empres
 import { destinosPorEmpresa, type DestinoEmpresa } from './destinatariosEmpresa';
 import { labelOf } from './store';
 import { HttpError } from './errors';
+import { log } from './log';
 import { atualizarMotorNegocios } from './negocios';
 import type { Request, Response } from 'express';
 import { currentUser } from './auth';
@@ -278,7 +279,7 @@ export async function relatorioAlertas(enviar: EnviadorRelatorio = enviarEmail):
 
 function logSemDestinatario(relatorio: string): void {
   // Sem dados e sem destinatário identificado: nada é lido para envio nem enviado. Só contagem no log.
-  console.log(`[schedule] ${relatorio}: nenhuma empresa com destinatário autorizado identificado; nada enviado.`);
+  log.info(`[schedule] ${relatorio}: nenhuma empresa com destinatário autorizado identificado; nada enviado.`);
 }
 
 async function gerarAlertas(destino: DestinoEmpresa, enviar: EnviadorRelatorio): Promise<void> {

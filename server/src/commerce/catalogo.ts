@@ -36,7 +36,7 @@ import { requireJobLease, withCronIdempotency, withOptionalJobLease } from '../c
 import {
   CANAIS_PUBLICACAO,
   MAX_TENTATIVAS,
-  backoffMs,
+  backoffOutbox,
   precoEfetivo,
   slugUnico,
   slugify,
@@ -457,7 +457,7 @@ async function publicarLinhaReivindicada(
       estado: rejeitada ? 'REJECTED' : 'ERROR',
       ultimo_erro: esgotou && !rejeitada ? `Tentativas esgotadas (${MAX_TENTATIVAS}): ${mensagem}` : mensagem,
       tentativas,
-      proxima_tentativa_em: rejeitada || esgotou ? null : new Date(Date.now() + backoffMs(tentativas)).toISOString(),
+      proxima_tentativa_em: rejeitada || esgotou ? null : new Date(Date.now() + backoffOutbox(tentativas)).toISOString(),
     });
     return !falhou ? 'ignorada' : rejeitada ? 'rejeitada' : 'falhou';
   }

@@ -49,6 +49,12 @@ import { HttpError } from './errors';
 import type { Row } from './store';
 import { setOnSaleIngested } from '../../modules/connectors/index';
 import { setOnVendaErpAlterada } from './eventosVenda';
+import { round4 } from './utils';
+import { log } from './log';
+
+// Fonte única de `round4` (utils) — reexportada aqui porque o motor financeiro
+// e seus testes (`negocios.test.ts`) sempre importaram de `./negocios`.
+export { round4 };
 
 // ----------------------------------------------------------------------------
 // 1) Constantes de domínio
@@ -100,12 +106,6 @@ export const ABC_LIMITE_B_PCT = 95;
 // ----------------------------------------------------------------------------
 // 2) Motor puro — matemática compartilhada por SQL e memória (testada)
 // ----------------------------------------------------------------------------
-
-/** Arredonda em 4 casas, metade para LONGE do zero — idêntico ao ROUND(x, 4) do Postgres. */
-export function round4(n: number): number {
-  const sinal = n < 0 ? -1 : 1;
-  return (sinal * Math.round(Math.abs(n) * 10000)) / 10000;
-}
 
 /** Arredonda em centavos inteiros, metade para LONGE do zero — idêntico ao ROUND(x) do Postgres. */
 export function roundCents(n: number): number {
@@ -1705,7 +1705,6 @@ async function listarRecursoCompleto(recurso: Resource, maxPaginas = 200): Promi
  * (A06-05).
  */
 async function idsOperacionaisJaRepresentados(): Promise<Set<number>> {
-  const s = getStore();
   const linhas = await listarRecursoCompleto(RESOURCES.sales);
   const ids = new Set<number>();
   for (const linha of linhas) {
@@ -2221,7 +2220,7 @@ export function initNegociosEngine(): void {
   if (!Number.isFinite(intervalo) || intervalo <= 0) return;
   const inicial = setTimeout(() => {
     void cicloDoMotor().then((r) => {
-      if (r) console.log(`📊 Motor 1. MEU NEGÓCIOS: ${r.margens} venda(s) com margem real, ${r.abc} produto(s) na curva ABC.`);
+      if (r) log.info('Motor 1. MEU NEGÓCIOS', { margens: r.margens, abc: r.abc });
     });
   }, 10_000);
   inicial.unref?.();

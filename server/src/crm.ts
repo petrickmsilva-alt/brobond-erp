@@ -282,7 +282,6 @@ export async function converterLead(req: Request, res: Response) {
 const R_ESTAGIO_HIST = () => getResource('crm_estagio_historico')!;
 const R_ATIVIDADE = () => getResource('crm_atividades')!;
 const R_FUNIL = () => getResource('crm_funis')!;
-const R_CAMPANHA = () => getResource('crm_campanhas')!;
 const R_ETAPA = () => getResource('crm_etapas')!;
 
 /**
@@ -1610,7 +1609,6 @@ export async function painelCrm(req: Request, res: Response) {
   //   status   → aberta / ganha / perdida.
   //   resp.    → `responsavel_id` em leads E oportunidades.
   // ---------------------------------------------------------------------------
-  const etapaIdPorChave = new Map(etapas.map((e) => [String(e.chave), Number(e.id)]));
   const chavePorEtapaId = new Map(etapas.map((e) => [Number(e.id), String(e.chave)]));
 
   const leads = todosLeads.filter((l) => {

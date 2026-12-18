@@ -21,7 +21,7 @@ import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { getResource } from './resources';
 import { getStore, podeComercial } from './services';
-import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, escopoDoAtor, empresaDoRegistroAudit } from './empresa';
+import { assertRegistroDaEmpresaParaEscrita, escopoDoAtor, empresaDoRegistroAudit } from './empresa';
 import { currentUser } from './auth';
 import { registrarTransicaoStatus, validarTransicao } from './omsEstado';
 import type { AuthUser } from './auth';

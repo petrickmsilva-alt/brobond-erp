@@ -19,7 +19,7 @@
 // Uso (via auditar-menu.ts):  npm run audit:menu
 // Como módulo: import { auditarCapacidades } from './capacidades-audit';
 // ============================================================================
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MODULES, PAGES_ESPECIAIS, type Module } from '../client/src/modules';
@@ -59,17 +59,6 @@ export type CapacidadeRegistro = {
 };
 
 const raizPadrao = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
-function walk(dir: string, out: string[] = []): string[] {
-  for (const e of readdirSync(dir)) {
-    const p = path.join(dir, e);
-    const st = statSync(p);
-    if (st.isDirectory()) {
-      if (!['node_modules', 'dist', '.git'].includes(e)) walk(p, out);
-    } else out.push(p);
-  }
-  return out;
-}
 
 /** Tabelas realmente presentes em db/schema.sql + db/migrations. */
 export function coletarTabelas(raiz = raizPadrao): Set<string> {

@@ -13,7 +13,7 @@ import { cifrarComDominio, decifrarComDominio } from './chavesCifra';
 import QRCode from 'qrcode';
 import { HttpError } from './errors';
 import { empresaDoAtorAudit } from './empresa';
-import { currentUser, signToken, verifyToken, type AuthUser } from './auth';
+import { currentUser, sidAtual, signToken, verifyToken, type AuthUser } from './auth';
 import { gerarSegredoTOTP, passoTOTPValido, uriTOTP } from './totp';
 import { getStore } from './services';
 import { RESOURCES } from './resources';
@@ -69,9 +69,8 @@ export async function rowUsuario(id: number): Promise<Record<string, any>> {
   return row;
 }
 
-export function sidAtual(req: Request): string | undefined {
-  return (req as any).sid as string | undefined;
-}
+// `sidAtual` vive em auth.ts (fonte única desde a auditoria de duplicidades de
+// 2026-12-18).
 
 // ------------------------------------------------------------------
 // Endpoints autenticados

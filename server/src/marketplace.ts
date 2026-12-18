@@ -14,7 +14,7 @@ import type { Request, Response } from 'express';
 import { HttpError } from './errors';
 import { empresaDoAtorAudit } from './empresa';
 import { checkAccess, getStore } from './services';
-import { getResource, RESOURCES } from './resources';
+import { RESOURCES } from './resources';
 import { currentUser } from './auth';
 import { configLoja } from './loja';
 import type { Row } from './store';

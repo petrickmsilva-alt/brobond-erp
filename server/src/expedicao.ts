@@ -25,7 +25,6 @@ import { checkAccess, checkFluxo, escopoDe, getStore, resolveLocal, toHttpError 
 import { currentUser } from './auth';
 import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, type EscopoEmpresa, empresaDoRegistroAudit } from './empresa';
 import { parseId } from './validate';
-import { round2 } from './utils';
 import { aplicarRegrasPedido, chaveItemVenda, quantidadeRecebidaPorItem } from './itens';
 import { isDbConnected } from './db';
 import { syncLancamentoVenda } from './financeiro';

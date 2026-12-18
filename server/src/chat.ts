@@ -17,7 +17,6 @@ import { getStore } from './services';
 import { currentUser } from './auth';
 import { parseId } from './validate';
 import { getResource } from './resources';
-import type { Row } from './store';
 
 const instanteMs = (valor: unknown): number => {
   const n = new Date(String(valor ?? '')).getTime();
