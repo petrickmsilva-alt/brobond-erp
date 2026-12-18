@@ -111,7 +111,6 @@ const EXPORTS_PROIBIDOS = [
 /** Arquivos do design system que não podem exportar primitiva de sobreposição. */
 const ARQUIVOS_DESIGN_SYSTEM = [
   'client/src/components/ui.tsx',
-  'client/src/components/ui-kit.tsx',
   'client/src/components/ui-kit-negocios.tsx',
 ];
 

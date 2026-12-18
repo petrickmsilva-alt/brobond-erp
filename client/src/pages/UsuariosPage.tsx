@@ -404,7 +404,7 @@ export default function UsuariosPage() {
   // `meta` vem do contexto de auth: é dele que lemos smtp/emailLinks (diagnóstico
   // dos links de convite) — null durante o carregamento, por isso o uso é todo opcional.
   const { user: eu, meta } = useAuth();
-  const globalRead = useMemo(() => obterEscopoLeituraGlobal(eu), [eu?.empresa_id, eu?.empresa_sessao, eu?.pode_consolidar]);
+  const globalRead = useMemo(() => obterEscopoLeituraGlobal(eu), [eu]);
   const toast = useToast();
 
   // Painel
@@ -2634,7 +2634,7 @@ function FichaUsuarioModal({
   conviteBusyId: number | null;
 }) {
   const { user: eu } = useAuth();
-  const globalRead = useMemo(() => obterEscopoLeituraGlobal(eu), [eu?.empresa_id, eu?.empresa_sessao, eu?.pode_consolidar]);
+  const globalRead = useMemo(() => obterEscopoLeituraGlobal(eu), [eu]);
   const [tab, setTab] = useState<TabFicha>(tabInicial);
   const [dados, setDados] = useState<Atividade | null>(null);
   const [loading, setLoading] = useState(true);

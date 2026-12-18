@@ -40,7 +40,7 @@ import { api, ApiError } from '../lib/api';
 import { useMeta, type Field, type ListResult, type Option } from '../lib/meta';
 import { Alert, ConfirmacaoInline, EmptyState, PageHeader, Spinner, useToast } from '../components/ui';
 import { PageShell } from '../components/ui-kit-negocios';
-import { Dropdown, Pagination } from '../components/ui-kit';
+import { Dropdown, Pagination } from '../components/ui-kit-negocios';
 import { ListaTabela } from '../components/ListaTabela';
 import { ListaCards } from '../components/ListaCards';
 import { ColunasMenu, DensidadeMenu, ModoVisualizacaoControl } from '../components/ListaControles';

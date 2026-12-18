@@ -192,7 +192,6 @@ describe('RegistroPage — cadastro/edição em PÁGINA para o CRUD genérico', 
   });
 
   it('validação local impede POST quando o obrigatório está vazio', async () => {
-    const user = userEvent.setup();
     abrirRota('/crm/origens/novo');
     await screen.findByRole('heading', { name: /Novo cadastro: Origem/i });
 

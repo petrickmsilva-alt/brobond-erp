@@ -27,7 +27,7 @@ describe('Disputas de pagamentos — fluxos sem modal', () => {
     expect(container.querySelector('[role="dialog"],dialog,[aria-modal]')).toBeNull();
   });
   it('exige confirmação explícita antes de registrar perda financeira consultada no PagBank', async () => {
-    api.mockImplementation(async (path, opts) => {
+    api.mockImplementation(async (path, _opts) => {
       if (String(path).endsWith('/pagbank-status/confirm')) return { local_status: 'LOST' };
       if (String(path).endsWith('/pagbank-status')) return { provider: 'PAGBANK', external_status: 'LOST', local_status: 'DISPUTE_OPENED', proposed_local_status: 'LOST', requires_financial_confirmation: true, financial_effect: 'CHARGEBACK_EXPENSE' };
       return detail;
@@ -71,7 +71,7 @@ describe('Disputas de pagamentos — fluxos sem modal', () => {
   });
   it('reautentica antes do envio e transmite o PDF bruto, sem base64', async () => {
     const providerDetail = { ...detail, dispute: { ...d, status: 'EVIDENCE_REQUIRED' }, provider_submission: 'EVIDENCE_REQUIRED' };
-    api.mockImplementation(async (path, opts) => {
+    api.mockImplementation(async (path, _opts) => {
       if (path === '/auth/reautenticar') return { ok: true };
       if (String(path).endsWith('/pagbank-submit')) return { ok: true };
       return providerDetail;

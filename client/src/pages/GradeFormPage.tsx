@@ -51,7 +51,7 @@ import { api, ApiError } from '../lib/api';
 import { useMeta, type Option, type ResourceMeta } from '../lib/meta';
 import { Alert, Badge, PageHeader, Spinner, useToast } from '../components/ui';
 import { PageShell } from '../components/ui-kit-negocios';
-import { Switch } from '../components/ui-kit';
+import { Switch } from '../components/ui-kit-negocios';
 import {
   fieldErrors,
   initialValues,

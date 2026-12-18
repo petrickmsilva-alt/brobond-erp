@@ -144,7 +144,6 @@ export default function RegistroPage({ module, modo }: { module: Module; modo: M
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gradeAware, produtoDoFormulario]);
 
   const refOptionsForm = useMemo(

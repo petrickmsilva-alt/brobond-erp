@@ -52,6 +52,29 @@ export default function BarcodeScanner({ onScan, onClose, onError, allowManual =
     setCameraReady(false);
   }, []);
 
+  // Loop de detecção
+  const scanLoop = useCallback(() => {
+    if (!videoRef.current || !scanning) return;
+    const video = videoRef.current;
+
+    try {
+      const detector = new (window as any).BarcodeDetector({ formats: ['ean_13', 'ean_8', 'code_128', 'code_39', 'qr_code', 'upc_a', 'upc_e'] });
+      detector.detect(video).then((codes: any[]) => {
+        if (codes.length > 0) {
+          const codigo = codes[0].rawValue as string;
+          onScan(codigo);
+          stopCamera();
+        } else {
+          animRef.current = requestAnimationFrame(scanLoop);
+        }
+      }).catch(() => {
+        animRef.current = requestAnimationFrame(scanLoop);
+      });
+    } catch {
+      animRef.current = requestAnimationFrame(scanLoop);
+    }
+  }, [scanning, onScan, stopCamera]);
+
   // Inicia a câmera e detecção
   const startCamera = useCallback(async () => {
     setError('');
@@ -79,30 +102,7 @@ export default function BarcodeScanner({ onScan, onClose, onError, allowManual =
       setError(msg);
       if (onError) onError(msg);
     }
-  }, [onError]);
-
-  // Loop de detecção
-  const scanLoop = useCallback(() => {
-    if (!videoRef.current || !scanning) return;
-    const video = videoRef.current;
-
-    try {
-      const detector = new (window as any).BarcodeDetector({ formats: ['ean_13', 'ean_8', 'code_128', 'code_39', 'qr_code', 'upc_a', 'upc_e'] });
-      detector.detect(video).then((codes: any[]) => {
-        if (codes.length > 0) {
-          const codigo = codes[0].rawValue as string;
-          onScan(codigo);
-          stopCamera();
-        } else {
-          animRef.current = requestAnimationFrame(scanLoop);
-        }
-      }).catch(() => {
-        animRef.current = requestAnimationFrame(scanLoop);
-      });
-    } catch {
-      animRef.current = requestAnimationFrame(scanLoop);
-    }
-  }, [scanning, onScan, stopCamera]);
+  }, [onError, scanLoop]);
 
   // Limpa ao desmontar
   useEffect(() => {

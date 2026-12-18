@@ -12,7 +12,7 @@ import { ArrowLeft, Pencil, RefreshCw, Rocket, Store } from 'lucide-react';
 import { apiFetch, ApiError } from '../../lib/api';
 import { Alert, Badge, PageHeader, useToast } from '../../components/ui';
 import { PageLoading } from '../../components/ui-kit-negocios';
-import { CANAIS_PUBLICACAO, EstadoBadge, ROTULO_PUBLICACAO, TONE_PUBLICACAO, dataHora, grana, rotuloCanal } from './shared';
+import { EstadoBadge, ROTULO_PUBLICACAO, TONE_PUBLICACAO, dataHora, grana, rotuloCanal } from './shared';
 
 type Detalhe = {
   publicacao: {

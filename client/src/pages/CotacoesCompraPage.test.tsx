@@ -14,7 +14,7 @@
 //   • Erro de rede mostra mensagem e botão de tentar de novo.
 // ============================================================================
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CotacoesCompraPage from './CotacoesCompraPage';
 import { ToastProvider } from '../components/ui';
 import { api } from '../lib/api';

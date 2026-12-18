@@ -176,14 +176,14 @@ export default function RastreabilidadePage() {
     }
   }
 
-  const lotes = dados?.rows ?? [];
   const visiveis = useMemo(() => {
+    const lotes = dados?.rows ?? [];
     const term = filtro.trim().toLowerCase();
     if (!term) return lotes;
     return lotes.filter(
       (l) => l.codigo.toLowerCase().includes(term) || rotuloItem(l).toLowerCase().includes(term) || String(l.fornecedor_id ?? '').includes(term)
     );
-  }, [lotes, filtro, rotuloItem]);
+  }, [dados?.rows, filtro, rotuloItem]);
 
   const hoje = new Date();
   const vencido = (v: string | null) => Boolean(v) && new Date(String(v)) < hoje;

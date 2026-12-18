@@ -23,7 +23,6 @@ import {
   Briefcase,
   Building2,
   IdCard,
-  Loader2,
   Mail,
   MapPinned,
   Network,
@@ -33,10 +32,10 @@ import {
   Target,
   TrendingUp,
   UsersRound,
-  Wallet,
+  Wallet
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
-import { Alert, Badge, EmptyState, PageHeader, Spinner, useToast } from '../components/ui';
+import { Alert, Badge, EmptyState, PageHeader, Spinner } from '../components/ui';
 import { PageShell } from '../components/ui-kit-negocios';
 import { Card, CardHeader, StatCard } from '../components/ui-kit-negocios';
 import { formatPhone } from '../lib/format';
@@ -183,7 +182,6 @@ function Campo({ rotulo, children }: { rotulo: string; children: React.ReactNode
 export default function RepresentanteDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const toast = useToast();
   const [painel, setPainel] = useState<Painel | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [naoEncontrado, setNaoEncontrado] = useState(false);

@@ -7,7 +7,7 @@ import type { Tone } from '../../lib/meta';
 const TONES: Tone[] = ['green', 'red', 'amber', 'blue', 'slate'];
 
 /**
- * Catálogo leve dos componentes de `components/ui.tsx` e `components/ui-kit.tsx`,
+ * Catálogo leve dos componentes de `components/ui.tsx` e `components/ui-kit-negocios.tsx`,
  * para conferir visualmente (claro/escuro) e testar interações sem precisar
  * navegar até uma tela de negócio que os use de verdade. Não faz parte do menu —
  * acessível só pela URL, restrito a administradores (ver rota em App.tsx). Serve
@@ -23,7 +23,7 @@ export default function ComponentCatalog() {
     <PageShell>
       <PageHeader
         title="Catálogo de componentes"
-        description="Referência visual dos componentes reutilizáveis de ui.tsx e ui-kit.tsx — use Ctrl/Cmd+K ou alterne o tema em Configurações para conferir o modo escuro aqui também."
+        description="Referência visual dos componentes reutilizáveis de ui.tsx e ui-kit-negocios.tsx — use Ctrl/Cmd+K ou alterne o tema em Configurações para conferir o modo escuro aqui também."
       />
 
       <div className="space-y-6">

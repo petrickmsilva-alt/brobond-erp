@@ -53,7 +53,6 @@ export default function CommercePublicacaoNovaPage() {
   useEffect(() => {
     const t = window.setTimeout(() => void buscar(busca), 300);
     return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busca]);
 
   const alternarCanal = (canal: string) => {

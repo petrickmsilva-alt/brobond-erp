@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BarChart3, Download, Loader2, RefreshCw, Table2 } from 'lucide-react';
+import { BarChart3, Download, RefreshCw, Table2 } from 'lucide-react';
 import { api, downloadFile } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
 import { Alert, PageHeader, Spinner, useToast } from '../components/ui';
@@ -125,7 +125,6 @@ export default function RelatoriosPage() {
   const [loading, setLoading] = useState(false);
   const [locais, setLocais] = useState<{ value: number; label: string }[]>([]);
 
-  const rel = visiveis.find((r) => r.nome === nome) ?? visiveis[0];
 
   const carregar = useCallback(
     async (nm: string, fs: Filtros) => {

@@ -8,9 +8,9 @@
 // ============================================================================
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Package, Plus, Search } from 'lucide-react';
+import { Package, Plus } from 'lucide-react';
 import { apiFetch, ApiError } from '../../lib/api';
-import { Alert, EmptyState, PageHeader, Spinner, useToast } from '../../components/ui';
+import { Alert, EmptyState, PageHeader, Spinner } from '../../components/ui';
 import { DataTable, FilterBar, SearchInput, type DataTableColumn } from '../../components/ui-kit-negocios';
 import { Badge } from '../../components/ui';
 import { EstadoBadge, TONE_PUBLICACAO, ROTULO_PUBLICACAO, grana, rotuloCanal } from './shared';
@@ -33,7 +33,6 @@ type Linha = {
 };
 
 export default function CommerceProdutosPage() {
-  const toast = useToast();
   const navigate = useNavigate();
   const { user } = useAuth();
   // RBAC espelhado (autoridade = API): escrita de vitrine/preço é gerente.

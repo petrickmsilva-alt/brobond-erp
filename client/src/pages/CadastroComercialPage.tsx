@@ -28,7 +28,7 @@ import { useMeta, type ListResult, type ResourceMeta } from '../lib/meta';
 import { Alert, Badge, ConfirmacaoInline, EmptyState, PageHeader, Spinner, useToast } from '../components/ui';
 import { PageShell } from '../components/ui-kit-negocios';
 import { DataTable, FilterBar, SearchInput, type DataTableColumn } from '../components/ui-kit-negocios';
-import { Pagination } from '../components/ui-kit';
+import { Pagination } from '../components/ui-kit-negocios';
 import { DependenciasModal, type DiagnosticoDependencias } from '../components/DependenciasModal';
 import { ValorCampo } from '../components/ListaValores';
 import { useAuth } from '../auth/AuthContext';

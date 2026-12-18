@@ -6,9 +6,14 @@
 //   • estado nunca depende só de cor: sempre há texto (ou ícone + texto);
 //   • loading / erro / vazio têm componente próprio e reutilizável.
 // ============================================================================
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Minus, RotateCcw, Search, X, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Minus, RotateCcw, Search, type LucideIcon } from 'lucide-react';
+
+// cx() local (herdado do kit legado, sem mudança visual)
+function cx(...parts: Array<string | false | null | undefined>): string {
+  return parts.filter(Boolean).join(' ');
+}
 
 // ----------------------------------------------------------------------------
 // Superfícies
@@ -705,85 +710,342 @@ export function DataTable<T>({
   );
 }
 
+// ----------------------------------------------------------------------------
+// Controles de formulário (migrados do kit legado em 2026-12-18 — kit único)
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// Switch — liga/desliga (role="switch"). Espaço e Enter alternam (botão nativo).
+// ----------------------------------------------------------------------------
+
+export function Switch({
+  checked,
+  onChange,
+  disabled = false,
+  label,
+  description,
+  id,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+  label: ReactNode;
+  description?: ReactNode;
+  id?: string;
+}) {
+  const autoId = useId();
+  const buttonId = id ?? autoId;
+  const labelId = `${buttonId}-rotulo`;
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <span id={labelId} className="block text-sm font-medium text-slate-800 dark:text-slate-100">
+          {label}
+        </span>
+        {description && <span className="block text-xs text-slate-500 dark:text-navy-300">{description}</span>}
+      </div>
+      <button
+        type="button"
+        role="switch"
+        id={buttonId}
+        aria-checked={checked}
+        aria-labelledby={labelId}
+        disabled={disabled}
+        onClick={() => onChange(!checked)}
+        className={cx(
+          'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-navy-500/50',
+          checked ? 'bg-navy-700' : 'bg-slate-300 dark:bg-navy-700',
+          disabled && 'cursor-not-allowed opacity-60'
+        )}
+      >
+        <span className={cx('inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform', checked ? 'translate-x-5' : 'translate-x-0.5')} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+export type MenuItem = { id: string; label: ReactNode; onSelect: () => void; disabled?: boolean; danger?: boolean; icon?: ReactNode };
+
+export function Dropdown({
+  trigger,
+  items,
+  label,
+  align = 'end',
+  disabled = false,
+  className,
+}: {
+  trigger: ReactNode;
+  items: MenuItem[];
+  /** Nome acessível do gatilho (útil quando o gatilho é só um ícone). */
+  label?: string;
+  align?: 'start' | 'end';
+  disabled?: boolean;
+  className?: string;
+}) {
+  const [aberto, setAberto] = useState(false);
+  const raiz = useRef<HTMLDivElement>(null);
+  const gatilho = useRef<HTMLButtonElement>(null);
+  const itens = useRef(new Map<string, HTMLButtonElement>());
+  const foco = useRef<'primeiro' | 'ultimo' | null>(null);
+  const menuId = useId();
+
+  const habilitados = () => items.filter((i) => !i.disabled).map((i) => i.id);
+
+  // Ao abrir por teclado, leva o foco ao primeiro (ou último) item habilitado.
+  useEffect(() => {
+    if (!aberto || !foco.current) return;
+    const ids = habilitados();
+    const alvo = foco.current === 'primeiro' ? ids[0] : ids[ids.length - 1];
+    foco.current = null;
+    if (alvo) itens.current.get(alvo)?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aberto]);
+
+  // Clique fora fecha o menu (sem mover o foco).
+  useEffect(() => {
+    if (!aberto) return;
+    const fora = (e: MouseEvent) => {
+      if (raiz.current && !raiz.current.contains(e.target as Node)) setAberto(false);
+    };
+    document.addEventListener('mousedown', fora);
+    return () => document.removeEventListener('mousedown', fora);
+  }, [aberto]);
+
+  const fechar = (devolverFoco: boolean) => {
+    setAberto(false);
+    if (devolverFoco) gatilho.current?.focus();
+  };
+
+  const moverFoco = (delta: 1 | -1 | 'inicio' | 'fim') => {
+    const ids = habilitados();
+    if (!ids.length) return;
+    const atual = document.activeElement as HTMLElement | null;
+    const pos = ids.findIndex((id) => itens.current.get(id) === atual);
+    let alvo: string;
+    if (delta === 'inicio') alvo = ids[0];
+    else if (delta === 'fim') alvo = ids[ids.length - 1];
+    else alvo = ids[(pos + delta + ids.length) % ids.length];
+    itens.current.get(alvo)?.focus();
+  };
+
+  const onTriggerKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      foco.current = e.key === 'ArrowDown' ? 'primeiro' : 'ultimo';
+      if (aberto) moverFoco(e.key === 'ArrowDown' ? 1 : -1);
+      else setAberto(true);
+    }
+  };
+
+  const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      fechar(true);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      moverFoco(1);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      moverFoco(-1);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      moverFoco('inicio');
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      moverFoco('fim');
+    } else if (e.key === 'Tab') {
+      setAberto(false);
+    }
+  };
+
+  return (
+    <div ref={raiz} className={cx('relative inline-block', className)}>
+      <button
+        ref={gatilho}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={aberto}
+        aria-controls={aberto ? menuId : undefined}
+        aria-label={label}
+        disabled={disabled}
+        onClick={() => {
+          // WAI-ARIA menu button: abrir (mouse ou teclado) leva o foco ao primeiro item.
+          if (!aberto) foco.current = 'primeiro';
+          setAberto((v) => !v);
+        }}
+        onKeyDown={onTriggerKey}
+        className="btn-secondary"
+      >
+        {trigger}
+      </button>
+      {aberto && (
+        <div
+          id={menuId}
+          role="menu"
+          aria-orientation="vertical"
+          onKeyDown={onMenuKey}
+          className={cx(
+            'absolute z-40 mt-1 min-w-[12rem] overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-navy-800 dark:bg-navy-900',
+            align === 'end' ? 'right-0' : 'left-0'
+          )}
+        >
+          {items.map((item) => (
+            <button
+              key={item.id}
+              ref={(el) => {
+                if (el) itens.current.set(item.id, el);
+                else itens.current.delete(item.id);
+              }}
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              onClick={() => {
+                fechar(true);
+                item.onSelect();
+              }}
+              className={cx(
+                'flex w-full items-center gap-2 px-3 py-2 text-left text-sm focus:bg-slate-100 focus:outline-none dark:focus:bg-navy-800',
+                item.danger ? 'text-red-600 dark:text-red-400' : 'text-slate-700 dark:text-slate-200',
+                item.disabled ? 'cursor-not-allowed opacity-50' : 'hover:bg-slate-100 dark:hover:bg-navy-800'
+              )}
+            >
+              {item.icon}
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Paginação acessível (nav + aria-current na página atual, botões
  * desabilitados nos extremos). Controlada: o chamador detém `page` e fatia
  * as linhas (ou consulta a página no servidor).
+ *
+ * Dois modos, um só componente (unificação dos kits em 2026-12-18):
+ *   • **simples** — `page` + `totalPages` + `onChange`: janela de páginas
+ *     numeradas; some quando há uma página só;
+ *   • **rico** — `total` + `pageSize` (+ `onPageChange`, `pageSizeOptions`,
+ *     `onPageSizeChange`, `contagem`): sempre visível, com contador de
+ *     registros e seletor "Por página" (contrato das listas server-side).
  */
 export function Pagination({
   page,
   totalPages,
   onChange,
   label = 'Paginação',
+  total,
+  pageSize,
+  onPageChange,
+  pageSizeOptions,
+  onPageSizeChange,
+  contagem,
 }: {
   page: number;
-  totalPages: number;
-  onChange: (p: number) => void;
+  totalPages?: number;
+  onChange?: (p: number) => void;
   label?: string;
+  /** Modo rico — total de registros (vindo do servidor). */
+  total?: number;
+  /** Modo rico — tamanho da página atual (usado junto com `total`). */
+  pageSize?: number;
+  onPageChange?: (p: number) => void;
+  pageSizeOptions?: number[];
+  onPageSizeChange?: (size: number) => void;
+  /** Substantivo do total exibido (padrão: "registro"/"registros"). */
+  contagem?: { singular: string; plural: string };
 }) {
-  if (totalPages <= 1) return null;
-  const atual = Math.min(Math.max(1, page), totalPages);
+  const sizeId = useId(); // antes de qualquer early return (rules-of-hooks)
+  const mudar = onChange ?? onPageChange;
+  const rico = total !== undefined && pageSize !== undefined;
+  const totalPaginas = rico ? Math.max(1, Math.ceil(total / pageSize)) : Math.max(1, totalPages ?? 1);
+  // Simples: some quando não há para onde paginar. Rico: aparece sempre — o
+  // contador de registros importa mesmo com uma página só.
+  if (!rico && totalPaginas <= 1) return null;
+  const atual = Math.min(Math.max(1, page), totalPaginas);
 
-  // Janela de páginas: mostra todas até 7; acima disso, 1 … janela … N.
+  // Janela de páginas: mostra todas até 7; acima disso 1 … janela … N.
   const janela: (number | '…')[] = [];
-  if (totalPages <= 7) {
-    for (let p = 1; p <= totalPages; p++) janela.push(p);
+  if (totalPaginas <= 7) {
+    for (let p = 1; p <= totalPaginas; p++) janela.push(p);
   } else {
-    const inicio = Math.max(2, Math.min(totalPages - 3, atual - 1));
+    const inicio = Math.max(2, Math.min(totalPaginas - 3, atual - 1));
     janela.push(1);
     if (inicio > 2) janela.push('…');
-    for (let p = inicio; p <= Math.min(totalPages - 1, inicio + 2); p++) janela.push(p);
-    if (inicio + 2 < totalPages - 1) janela.push('…');
-    janela.push(totalPages);
+    for (let p = inicio; p <= Math.min(totalPaginas - 1, inicio + 2); p++) janela.push(p);
+    if (inicio + 2 < totalPaginas - 1) janela.push('…');
+    janela.push(totalPaginas);
   }
 
   const btn = 'btn-icon !h-8 !w-8 shrink-0';
   return (
-    <nav aria-label={label} className="flex flex-wrap items-center justify-center gap-1 border-t border-line px-4 py-2.5">
-      <button type="button" className={btn} disabled={atual === 1} onClick={() => onChange(1)} aria-label="Primeira página">
-        <ChevronsLeft className="h-4 w-4" aria-hidden="true" />
-      </button>
-      <button type="button" className={btn} disabled={atual === 1} onClick={() => onChange(atual - 1)} aria-label="Página anterior">
-        <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-      </button>
-      {janela.map((p, i) =>
-        p === '…' ? (
-          <span key={`e${i}`} aria-hidden="true" className="px-1 text-xs text-muted">
-            …
-          </span>
-        ) : (
-          <button
-            key={p}
-            type="button"
-            onClick={() => onChange(p)}
-            aria-label={`Página ${p}`}
-            aria-current={p === atual ? 'page' : undefined}
-            className={`h-8 min-w-8 rounded-lg px-2 text-sm tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
-              p === atual ? 'bg-primary font-semibold text-white dark:bg-accent dark:text-ink' : 'text-ink-soft hover:bg-canvas'
-            }`}
-          >
-            {p}
-          </button>
-        )
+    <nav
+      aria-label={label}
+      className={
+        rico
+          ? 'flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2.5'
+          : 'flex flex-wrap items-center justify-center gap-1 border-t border-line px-4 py-2.5'
+      }
+    >
+      {rico && total !== undefined && (
+        <p className="text-sm text-slate-600 dark:text-navy-200">
+          Página <span className="font-semibold tabular-nums">{atual}</span> de{' '}
+          <span className="font-semibold tabular-nums">{totalPaginas}</span>
+          <span className="text-slate-400"> · </span>
+          <span className="tabular-nums">{total}</span>{' '}
+          {contagem ? (total === 1 ? contagem.singular : contagem.plural) : `registro${total === 1 ? '' : 's'}`}
+        </p>
       )}
-      <button
-        type="button"
-        className={btn}
-        disabled={atual === totalPages}
-        onClick={() => onChange(atual + 1)}
-        aria-label="Próxima página"
-      >
-        <ChevronRight className="h-4 w-4" aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        className={btn}
-        disabled={atual === totalPages}
-        onClick={() => onChange(totalPages)}
-        aria-label="Última página"
-      >
-        <ChevronsRight className="h-4 w-4" aria-hidden="true" />
-      </button>
+      <div className={`flex items-center gap-1${rico ? ' mx-auto' : ''}`}>
+        <button type="button" className={btn} disabled={atual === 1} onClick={() => mudar?.(1)} aria-label="Primeira página">
+          <ChevronsLeft className="h-4 w-4" aria-hidden="true" />
+        </button>
+        <button type="button" className={btn} disabled={atual === 1} onClick={() => mudar?.(atual - 1)} aria-label="Página anterior">
+          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+        </button>
+        {janela.map((p, i) =>
+          p === '…' ? (
+            <span key={`e${i}`} aria-hidden="true" className="px-1 text-xs text-muted">
+              …
+            </span>
+          ) : (
+            <button
+              key={p}
+              type="button"
+              onClick={() => mudar?.(p)}
+              aria-label={`Página ${p}`}
+              aria-current={p === atual ? 'page' : undefined}
+              className={`h-8 min-w-8 rounded-lg px-2 text-sm tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                p === atual ? 'bg-primary font-semibold text-white dark:bg-accent dark:text-ink' : 'text-ink-soft hover:bg-canvas'
+              }`}
+            >
+              {p}
+            </button>
+          )
+        )}
+        <button type="button" className={btn} disabled={atual === totalPaginas} onClick={() => mudar?.(atual + 1)} aria-label="Próxima página">
+          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+        </button>
+        <button type="button" className={btn} disabled={atual === totalPaginas} onClick={() => mudar?.(totalPaginas)} aria-label="Última página">
+          <ChevronsRight className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+      {rico && pageSizeOptions && onPageSizeChange && pageSize !== undefined && (
+        <div className="flex items-center gap-2">
+          <label htmlFor={sizeId} className="text-xs">
+            Por página
+          </label>
+          <select id={sizeId} className="input !w-auto !py-1.5" value={pageSize} onChange={(e) => onPageSizeChange(Number(e.target.value))}>
+            {pageSizeOptions.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
     </nav>
   );
 }
@@ -819,3 +1081,67 @@ export function PageError({ message, onRetry, title }: { message?: string; onRet
   );
 }
 
+// ----------------------------------------------------------------------------
+// Breadcrumb — trilha de navegação (migrado do kit legado em 2026-12-18)
+// ----------------------------------------------------------------------------
+
+export type BreadcrumbItem = {
+  label: string;
+  href?: string;
+  onNavigate?: () => void;
+  /**
+   * Nível que não é destino (ex.: a área do menu, que não tem página própria):
+   * aparece como texto, sem virar link ou botão clicável.
+   */
+  semLink?: boolean;
+};
+
+export function Breadcrumb({ items, className }: { items: BreadcrumbItem[]; className?: string }) {
+  if (items.length === 0) return null;
+  const ultimo = items.length - 1;
+  return (
+    <nav aria-label="Trilha de navegação" className={className}>
+      <ol className="flex flex-wrap items-center gap-1.5 text-sm">
+        {items.map((item, i) => {
+          const atual = i === ultimo;
+          // Em telas pequenas, só o pai imediato e o atual aparecem.
+          const ocultoNoMobile = i < ultimo - 1;
+          return (
+            <li key={`${item.label}-${i}`} className={cx('flex min-w-0 items-center gap-1.5', ocultoNoMobile && 'hidden sm:flex')}>
+              {i > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />}
+              {atual ? (
+                <span aria-current="page" className="truncate font-semibold text-navy-900 dark:text-white">
+                  {item.label}
+                </span>
+              ) : item.semLink ? (
+                <span className="truncate text-slate-500 dark:text-navy-300">{item.label}</span>
+              ) : item.href ? (
+                <a
+                  href={item.href}
+                  onClick={
+                    item.onNavigate
+                      ? (e) => {
+                          // Só o clique simples é interceptado: Ctrl/Cmd/Shift/Alt+clique
+                          // (abrir em nova aba/janela) seguem o comportamento do navegador.
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                          e.preventDefault();
+                          item.onNavigate?.();
+                        }
+                      : undefined
+                  }
+                  className="truncate text-slate-500 hover:text-navy-900 hover:underline dark:text-navy-300 dark:hover:text-white"
+                >
+                  {item.label}
+                </a>
+              ) : (
+                <button type="button" onClick={item.onNavigate} className="truncate text-slate-500 hover:text-navy-900 hover:underline dark:text-navy-300 dark:hover:text-white">
+                  {item.label}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
