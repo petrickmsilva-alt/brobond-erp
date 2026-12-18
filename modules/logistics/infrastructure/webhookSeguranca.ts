@@ -83,8 +83,10 @@ export function validarAssinatura(corpo: Buffer | string, assinatura: string | u
   return { ok: false, motivo: 'Assinatura inválida.' };
 }
 
-/** Assinatura de teste (apenas testes e ferramentas de diagnóstico). */
-export function assinarCorpo(corpo: Buffer | string, segredo: string): string {
+/** Assinatura de teste no formato do header recebido (base64; apenas testes e
+ * ferramentas de diagnóstico). Espelho de `commerce/woocommerce/webhookSeguranca`
+ * (auditoria 2026-12-18, B2). */
+export function assinarCorpoBase64(corpo: Buffer | string, segredo: string): string {
   const bytes = Buffer.isBuffer(corpo) ? corpo : Buffer.from(String(corpo), 'utf8');
   return createHmac('sha256', segredo).update(bytes).digest('base64');
 }
