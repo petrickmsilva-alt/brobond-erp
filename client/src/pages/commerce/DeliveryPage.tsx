@@ -13,8 +13,7 @@ import { PackageCheck, RefreshCw, Truck } from 'lucide-react';
 import { apiFetch, ApiError } from '../../lib/api';
 import { Alert, EmptyState, PageHeader, Spinner, Badge } from '../../components/ui';
 import { DataTable, FilterBar, SearchInput, type DataTableColumn } from '../../components/ui-kit-negocios';
-import { ROTULO_RASTREIO, TONE_RASTREIO, grana, rotuloCanal } from './shared';
-import { formatMoney } from '../../lib/format';
+import { ROTULO_RASTREIO, TONE_RASTREIO, rotuloCanal } from './shared';
 
 type Linha = {
   sale_id: string;

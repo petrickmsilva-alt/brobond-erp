@@ -443,7 +443,6 @@ export async function adminBackupXlsx(req: Request, res: Response) {
     return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
   });
 
-  let linhasTotais = 0;
   await s.transaction(async (tx) => {
     for (const key of chaves) {
       const r = RESOURCES[key as keyof typeof RESOURCES];
@@ -466,7 +465,6 @@ export async function adminBackupXlsx(req: Request, res: Response) {
           vals[c] = v === null || v === undefined ? undefined : typeof v === 'object' && !(v instanceof Date) ? JSON.stringify(v) : v;
         }
         ws.addRow(vals);
-        linhasTotais++;
       }
     }
   }, { isolation: 'repeatable read' });

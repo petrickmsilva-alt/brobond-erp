@@ -34,7 +34,7 @@ for (const k of Object.keys(process.env)) {
 const { RESOURCES } = await import('../src/resources');
 const { getStore } = await import('../src/services');
 const { exigirConfigStore, statusStores, multiStoreHabilitado } = await import('../src/commerce/woocommerce/registry');
-const { assinarCorpo, validarAssinatura, validarTimestamp, minimizarPayload, topicoDoEvento, recursoExterno, consumirRateLimit, limparRateLimit, segredoWebhook } =
+const { assinarCorpoBase64, validarAssinatura, validarTimestamp, minimizarPayload, topicoDoEvento, recursoExterno, consumirRateLimit, limparRateLimit, segredoWebhook } =
   await import('../src/commerce/woocommerce/webhookSeguranca');
 const { registrarEntrega, hashCorpo, listarEntregas, contarEntregas, recuperarEntregasPendentes, marcarProcessamento, reenfileirarEntrega } =
   await import('../src/commerce/woocommerce/webhookInbox');
@@ -171,7 +171,7 @@ describe('WH-1 — Assinatura HMAC-SHA256 por loja', () => {
   test('assinatura válida é aceita; corpo alterado é recusado', () => {
     configurarLojas(novaEmpresa());
     const corpo = Buffer.from(JSON.stringify({ id: 1, total: '90.00' }), 'utf8');
-    const assinatura = assinarCorpo(corpo, SEGREDO_RETAIL);
+    const assinatura = assinarCorpoBase64(corpo, SEGREDO_RETAIL);
     assert.equal(validarAssinatura(corpo, assinatura, 'RETAIL').ok, true);
 
     const alterado = Buffer.from(JSON.stringify({ id: 1, total: '9000.00' }), 'utf8');
@@ -182,7 +182,7 @@ describe('WH-1 — Assinatura HMAC-SHA256 por loja', () => {
   test('segredo errado e assinatura ausente são recusados', () => {
     configurarLojas(novaEmpresa());
     const corpo = Buffer.from('{"id":1}', 'utf8');
-    assert.equal(validarAssinatura(corpo, assinarCorpo(corpo, 'outro-segredo'), 'RETAIL').ok, false);
+    assert.equal(validarAssinatura(corpo, assinarCorpoBase64(corpo, 'outro-segredo'), 'RETAIL').ok, false);
     assert.equal(validarAssinatura(corpo, undefined, 'RETAIL').ok, false);
     assert.equal(validarAssinatura(corpo, '', 'RETAIL').ok, false);
     assert.equal(validarAssinatura(corpo, 'nao-e-base64-valido!!', 'RETAIL').ok, false);
@@ -192,7 +192,7 @@ describe('WH-1 — Assinatura HMAC-SHA256 por loja', () => {
     configurarLojas(novaEmpresa());
     assert.notEqual(segredoWebhook('RETAIL'), segredoWebhook('WHOLESALE'));
     const corpo = Buffer.from('{"id":7}', 'utf8');
-    const assinaturaRetail = assinarCorpo(corpo, SEGREDO_RETAIL);
+    const assinaturaRetail = assinarCorpoBase64(corpo, SEGREDO_RETAIL);
     assert.equal(validarAssinatura(corpo, assinaturaRetail, 'RETAIL').ok, true);
     assert.equal(validarAssinatura(corpo, assinaturaRetail, 'WHOLESALE').ok, false, 'assinatura cruzada entre lojas é recusada');
   });
@@ -201,7 +201,7 @@ describe('WH-1 — Assinatura HMAC-SHA256 por loja', () => {
     configurarLojas(novaEmpresa(), { webhook: false });
     assert.equal(segredoWebhook('RETAIL'), null);
     const corpo = Buffer.from('{"id":1}', 'utf8');
-    assert.equal(validarAssinatura(corpo, assinarCorpo(corpo, 'qualquer'), 'RETAIL').ok, false);
+    assert.equal(validarAssinatura(corpo, assinarCorpoBase64(corpo, 'qualquer'), 'RETAIL').ok, false);
   });
 
   test('replay: timestamp fora da janela é recusado; dentro é aceito', () => {

@@ -9,7 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Activity, RefreshCw } from 'lucide-react';
 import { apiFetch, ApiError } from '../../lib/api';
-import { Alert, ConfirmacaoInline, EmptyState, PageHeader, Spinner, Badge } from '../../components/ui';
+import { Alert, ConfirmacaoInline, PageHeader, Spinner, Badge } from '../../components/ui';
 import { DataTable, FilterBar, type DataTableColumn } from '../../components/ui-kit-negocios';
 import { EstadoBadge, ROTULO_OUTBOX, ROTULO_PUBLICACAO, TONE_OUTBOX, TONE_PUBLICACAO, dataHora, rotuloCanal } from './shared';
 import WooLojasPanel from './WooLojasPanel';

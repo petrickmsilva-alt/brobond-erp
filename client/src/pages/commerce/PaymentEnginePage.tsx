@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { CreditCard, RefreshCw, ShieldCheck } from 'lucide-react';
+import { RefreshCw, ShieldCheck } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { Alert, Badge, PageHeader, Spinner } from '../../components/ui';
 import { useAuth } from '../../auth/AuthContext';

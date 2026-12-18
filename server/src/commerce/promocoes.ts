@@ -15,7 +15,7 @@ import { currentUser } from '../auth';
 import { escopoDoAtor, empresaDoRegistroAudit } from '../empresa';
 import { getResource } from '../resources';
 import type { Row, Tx } from '../store';
-import { avaliarCupom, descontoDaRegra, melhorDesconto, round2, type RegraDesconto, melhorPromocaoEscopada, type PromocaoEscopada, type ItemElegivel, type AvaliacaoPromocao, type EscopoPromocao, type CanalPromocao } from './regras';
+import { avaliarCupom, descontoDaRegra, round2, type RegraDesconto, melhorPromocaoEscopada, type PromocaoEscopada, type ItemElegivel, type AvaliacaoPromocao, type EscopoPromocao, type CanalPromocao } from './regras';
 
 const R_PROMOS = () => getResource('commerce_promocoes')!;
 const R_CUPONS = () => getResource('commerce_cupons')!;

@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, GitBranch, RefreshCw } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
-import { Alert, Badge, PageHeader } from '../components/ui';
+import { Alert, Badge } from '../components/ui';
 import { PageLoading } from '../components/ui-kit-negocios';
 import CadastroComercialPage from './CadastroComercialPage';
 

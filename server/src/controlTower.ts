@@ -29,8 +29,7 @@ import type { Row, Tx } from './store';
 
 type S = ReturnType<typeof getStore>;
 
-const SEVERIDADES = ['baixa', 'media', 'alta', 'critica'] as const;
-type Severidade = (typeof SEVERIDADES)[number];
+type Severidade = 'baixa' | 'media' | 'alta' | 'critica';
 const RANK: Record<Severidade, number> = { baixa: 0, media: 1, alta: 2, critica: 3 };
 
 async function listarTudo(s: S, key: string, empresaId: number, filtro: Record<string, unknown> = {}, tx?: Tx): Promise<Row[]> {

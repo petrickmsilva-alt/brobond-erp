@@ -99,8 +99,10 @@ export function validarAssinatura(corpo: Buffer | string, assinatura: string | u
   return timingSafeEqual(recebido, esperado) ? { ok: true } : { ok: false, motivo: 'Assinatura inválida.' };
 }
 
-/** Assinatura de teste (usada apenas pelos testes e por ferramentas de diagnóstico). */
-export function assinarCorpo(corpo: Buffer | string, segredo: string): string {
+/** Assinatura de teste no formato do header recebido (base64; usada apenas
+ * pelos testes e por ferramentas de diagnóstico). Ordem e formato explícitos
+ * no nome — ver `assinarCorpoHmacHex` em webhooks.ts (auditoria 2026-12-18, B2). */
+export function assinarCorpoBase64(corpo: Buffer | string, segredo: string): string {
   const bytes = Buffer.isBuffer(corpo) ? corpo : Buffer.from(String(corpo), 'utf8');
   return createHmac('sha256', segredo).update(bytes).digest('base64');
 }

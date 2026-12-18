@@ -25,7 +25,7 @@ import { useMeta, type ListResult } from '../lib/meta';
 import { Alert, Badge, ConfirmacaoInline, EmptyState, PageHeader, Spinner, useToast } from '../components/ui';
 import { PageShell } from '../components/ui-kit-negocios';
 import { DataTable, FilterBar, SearchInput, type DataTableColumn } from '../components/ui-kit-negocios';
-import { Dropdown, Pagination } from '../components/ui-kit';
+import { Dropdown, Pagination } from '../components/ui-kit-negocios';
 import { DependenciasModal, type DiagnosticoDependencias } from '../components/DependenciasModal';
 import { useAuth } from '../auth/AuthContext';
 import { contagemDe, placeholderBusca, rotuloNovo } from '../lib/lista';

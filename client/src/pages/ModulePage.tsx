@@ -6,7 +6,6 @@ import {
   CheckCircle2 as CheckCircle2Icon,
   Cog,
   Download,
-  Copy,
   Eye,
   Factory as FactoryIcon,
   FileUp,
@@ -24,18 +23,18 @@ import {
   Share2,
   Trash2,
   TrendingUp,
-  X,
+  X
 } from 'lucide-react';
 import { api, ApiError, downloadFile } from '../lib/api';
-import { useMeta, type Field, type ListResult, type Option, type PublicFile, type ResourceMeta } from '../lib/meta';
-import { ImageField, Lightbox } from '../components/ImageField';
+import { useMeta, type Field, type ListResult, type PublicFile, type ResourceMeta } from '../lib/meta';
+import { Lightbox } from '../components/ImageField';
 import { BarrasVerticais } from '../components/Charts';
 import { DETALHE_DIRETO, FORM_DIRETO, findModuleByResource, type Module } from '../modules';
 import { useAuth } from '../auth/AuthContext';
-import { Alert, ConfirmacaoInline, EmptyState, PainelInline, PageHeader, Spinner, useToast } from '../components/ui';
+import { Alert, ConfirmacaoInline, EmptyState, PageHeader, Spinner, useToast } from '../components/ui';
 import { PageLoading, PageShell } from '../components/ui-kit-negocios';
 import { DocumentPrintButton } from '../components/DocumentPrintButton';
-import { Pagination } from '../components/ui-kit';
+import { Pagination } from '../components/ui-kit-negocios';
 // Opções de referência usadas pelos FILTROS da listagem (não por formulário:
 // o formulário de cadastro vive em página própria — ver RegistroPage).
 import { useRefOptions } from '../components/RecordForm';
@@ -242,12 +241,10 @@ function ResourceCrud({ module, resource }: { module: Module; resource: Resource
   const { user } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
-  const meta = useMeta();
   // Caminho-base do cadastro: é o caminho do MÓDULO (ex.: /categorias-insumos),
   // que não coincide com o nome do recurso quando ele tem sublinhado
   // (`categorias_insumos`). Rotas LISTA → PÁGINA são montadas a partir dele.
   const basePath = module.path;
-  const defaultLocal = meta?.defaultLocal ?? null;
   const hasImages = !!resource.images;
   const [zoom, setZoom] = useState<{ file: PublicFile; files: PublicFile[] } | null>(null);
   const isOperador = user?.perfil === 'operador';

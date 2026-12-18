@@ -38,7 +38,7 @@ import { aplicarFiltroEmpresa, assertRegistroDaEmpresa, assertRegistroDaEmpresaP
 import { round2, diaISO } from './utils';
 import { calcularLiquido, efetuarBaixa } from './financeiro';
 import { registrarEstornoComissao } from './comissoes';
-import { cifrarSegredo, decifrarSegredo, pareceCifrado } from './segredos';
+import { cifrarSegredo, decifrarSegredo } from './segredos';
 import { reportarErro } from './log';
 import type { Row, Tx } from './store';
 

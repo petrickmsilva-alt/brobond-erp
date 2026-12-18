@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { FileUp, Loader2, ShieldCheck, AlertTriangle, Layers, Database, ScanSearch, Play, RotateCcw, CheckCircle2 } from 'lucide-react';
 import { api, ApiError, downloadFile } from '../lib/api';
@@ -45,6 +45,7 @@ const normalizarDestinoUI=(valor:string|null)=>DESTINOS_UI.some((d)=>d.id===valo
 
 export default function ImportacaoUniversalPage(){
  const toast=useToast();
+ const toastRef=useRef(toast); toastRef.current=toast;
  const [searchParams]=useSearchParams();
  const destinoQuery=searchParams.get('destino');
  const [destino,setDestino]=useState(()=>normalizarDestinoUI(destinoQuery));
@@ -85,8 +86,8 @@ export default function ImportacaoUniversalPage(){
   const timer=window.setInterval(()=>{void api.get<any>('/importacao-universal/sessoes/'+resultado.id+'/status').then((sessao)=>{
    if(sessao.status==='concluido'||sessao.status==='falhou'){
     setExecucao(sessao.resultado||null);setAprovacao({status:sessao.status});
-    if(sessao.status==='concluido')toast.success('Execução do adaptador concluída.');
-    else toast.error('A execução falhou: '+String(sessao.erro||'consulte o relatório da sessão.'));
+    if(sessao.status==='concluido')toastRef.current.success('Execução do adaptador concluída.');
+    else toastRef.current.error('A execução falhou: '+String(sessao.erro||'consulte o relatório da sessão.'));
    }
   }).catch(()=>undefined);},2500);
   return ()=>window.clearInterval(timer);

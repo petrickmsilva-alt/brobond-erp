@@ -18,7 +18,7 @@ import { getResource } from '../../resources';
 import { HttpError } from '../../errors';
 import { disponibilidadesPorTamanho } from '../catalogo';
 import { escopoDeSistema } from '../../empresa';
-import { STORE_KEYS, statusStores, configStore, lojasDaEmpresa, type StoreKey, type StatusStore } from './registry';
+import { statusStores, configStore, lojasDaEmpresa, type StoreKey, type StatusStore } from './registry';
 import { testarConexao } from './cliente';
 import { estadoDaStore, type EstadoSincronizacao } from './estado';
 import { listarVinculos, contarPorStatus } from './vinculos';

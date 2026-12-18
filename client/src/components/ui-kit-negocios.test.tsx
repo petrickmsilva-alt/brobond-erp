@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { Combobox, DataTable, DatePicker, DateRangePicker, DeltaBadge, ErrorState, LoadingState, PageError, PageLoading, PageShell, Pagination, StatCard, StatusBadge, Tabs, Tooltip } from './ui-kit-negocios';
+import { Breadcrumb, Combobox, DataTable, DatePicker, DateRangePicker, DeltaBadge, Dropdown, ErrorState, LoadingState, PageError, PageLoading, PageShell, Pagination, StatCard, StatusBadge, Switch, Tabs, Tooltip } from './ui-kit-negocios';
 
 describe('StatusBadge', () => {
   it('mostra o texto do status (nunca só a cor)', () => {
@@ -301,5 +301,156 @@ describe('PageLoading e PageError', () => {
     expect(screen.getByText('Falha de rede')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /tentar novamente/i }));
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ----------------------------------------------------------------------------
+// Switch e Dropdown — migrados do kit legado junto com os componentes
+// (unificação do design system em 2026-12-18).
+// ----------------------------------------------------------------------------
+
+describe('Switch', () => {
+  it('é role="switch" com aria-checked e alterna por clique e por teclado', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Switch checked={false} onChange={onChange} label="Notificações" />);
+    const sw = screen.getByRole('switch', { name: 'Notificações' });
+    expect(sw).toHaveAttribute('aria-checked', 'false');
+    await user.click(sw);
+    expect(onChange).toHaveBeenLastCalledWith(true);
+    sw.focus();
+    await user.keyboard(' ');
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('não alterna quando desabilitado', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Switch checked disabled onChange={onChange} label="Ativo" />);
+    await user.click(screen.getByRole('switch', { name: 'Ativo' }));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('Dropdown', () => {
+  it('abre por clique, executa a ação escolhida e fecha', async () => {
+    const user = userEvent.setup();
+    const editar = vi.fn();
+    render(<Dropdown label="Mais" trigger="…" items={[{ id: 'e', label: 'Editar', onSelect: editar }]} />);
+    const gatilho = screen.getByRole('button', { name: 'Mais' });
+    expect(gatilho).toHaveAttribute('aria-expanded', 'false');
+    await user.click(gatilho);
+    expect(gatilho).toHaveAttribute('aria-expanded', 'true');
+    await user.click(screen.getByRole('menuitem', { name: 'Editar' }));
+    expect(editar).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('seta para baixo leva o foco ao primeiro item; Esc fecha e devolve o foco', async () => {
+    const user = userEvent.setup();
+    render(
+      <Dropdown
+        label="Mais"
+        trigger="…"
+        items={[
+          { id: 'a', label: 'Um', onSelect: () => {} },
+          { id: 'b', label: 'Dois', onSelect: () => {} },
+        ]}
+      />
+    );
+    const gatilho = screen.getByRole('button', { name: 'Mais' });
+    gatilho.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'Um' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'Dois' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(gatilho).toHaveFocus();
+  });
+
+  it('item desabilitado não executa e a navegação por teclado o pula', async () => {
+    const user = userEvent.setup();
+    const apagar = vi.fn();
+    render(
+      <Dropdown
+        label="Mais"
+        trigger="…"
+        items={[
+          { id: 'x', label: 'Apagar', onSelect: apagar, disabled: true },
+          { id: 'y', label: 'Ver', onSelect: () => {} },
+        ]}
+      />
+    );
+    await user.click(screen.getByRole('button', { name: 'Mais' }));
+    // Ao abrir, o foco vai ao primeiro item HABILITADO: "Apagar" é pulado.
+    expect(screen.getByRole('menuitem', { name: 'Ver' })).toHaveFocus();
+    expect(screen.getByRole('menuitem', { name: 'Apagar' })).toBeDisabled();
+    await user.click(screen.getByRole('menuitem', { name: 'Apagar' }));
+    expect(apagar).not.toHaveBeenCalled();
+  });
+});
+
+describe('Pagination — modo rico (total do servidor + seletor de tamanho)', () => {
+  it('desabilita primeira/anterior na primeira página e informa o total', () => {
+    render(<Pagination page={1} pageSize={10} total={25} onPageChange={() => {}} />);
+    expect(screen.getByRole('navigation', { name: 'Paginação' })).toHaveTextContent('Página 1 de 3');
+    expect(screen.getByRole('button', { name: 'Primeira página' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Página anterior' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Próxima página' })).toBeEnabled();
+  });
+
+  it('na última página, próxima/última ficam desabilitadas', () => {
+    render(<Pagination page={3} pageSize={10} total={25} onPageChange={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Próxima página' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Última página' })).toBeDisabled();
+  });
+
+  it('sem registros mostra 1 de 1 e 0 registros (aparece mesmo com uma página só)', () => {
+    render(<Pagination page={1} pageSize={10} total={0} onPageChange={() => {}} />);
+    expect(screen.getByRole('navigation')).toHaveTextContent('Página 1 de 1');
+    expect(screen.getByRole('navigation')).toHaveTextContent('0 registros');
+  });
+
+  it('usa o substantivo do recurso quando a listagem informa `contagem`', () => {
+    render(<Pagination page={1} pageSize={25} total={5} onPageChange={() => {}} contagem={{ singular: 'categoria', plural: 'categorias' }} />);
+    expect(screen.getByRole('navigation')).toHaveTextContent('5 categorias');
+  });
+
+  it('respeita o singular quando há um único registro', () => {
+    render(<Pagination page={1} pageSize={25} total={1} onPageChange={() => {}} contagem={{ singular: 'categoria', plural: 'categorias' }} />);
+    expect(screen.getByRole('navigation')).toHaveTextContent('1 categoria');
+  });
+
+  it('chama onPageChange com a página certa e troca o tamanho', async () => {
+    const user = userEvent.setup();
+    const onPage = vi.fn();
+    const onSize = vi.fn();
+    render(<Pagination page={2} pageSize={10} total={50} onPageChange={onPage} pageSizeOptions={[10, 20]} onPageSizeChange={onSize} />);
+    await user.click(screen.getByRole('button', { name: 'Próxima página' }));
+    expect(onPage).toHaveBeenLastCalledWith(3);
+    await user.click(screen.getByRole('button', { name: 'Primeira página' }));
+    expect(onPage).toHaveBeenLastCalledWith(1);
+    await user.selectOptions(screen.getByLabelText('Por página'), '20');
+    expect(onSize).toHaveBeenCalledWith(20);
+  });
+});
+
+// ----------------------------------------------------------------------------
+// Breadcrumb — migrado do kit legado junto com o componente (2026-12-18)
+// ----------------------------------------------------------------------------
+
+describe('Breadcrumb', () => {
+  it('marca a página atual e navega pelos links', async () => {
+    const user = userEvent.setup();
+    const onNavigate = vi.fn();
+    render(
+      <Breadcrumb items={[{ label: 'Início', onNavigate }, { label: 'Financeiro', href: '/financeiro' }, { label: 'Contas' }]} />
+    );
+    expect(screen.getByRole('navigation', { name: 'Trilha de navegação' })).toBeInTheDocument();
+    expect(screen.getByText('Contas')).toHaveAttribute('aria-current', 'page');
+    await user.click(screen.getByRole('button', { name: 'Início' }));
+    expect(onNavigate).toHaveBeenCalledOnce();
+    expect(screen.getByRole('link', { name: 'Financeiro' })).toHaveAttribute('href', '/financeiro');
   });
 });

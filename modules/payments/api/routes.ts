@@ -8,7 +8,7 @@ import { HttpError } from '../../../server/src/errors';
 import { R_GATEWAY_CONFIGS, R_GATEWAY_WEBHOOK_EVENTS } from '../../../server/src/gateway';
 import { cifrarSegredo, chaveFraca } from '../../../server/src/segredos';
 import { METHODS, PROVIDERS, RECONCILIATION_STATES, type ProviderCode } from '../domain/payment';
-import { readiness, account, availableMethods } from '../application/configuration';
+import { readiness, account } from '../application/configuration';
 import { paymentEngine } from '../orchestration/payment-orchestrator';
 import {
   R_METHODS,

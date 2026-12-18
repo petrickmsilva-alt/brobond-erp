@@ -64,7 +64,7 @@
 // ============================================================================
 import { HttpError } from './errors';
 import { listarTodos } from './paginacaoCompleta';
-import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, empresaDoRegistroAudit, type EscopoEmpresa } from './empresa';
+import { assertRegistroDaEmpresaParaEscrita, empresaDoRegistroAudit, type EscopoEmpresa } from './empresa';
 import { getResource } from './resources';
 import { getStore, resolveLocal, resolveLocalParaEstorno, validarTamanhoNaGrade } from './services';
 import { isDbConnected } from './db';

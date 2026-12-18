@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Calculator, ClipboardList, Loader2, Plus, Search, Tag } from 'lucide-react';
+import { Calculator, ClipboardList, Plus, Search } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
 import { Alert, EmptyState, PageHeader, Spinner } from '../components/ui';
 import { PageShell } from '../components/ui-kit-negocios';
-import { ProductSelector } from '../components/ProductSelector';
 import { formatMoney, formatNumber } from '../lib/format';
 
 type Ficha = Record<string, any> & { id: number };
@@ -41,7 +40,7 @@ export default function CustoPage() {
 
   const totais = useMemo(() => {
     if (!fichas) return null;
-    const itens = fichas.reduce((a, f) => a + 1, 0);
+    const itens = fichas.reduce((a, _f) => a + 1, 0);
     const custo = fichas.reduce((a, f) => a + Number(f.custo_calculado || 0), 0);
     const preco = fichas.reduce((a, f) => a + Number(f.preco_sugerido || 0), 0);
     return { itens, custo, preco };

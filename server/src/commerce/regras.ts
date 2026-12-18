@@ -530,7 +530,7 @@ export function slugUnico(base: string, existe: (slug: string) => boolean): stri
 // ----------------------------------------------------------------------------
 
 /** Backoff exponencial com teto: 30s, 1min, 2min… teto 1h. */
-export function backoffMs(tentativas: number, baseMs = 30_000, tetoMs = 3_600_000): number {
+export function backoffOutbox(tentativas: number, baseMs = 30_000, tetoMs = 3_600_000): number {
   const n = Math.max(0, Math.trunc(tentativas));
   return Math.min(tetoMs, baseMs * 2 ** Math.min(n, 10));
 }

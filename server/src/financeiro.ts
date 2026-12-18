@@ -17,7 +17,7 @@ import { currentUser, type AuthUser } from './auth';
 import type { Row, Tx } from './store';
 import { labelOf } from './store';
 import { round2, somaMoeda, diaISO } from './utils';
-import { aplicarFiltroEmpresa, assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, escopoDoAtor, EMPRESA_PADRAO, type EscopoEmpresa, empresaDoRegistroAudit, validarReferenciasDaEmpresa } from './empresa';
+import { aplicarFiltroEmpresa, assertRegistroDaEmpresaParaEscrita, escopoDoAtor, EMPRESA_PADRAO, type EscopoEmpresa, empresaDoRegistroAudit, validarReferenciasDaEmpresa } from './empresa';
 import { listarTodos } from './paginacaoCompleta';
 import { domainLock } from './domainLock';
 import { estornarComissoesDaVenda, registrarComissaoPorRecebimento } from './comissoes';
@@ -742,7 +742,7 @@ export async function resumoFinanceiro(req: Request, res: Response) {
   const s = getStore();
   // Um snapshot consistente e leitura integral: limites da API não podem
   // truncar silenciosamente somas e saldos financeiros.
-  const [lancR, vendasR, comprasR, aportesR, contasR, categoriasR, clientesR, fornecedoresR, recorrenciasR, centrosR] =
+  const [lancR, vendasR, /* comprasR sem leitor */, aportesR, contasR, categoriasR, clientesR, fornecedoresR, recorrenciasR, centrosR] =
     await s.transaction(async (tx) => {
       const ler = async (key: string, extra?: Record<string, unknown>, sort?: string, dir?: 'asc' | 'desc') =>
         ({ rows: await listarTodos(getResource(key)!, filtroDe(key, extra) || {}, tx, { sort, dir }) });

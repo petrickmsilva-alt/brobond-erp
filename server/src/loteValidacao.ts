@@ -3,10 +3,9 @@
 // movimentações não pode ser excluído (o histórico aponta para ele): a
 // exclusão é recusada aqui com mensagem clara; a FK é a proteção final.
 import { HttpError } from './errors';
-import { getResource } from './resources';
 import type { Payload, Row, Store, Tx } from './store';
 
-export async function validarLote(s: Store, empresaId: number, data: Payload, anterior: Row | null, tx: Tx) {
+export async function validarLote(s: Store, empresaId: number, data: Payload, anterior: Row | null, _tx: Tx) {
   const produto = data.produto_id !== undefined ? data.produto_id : anterior?.produto_id;
   const insumo = data.insumo_id !== undefined ? data.insumo_id : anterior?.insumo_id;
   const temProduto = produto !== null && produto !== undefined && produto !== '';

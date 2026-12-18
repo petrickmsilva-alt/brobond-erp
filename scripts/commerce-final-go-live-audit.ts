@@ -401,7 +401,6 @@ for (const d of DOCS_NOVAS) if (!existe(d)) registrar('DOC_AUSENTE', 'P2', `Docu
 // ---------------------------------------------------------------------------
 // 8) EXTERNAL_HOMOLOGATION_READY — credenciais oficiais (frente separada)
 // ---------------------------------------------------------------------------
-const CONECTORES = ['mercadolivre', 'nuvemshop', 'mercadopago', 'instagram'] as const;
 type ConectorStatus = { provider: string; status: 'CREDENCIAL_PRESENTE' | 'CREDENCIAL_AUSENTE' | 'NAO_VERIFICAVEL'; motivo: string };
 const conectorStatus: ConectorStatus[] = [];
 

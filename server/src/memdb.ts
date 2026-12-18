@@ -36,7 +36,7 @@ import {
   type TransactionOptions,
   type Tx,
 } from './store';
-import { round2, round3 } from './utils';
+import { round3 } from './utils';
 import { EMPRESA_PADRAO, temEscopoEmpresa, type EscopoEmpresa } from './empresa';
 import { chaveSemanaCivil, diaCivil, inicioSemanaCivil, mesCivil, mesCivilDeslocado } from './fuso';
 

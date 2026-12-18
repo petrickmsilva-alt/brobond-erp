@@ -98,7 +98,7 @@ export default function PaymentPayoutsPage() {
       if (novo || corrigir) {
         if (currency !== 'BRL' || !net.trim() || lines.some((line) => fields.some(([field]) => !line[field].trim()))) throw new Error('Informe a moeda e todos os valores conhecidos do relatório.');
         const transactions = lines.map((line) => ({
-          ...Object.fromEntries(fields.map(([key, val]) => [key, key === 'provider_reference' ? line[key] : Number(line[key])])),
+          ...Object.fromEntries(fields.map(([key, _val]) => [key, key === 'provider_reference' ? line[key] : Number(line[key])])),
           ...(line.provider_reference_candidates?.length ? { provider_reference_candidates: line.provider_reference_candidates } : {}),
         }));
         const report = { provider, payout_reference: reference, settlement_date: date, currency, net_amount: Number(net), transactions };

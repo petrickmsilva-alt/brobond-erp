@@ -162,7 +162,6 @@ export async function inventariarArquivoUniversal(opts: OpcoesLeituraUniversal):
   if (ext === 'csv') {
     const text = bytes.toString('utf8').replace(/^\uFEFF/, '');
     const parsed = parseCSV(text);
-    const matriz = parsed.linhas.map(row => Object.values(row));
     const headers = parsed.colunas;
     const rows = parsed.linhas.map((row, i) => ({
       linhaOrigem: i + 2,

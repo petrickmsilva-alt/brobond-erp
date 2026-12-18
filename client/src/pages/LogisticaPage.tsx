@@ -372,26 +372,7 @@ export default function LogisticaPage() {
     );
   }, [remessas, buscaRemessa]);
 
-  const CONTADOR_ROTULO: Record<string, string> = {
-    pendente: 'Aguardando expedição',
-    cotado: 'Cotados',
-    pronto_expedicao: 'Prontos p/ expedir',
-    separacao: 'Em separação',
-    embalada: 'Embalados',
-    etiqueta_pendente: 'Etiqueta pendente',
-    etiqueta_gerada: 'Etiqueta gerada',
-    gerado: 'Gerados',
-    postado: 'Expedidos',
-    em_transito: 'Em trânsito',
-    em_rota: 'Em rota',
-    entregue: 'Entregues',
-    tentativa_falha: 'Tentativa falhou',
-    devolvido: 'Devolvidos',
-    extraviado: 'Extraviados',
-    cancelado: 'Cancelados',
-    erro: 'Com erro',
-  };
-
+  
   const visiveis = useMemo(() => {
     const q = busca.trim().toLowerCase();
     if (!q) return envios;

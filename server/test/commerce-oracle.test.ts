@@ -44,7 +44,7 @@ const {
   calcularTotaisCheckout,
   slugify,
   slugUnico,
-  backoffMs,
+  backoffOutbox,
   MAX_TENTATIVAS,
   tendenciaLinear,
   mediaOuZero,
@@ -483,16 +483,16 @@ test('E) estadoSeguraReserva: exatamente aberto-pagamento segura reserva; pago/c
 // F) BACKOFF DA FILA
 // ----------------------------------------------------------------------------
 
-test('F) backoffMs: dobra exponencial com teto de 1h (oráculo iterativo)', () => {
+test('F) backoffOutbox: dobra exponencial com teto de 1h (oráculo iterativo)', () => {
   for (let n = 0; n <= 14; n += 1) {
     // oráculo: dobrar a partir da base até o teto, sem usar ** nem min(n,10)
     let v = 30_000;
     for (let k = 0; k < n; k += 1) v = Math.min(3_600_000, v * 2);
     v = Math.min(3_600_000, v);
-    assert.equal(backoffMs(n), v, `tentativa ${n}`);
+    assert.equal(backoffOutbox(n), v, `tentativa ${n}`);
   }
-  assert.equal(backoffMs(-3), 30_000, 'negativo tratado como zero');
-  assert.equal(backoffMs(2.9), 30_000 * 4, 'trunca casas decimais');
+  assert.equal(backoffOutbox(-3), 30_000, 'negativo tratado como zero');
+  assert.equal(backoffOutbox(2.9), 30_000 * 4, 'trunca casas decimais');
   assert.ok(MAX_TENTATIVAS >= 5 && MAX_TENTATIVAS <= 20, 'teto de tentativas dentro da faixa documentada');
 });
 

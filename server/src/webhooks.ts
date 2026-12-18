@@ -300,8 +300,10 @@ function validarEventos(v: unknown): { ok: true; eventos: string[] } | { ok: fal
   return { ok: true, eventos: lista };
 }
 
-/** HMAC-SHA256 do corpo bruto, no formato do header (sha256=hex). */
-export function assinarCorpo(segredo: string, corpo: string): string {
+/** HMAC-SHA256 do corpo bruto para o header DE SAÍDA `X-Brobond-Signature`
+ * (`sha256=hex`). Nome e ordem (corpo, segredo) explícitos para não colidir com
+ * `assinarCorpoBase64` dos webhooks recebidos (auditoria 2026-12-18, B2). */
+export function assinarCorpoHmacHex(corpo: string, segredo: string): string {
   return `sha256=${createHmac('sha256', segredo).update(corpo, 'utf8').digest('hex')}`;
 }
 
@@ -431,7 +433,7 @@ export async function postar(
       headers: {
         'Content-Type': 'application/json',
         'X-Brobond-Event': evento,
-        ...(segredo ? { 'X-Brobond-Signature': assinarCorpo(segredo, corpo) } : {}),
+        ...(segredo ? { 'X-Brobond-Signature': assinarCorpoHmacHex(corpo, segredo) } : {}),
       },
       body: corpo,
       redirect: 'manual',

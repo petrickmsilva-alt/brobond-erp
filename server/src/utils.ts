@@ -10,6 +10,17 @@ export function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
+/**
+ * Arredonda em 4 casas, metade para LONGE do zero — idêntico ao ROUND(x, 4) do
+ * Postgres. Fonte única desde a auditoria de duplicidades de 2026-12-18:
+ * `negocios.ts` (motor financeiro, testado em `negocios.test.ts`) e
+ * `aiPlatform.ts` (scores) importam daqui.
+ */
+export function round4(n: number): number {
+  const sinal = n < 0 ? -1 : 1;
+  return (sinal * Math.round(Math.abs(n) * 10000)) / 10000;
+}
+
 /** Formata valor monetário em pt-BR. */
 export function formatMoney(n: number): string {
   return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

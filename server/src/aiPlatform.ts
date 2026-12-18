@@ -16,7 +16,11 @@ import { HttpError } from './errors';
 import { getResource } from './resources';
 import { checkAccess, getStore } from './services';
 import type { Row, Tx } from './store';
-import { round2 } from './utils';
+import { round2, round3, round4 } from './utils';
+
+// `round3` continua saindo daqui porque aiStudio/creatorIntelligence/trendHunter
+// importam o motor de score deste módulo — a implementação vive em utils (única).
+export { round3 };
 
 export const EVIDENCIA_FORMATO_VERSAO = '1.0.0';
 export const MODELO_DETERMINISTICO = 'heuristica-interna';
@@ -47,8 +51,7 @@ export type RecomendacaoDeterministica = {
 export function clamp01(v: number): number {
   return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0;
 }
-export function round3(v: number): number { return Number(v.toFixed(3)); }
-export function round4(v: number): number { return Number(v.toFixed(4)); }
+
 
 export function fator(valor: number, peso: number, origem: string): FatorScore {
   const v = clamp01(valor);

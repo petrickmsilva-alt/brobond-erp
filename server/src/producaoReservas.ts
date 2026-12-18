@@ -13,7 +13,6 @@ export async function travarInsumos(empresaId: number, ids: number[], tx: Tx) {
 
 /** Outstanding commitments of OTHER OPs. Call after locking the material. */
 export async function reservadoEmOutrasOrdens(empresaId: number, insumoId: number, ordemId: number | null, tx: Tx): Promise<number> {
-  const s = getStore();
   const orders = await listarTodos(getResource('ordens')!, { empresa_id: empresaId }, tx);
   let total = 0;
   for (const op of orders) {

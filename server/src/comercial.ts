@@ -32,6 +32,7 @@ import type { Row, Store, Tx } from './store';
 import { checkAccess, getStore } from './services';
 import { aplicarFiltroEmpresa, aplicarFiltroCarteira, foraDaCarteira, idCarteiraDoEscopo, escopoDoAtor, type EscopoEmpresa } from './empresa';
 import { R_COMISSOES_EVENTOS, reconciliarEfetivacaoAposReapuracao } from './comissoes';
+import { diaISO as diaISOCanonico } from './utils';
 
 /**
  * RECURSO INTERNO `comissoes_apuradas`.
@@ -74,15 +75,11 @@ export const R_COMISSOES_APURADAS: Resource = {
 // ----------------------------------------------------------------------------
 // Utilidades de data — sempre string YYYY-MM-DD (o fuso não entra na conta:
 // `data` de venda é DATE, e comparar DATE com DATE é o que o operador espera).
+// A implementação canônica é `utils.diaISO` (única desde P1-13); aqui só o
+// contrato deste módulo: vazio/inválido → `null` (a canônica devolve `''`).
 // ----------------------------------------------------------------------------
 export function diaISO(v: unknown): string | null {
-  if (v === null || v === undefined || v === '') return null;
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString().slice(0, 10);
-  const s = String(v);
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
-  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-  const d = new Date(s);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+  return diaISOCanonico(v) || null;
 }
 
 /** Soma dias a uma data ISO (aritmética em UTC — sem horário de verão). */

@@ -501,9 +501,7 @@ function Linha({ k, v, forte }: { k: string; v: string; forte?: boolean }) {
 
 function Confirmacao({
   previsao,
-  compra,
   itens,
-  custoPor,
   valorIncorporado,
   freteDaPrevia,
   impostosDaPrevia,

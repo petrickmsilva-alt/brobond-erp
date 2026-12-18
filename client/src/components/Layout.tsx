@@ -6,7 +6,7 @@ import TopNavigation from './TopNavigation';
 import CommandPalette from './CommandPalette';
 import CompanySwitcher from './CompanySwitcher';
 import { Logo } from './Logo';
-import { Breadcrumb, type BreadcrumbItem } from './ui-kit';
+import { Breadcrumb, type BreadcrumbItem } from './ui-kit-negocios';
 import { useAuth } from '../auth/AuthContext';
 import { moduleOfPath } from '../modules';
 

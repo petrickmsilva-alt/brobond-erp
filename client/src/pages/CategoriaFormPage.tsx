@@ -8,14 +8,14 @@
 // /api/categorias. O servidor revalida tudo (validatePayload + RBAC gerente+);
 // o front só evita a ida e volta com validação local e mensagens por campo.
 // ============================================================================
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, Layers, Loader2, Save, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useMeta, type Option } from '../lib/meta';
 import { Alert, PageHeader, Spinner, useToast } from '../components/ui';
 import { PageShell } from '../components/ui-kit-negocios';
-import { Switch } from '../components/ui-kit';
+import { Switch } from '../components/ui-kit-negocios';
 import { useAuth } from '../auth/AuthContext';
 
 type Valores = { nome: string; descricao: string; grade_id: string; ativo: string };

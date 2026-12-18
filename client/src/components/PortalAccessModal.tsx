@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Copy, ExternalLink, KeyRound, Link2Off, Plus, RefreshCw } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { formatDateTime } from '../lib/format';
@@ -7,8 +7,9 @@ import { Badge, PainelInline, useToast } from './ui';
 type Acesso = { id: number; criado_em: string; expira_em: string | null; ultimo_acesso_em: string | null; acessos: number; status: 'ativo' | 'expirado' | 'revogado' };
 export default function PortalAccessModal({ cliente, onClose }: { cliente: Record<string, any> | null; onClose: () => void }) {
   const toast = useToast(); const [acessos, setAcessos] = useState<Acesso[]>([]); const [validade, setValidade] = useState(90); const [novoLink, setNovoLink] = useState(''); const [busy, setBusy] = useState(false); const [erro, setErro] = useState('');
-  async function load() { if (!cliente) return; setBusy(true); setErro(''); try { const d = await api.get<{ acessos: Acesso[] }>(`/clientes/${cliente.id}/portal-acessos`); setAcessos(d.acessos); } catch (e) { setErro(e instanceof ApiError ? e.message : 'Não foi possível carregar os acessos.'); } finally { setBusy(false); } }
-  useEffect(() => { setNovoLink(''); load(); }, [cliente?.id]);
+  const clienteId = cliente?.id;
+  const load = useCallback(async () => { if (clienteId == null) return; setBusy(true); setErro(''); try { const d = await api.get<{ acessos: Acesso[] }>(`/clientes/${clienteId}/portal-acessos`); setAcessos(d.acessos); } catch (e) { setErro(e instanceof ApiError ? e.message : 'Não foi possível carregar os acessos.'); } finally { setBusy(false); } }, [clienteId]);
+  useEffect(() => { setNovoLink(''); void load(); }, [load]);
   async function gerar() { if (!cliente) return; setBusy(true); try { const d = await api.post<{ url: string }>(`/clientes/${cliente.id}/portal-acessos`, { validade_dias: validade }); setNovoLink(d.url); toast.success('Novo link seguro gerado. Ele será exibido apenas nesta tela.'); await load(); } catch (e) { setErro(e instanceof ApiError ? e.message : 'Não foi possível gerar o acesso.'); } finally { setBusy(false); } }
   async function revogar(id: number) { if (!cliente || !confirm('Revogar este acesso imediatamente?')) return; await api.post(`/clientes/${cliente.id}/portal-acessos/${id}/revogar`, {}); toast.success('Acesso revogado.'); await load(); }
   return <PainelInline open={!!cliente} onClose={onClose} title="Portal do cliente" subtitle={cliente?.nome} size="lg"><div className="space-y-4">

@@ -9,7 +9,7 @@
 //   • RBAC: operador NÃO descobre a ação de planejar (que exige gerente/admin).
 // ============================================================================
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import ContagemCiclicaPage from './ContagemCiclicaPage';
 import { ToastProvider } from '../components/ui';
 import { api } from '../lib/api';

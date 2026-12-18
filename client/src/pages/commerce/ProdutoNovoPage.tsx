@@ -7,7 +7,7 @@
 // ============================================================================
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Package, Search } from 'lucide-react';
+import { Package } from 'lucide-react';
 import { apiFetch, ApiError } from '../../lib/api';
 import { Alert, Badge, EmptyState, PageHeader, Spinner, useToast } from '../../components/ui';
 import { SearchInput, FilterBar, DataTable, type DataTableColumn } from '../../components/ui-kit-negocios';

@@ -4,7 +4,7 @@ import { ArrowLeft, ClipboardList, Loader2, Pencil, Plus, Scissors, Tag, Trash2 
 import { api, ApiError } from '../lib/api';
 import { useMeta, type Option } from '../lib/meta';
 import { useAuth } from '../auth/AuthContext';
-import { Alert, Badge, ConfirmacaoInline, PainelInline, PageHeader, useToast } from '../components/ui';
+import { Alert, ConfirmacaoInline, PainelInline, PageHeader, useToast } from '../components/ui';
 import { PageLoading, PageShell } from '../components/ui-kit-negocios';
 import { formatMoney, formatNumber } from '../lib/format';
 

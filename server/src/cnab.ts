@@ -21,7 +21,7 @@ import { HttpError } from './errors';
 import { getResource } from './resources';
 import { checkAccess, getStore } from './services';
 import { currentUser, type AuthUser } from './auth';
-import { assertRegistroDaEmpresa, assertRegistroDaEmpresaParaEscrita, escopoDoAtor, empresaDoAtorAudit } from './empresa';
+import { assertRegistroDaEmpresaParaEscrita, escopoDoAtor, empresaDoAtorAudit } from './empresa';
 import { round2 } from './utils';
 import { conciliarExtratoComLancamento, hashLinhaExtrato, R_EXTRATO } from './extrato';
 import { R_GATEWAY_COBRANCAS } from './gateway';

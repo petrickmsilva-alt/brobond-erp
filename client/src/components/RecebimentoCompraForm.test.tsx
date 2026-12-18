@@ -18,7 +18,7 @@
 //   • Vazio, erro e retry têm estado próprio.
 // ============================================================================
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import RecebimentoCompraForm from './RecebimentoCompraForm';
 import { ToastProvider } from './ui';
 import { api } from '../lib/api';
